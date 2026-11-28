@@ -61,7 +61,7 @@ from psse_env.minimal.actions import (
 )
 from psse_env.minimal.env import MinimalDiagnosisEnv
 from psse_env.minimal.episode import run_episode
-from psse_env.minimal.scoring import RewardWeights
+from psse_env.minimal.scoring import RewardWeights, max_episode_reward
 from psse_env.rl.rollout import sample_seed, scenario_root
 
 #: v2 (2026-11-22): both outcomes of ``finish`` given by the harness; ``better`` compares a state with what going
@@ -118,6 +118,19 @@ class ForkSettings:
     #: Skip forking states preceded by more than this many consecutive refused calls in the own episode, avoiding
     #: 16-state runaway refusal loops (``None``: fork every state).
     max_consecutive_refused_states: int | None = None
+    #: Skip branching on cases whose own scalar return already lies within ``min_gain`` of the scalar reward ceiling
+    #: ``max_episode_reward(weights)``, so no branch can exceed ``own_return + min_gain`` (pure scalar bound).
+    skip_unbeatable_cases: bool = False
+    #: Optional scalar return floor required of any kept branch (e.g., ``0.55`` in an efficiency arm so action-saving
+    #: rows are kept only on high-return trajectories without reading hidden truth booleans).
+    min_target_return: float | None = None
+    #: Optional probability-gated deterrence weight on executed branches whose scalar return drops at least
+    #: ``deterrence_harm_margin`` below ``own_return`` (when ``own_return >= deterrence_min_own_return``) and to which
+    #: the policy itself assigns sequence probability ``>= deterrence_min_prob`` (0.0: off).
+    deterrence_weight: float = 0.0
+    deterrence_harm_margin: float = 0.25
+    deterrence_min_own_return: float = 0.5
+    deterrence_min_prob: float = 0.05
 
     @classmethod
     def from_mapping(cls, payload: Mapping[str, Any] | None) -> "ForkSettings":
@@ -132,12 +145,28 @@ class ForkSettings:
     def validate(self) -> None:
         if not isinstance(self.enabled, bool):
             raise ValueError("forks.enabled must be true or false")
-        for name in ("weight", "min_gain"):
+        for name in ("weight", "min_gain", "deterrence_weight", "deterrence_harm_margin"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.0 <= float(value) < float("inf"):
                 raise ValueError(f"forks.{name} must be finite and nonnegative")
         if self.enabled and not float(self.weight) > 0.0:
             raise ValueError("forks.weight must be positive when forks are enabled")
+        if float(self.deterrence_weight) > 0.0 and not float(self.deterrence_harm_margin) > 0.0:
+            raise ValueError("forks.deterrence_harm_margin must be positive when deterrence_weight > 0")
+        if isinstance(self.deterrence_min_own_return, bool) or not isinstance(self.deterrence_min_own_return, (int, float)) or not (
+            -float("inf") < float(self.deterrence_min_own_return) < float("inf")
+        ):
+            raise ValueError("forks.deterrence_min_own_return must be finite")
+        if isinstance(self.deterrence_min_prob, bool) or not isinstance(self.deterrence_min_prob, (int, float)) or not (
+            0.0 <= float(self.deterrence_min_prob) < 1.0
+        ):
+            raise ValueError("forks.deterrence_min_prob must lie in [0, 1)")
+        if self.min_target_return is not None and (
+            isinstance(self.min_target_return, bool)
+            or not isinstance(self.min_target_return, (int, float))
+            or not -float("inf") < float(self.min_target_return) < float("inf")
+        ):
+            raise ValueError("forks.min_target_return must be a finite float when set")
         for name in ("argument_samples", "own_tool_samples", "state_beam_size"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -146,7 +175,7 @@ class ForkSettings:
             raise ValueError("forks.tool_beam_size must be a positive integer")
         if self.state_beam_size > 0 and self.own_tool_samples > 0:
             raise ValueError("use state_beam_size instead of legacy own_tool_samples")
-        for name in ("stop_on_refused_call", "ignore_noop_inspect"):
+        for name in ("stop_on_refused_call", "ignore_noop_inspect", "skip_unbeatable_cases"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"forks.{name} must be true or false")
         cap = self.max_consecutive_refused_states
@@ -383,12 +412,14 @@ def run_branch(root: Mapping[str, Any], *, env: MinimalDiagnosisEnv, policy: Any
     return record
 
 
-def better_branches(record: Mapping[str, Any], min_gain: float = 0.0) -> list[dict[str, Any]]:
+def better_branches(
+    record: Mapping[str, Any], min_gain: float = 0.0, *, min_target_return: float | None = None
+) -> list[dict[str, Any]]:
     """Per state of the own episode, the branch to teach there, where there is one.
 
     A state's candidate is its branch with the highest return among those that ran with a call the environment
-    carried out: a refused call is not an action to teach, and between equal returns the earlier branch is taken
-    (a call in the policy's own decoding before a sampled one).
+    carried out (and meeting ``min_target_return`` when set): a refused call is not an action to teach, and between
+    equal returns the earlier branch is taken (a call in the policy's own decoding before a sampled one).
 
     The candidate is kept when its return exceeds, by more than ``min_gain``, what going on as the own episode did
     can still reach: the own return, or the return of a branch kept at a later state.  So a state before a later,
@@ -401,12 +432,15 @@ def better_branches(record: Mapping[str, Any], min_gain: float = 0.0) -> list[di
     for position, branch in enumerate(record.get("branches") or []):
         if branch.get("status") != STATUS_RAN or not branch.get("executed") or branch.get("noop"):
             continue
+        branch_return = float(branch["return"])
+        if min_target_return is not None and branch_return < float(min_target_return) - _GAIN_TOLERANCE:
+            continue
         state = int(branch["state"])
         held = best.get(state)
-        if held is None or float(branch["return"]) > held["return"] + _GAIN_TOLERANCE:
+        if held is None or branch_return > held["return"] + _GAIN_TOLERANCE:
             best[state] = {
                 "state": state, "branch": position, "tool": branch["tool"], "action": copy.deepcopy(branch["action"]),
-                "arguments": branch.get("arguments"), "return": float(branch["return"]),
+                "arguments": branch.get("arguments"), "return": branch_return,
                 "solved": bool(branch["solved"]), "actions": int(branch["actions"]),
                 **({"beam_rank": int(branch["beam_rank"])} if "beam_rank" in branch else {}),
             }
@@ -423,13 +457,51 @@ def better_branches(record: Mapping[str, Any], min_gain: float = 0.0) -> list[di
     return sorted(kept, key=lambda item: item["state"])
 
 
-def states_above_the_own_return(record: Mapping[str, Any]) -> list[int]:
+def harmful_branches(
+    record: Mapping[str, Any], *, harm_margin: float = 0.25, min_own_return: float = 0.5
+) -> list[dict[str, Any]]:
+    """Executed non-noop branches whose scalar return drops at least ``harm_margin`` below ``own_return``.
+
+    Selection uses scalar returns and execution flags alone (never hidden truth booleans).  Policy probability
+    gating (``deterrence_min_prob``) is applied in the update phase under the current policy so low-probability
+    harness-enumerated calls (such as premature ``finish(resolved)``) are discarded before training.
+    """
+    own = float(record["own"]["return"])
+    if own < float(min_own_return) - _GAIN_TOLERANCE:
+        return []
+    found: list[dict[str, Any]] = []
+    for position, branch in enumerate(record.get("branches") or []):
+        if branch.get("status") != STATUS_RAN or not branch.get("executed") or branch.get("noop"):
+            continue
+        branch_return = float(branch["return"])
+        harm = own - branch_return
+        if harm >= float(harm_margin) - _GAIN_TOLERANCE:
+            found.append({
+                "state": int(branch["state"]),
+                "branch": position,
+                "tool": branch["tool"],
+                "action": copy.deepcopy(branch["action"]),
+                "arguments": branch.get("arguments"),
+                "return": branch_return,
+                "harm": harm,
+                "actions": int(branch["actions"]),
+            })
+    return sorted(found, key=lambda item: (item["state"], -item["harm"], item["branch"]))
+
+
+def states_above_the_own_return(record: Mapping[str, Any], *, min_target_return: float | None = None) -> list[int]:
     """The states with a carried-out branch above the own return: every state :func:`better_branches` can keep,
     whatever ``min_gain`` it is asked with."""
     own = float(record["own"]["return"])
-    return sorted({int(branch["state"]) for branch in record.get("branches") or []
-                   if branch.get("status") == STATUS_RAN and branch.get("executed") and not branch.get("noop")
-                   and float(branch["return"]) > own + _GAIN_TOLERANCE})
+    return sorted({
+        int(branch["state"])
+        for branch in record.get("branches") or []
+        if branch.get("status") == STATUS_RAN
+        and branch.get("executed")
+        and not branch.get("noop")
+        and float(branch["return"]) > own + _GAIN_TOLERANCE
+        and (min_target_return is None or float(branch["return"]) >= float(min_target_return) - _GAIN_TOLERANCE)
+    })
 
 
 def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagnosisEnv], policy: Any,
@@ -456,7 +528,14 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
     own_steps = own["steps"]
     branches: list[dict[str, Any]] = []
     skipped_refusal_states = 0
-    for index, state in enumerate(states):
+    own_return = float(own["reward"]["total"])
+    ceiling = max_episode_reward(weights, min_actions=1)
+    skipped_unbeatable = bool(
+        settings.skip_unbeatable_cases
+        and not float(settings.deterrence_weight) > 0.0
+        and (ceiling - own_return) <= float(settings.min_gain) + _GAIN_TOLERANCE
+    )
+    for index, state in enumerate(() if skipped_unbeatable else states):
         if state["raised"]:
             continue  # the policy could not answer here: neither can a forced call
         if settings.max_consecutive_refused_states is not None:
@@ -586,8 +665,19 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
     }
     if skipped_refusal_states:
         record["states_skipped_after_repeated_refusals"] = skipped_refusal_states
-    record["better"] = better_branches(record, settings.min_gain)
-    observations = {str(index): states[index]["observation"] for index in states_above_the_own_return(record)}
+    if skipped_unbeatable:
+        record["skipped_unbeatable"] = True
+    record["better"] = better_branches(
+        record, settings.min_gain, min_target_return=settings.min_target_return
+    )
+    kept_states = set(states_above_the_own_return(record))
+    if float(settings.deterrence_weight) > 0.0:
+        harmful = harmful_branches(
+            record, harm_margin=settings.deterrence_harm_margin, min_own_return=settings.deterrence_min_own_return
+        )
+        record["harmful"] = harmful
+        kept_states.update(int(item["state"]) for item in harmful)
+    observations = {str(index): states[index]["observation"] for index in sorted(kept_states)}
     return {"record": record, "observations": observations}
 
 
@@ -686,6 +776,8 @@ def summarize(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         totals["cases"] += 1
         cell["cases"] += 1
         totals["own_episode_repaired"] += int(bool(own["solved"]))
+        if record.get("skipped_unbeatable"):
+            totals["cases_skipped_as_unbeatable"] += 1
         totals["states"] += int(record["states"])
         totals["branches"] += len(branches)
         for branch in branches:
@@ -758,6 +850,7 @@ def summarize(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 __all__ = [
     "ARGUMENTS_BEAM", "ARGUMENTS_GIVEN", "ARGUMENTS_GREEDY", "ARGUMENTS_SAMPLED", "FORK_CONTRACT", "FORK_SAMPLE",
     "ForkPolicy", "ForkSettings", "ForkStore", "STATUSES", "STATUS_DRIFTED", "STATUS_DUPLICATE", "STATUS_INVALID",
-    "STATUS_NO_CALL", "STATUS_RAN", "better_branches", "class_of", "fork_case", "fork_roots", "is_noop_inspect",
-    "offered_tools", "run_branch", "signature", "state_digest", "states_above_the_own_return", "summarize",
+    "STATUS_NO_CALL", "STATUS_RAN", "better_branches", "class_of", "fork_case", "fork_roots", "harmful_branches",
+    "is_noop_inspect", "offered_tools", "run_branch", "signature", "state_digest", "states_above_the_own_return",
+    "summarize",
 ]

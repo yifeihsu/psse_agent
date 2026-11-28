@@ -230,10 +230,15 @@ class UpdateSettings:
     #: rows as well as sampled rows, anchoring off-policy/fork targets to the
     #: reference distribution.
     kl_on_supervised: bool = False
-    #: Upper cap on a supervised row's mean token log-probability ``<= 0``
-    #: (e.g., ``math.log(0.85)``): once ``logprobs.mean()`` exceeds this ceiling,
-    #: the positive supervised push vanishes.
-    supervised_max_logprob: float | None = None
+    #: Upper cap on a positive supervised row's total sequence log-probability
+    #: ``<= 0`` (e.g., ``math.log(0.75)`` for a 75% call probability ceiling,
+    #: independent of completion token count): once ``logprobs.sum()`` exceeds
+    #: this ceiling, the positive supervised gradient vanishes.
+    supervised_max_seq_logprob: float | None = None
+    #: Minimum sequence probability ``p_theta(y|s) in [0, 1)`` required for a
+    #: negative supervised deterrence row (``lifecycle_term < 0``) to apply
+    #: sequence unlikelihood; below this threshold the deterrence loss is zero.
+    deterrence_min_prob: float = 0.0
 
     @property
     def bounds_rows(self) -> bool:
@@ -300,11 +305,15 @@ class UpdateSettings:
             raise ValueError("scale_supervised_row_bound must be true or false")
         if not isinstance(self.kl_on_supervised, bool):
             raise ValueError("kl_on_supervised must be true or false")
-        if self.supervised_max_logprob is not None:
-            if isinstance(self.supervised_max_logprob, bool) or not isinstance(self.supervised_max_logprob, (int, float)):
-                raise ValueError("supervised_max_logprob must be a finite float <= 0 when set")
-            if not math.isfinite(float(self.supervised_max_logprob)) or float(self.supervised_max_logprob) > 0.0:
-                raise ValueError("supervised_max_logprob must be finite and <= 0 when set")
+        if self.supervised_max_seq_logprob is not None:
+            if isinstance(self.supervised_max_seq_logprob, bool) or not isinstance(self.supervised_max_seq_logprob, (int, float)):
+                raise ValueError("supervised_max_seq_logprob must be a finite float <= 0 when set")
+            if not math.isfinite(float(self.supervised_max_seq_logprob)) or float(self.supervised_max_seq_logprob) > 0.0:
+                raise ValueError("supervised_max_seq_logprob must be finite and <= 0 when set")
+        if isinstance(self.deterrence_min_prob, bool) or not isinstance(self.deterrence_min_prob, (int, float)):
+            raise ValueError("deterrence_min_prob must be a finite float in [0, 1)")
+        if not math.isfinite(float(self.deterrence_min_prob)) or not 0.0 <= float(self.deterrence_min_prob) < 1.0:
+            raise ValueError("deterrence_min_prob must lie in [0, 1)")
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -333,10 +342,10 @@ class RowGradientBound:
         return min(bounds) if bounds else None
 
     def bound_for(self, row: TrainingRow | None = None) -> float | None:
-        """The bound applied to ``row`` (scaled by ``lifecycle_term`` on supervised rows when configured)."""
+        """The bound applied to ``row`` (scaled by ``|lifecycle_term|`` on supervised rows when configured)."""
         limit = self.bound()
         if limit is not None and row is not None and row.supervised and self.settings.scale_supervised_row_bound:
-            return limit * float(row.lifecycle_term)
+            return limit * abs(float(row.lifecycle_term))
         return limit
 
     def record(self, norm: float, *, clipped: bool, dropped: bool) -> None:
@@ -549,6 +558,8 @@ def batch_digest(rows: Sequence[TrainingRow]) -> str:
                 row_kind(row), len(row.input_ids), int(row.completion_tokens)]
         if int(row.multiplicity) != 1 or row.policy_multiplicity is not None:
             head.extend([int(row.multiplicity), int(row.effective_policy_multiplicity)])
+        if getattr(row, "deterrence", False):
+            head.append("deterrence")
         digest.update(json.dumps(head, separators=(",", ":")).encode("utf-8"))
         digest.update(prompt_token_digest(row.input_ids).encode("ascii"))
     return digest.hexdigest()
@@ -1550,10 +1561,20 @@ def policy_gradient_update(
                 )
                 supervised_denom = weight["groups"] if settings.supervised_normalization == "groups" else weight["supervised_rows"]
                 supervised_scale = 1.0 / max(1, supervised_denom)
-                seq_logprob = logprobs.mean()
-                if settings.supervised_max_logprob is not None:
-                    seq_logprob = torch.clamp(seq_logprob, max=float(settings.supervised_max_logprob))
-                supervised_term = -seq_logprob * float(row.lifecycle_term)
+                token_count = max(1, int(logprobs.numel()))
+                seq_sum = logprobs.sum()
+                weight_term = float(row.lifecycle_term)
+                if getattr(row, "deterrence", False):
+                    seq_prob = torch.exp(seq_sum)
+                    if settings.deterrence_min_prob > 0.0 and float(seq_prob.detach()) < float(settings.deterrence_min_prob):
+                        supervised_term = seq_sum * 0.0
+                    else:
+                        clamped_prob = torch.clamp(seq_prob, max=1.0 - 1e-6)
+                        supervised_term = (-torch.log1p(-clamped_prob) / token_count) * weight_term
+                else:
+                    if settings.supervised_max_seq_logprob is not None:
+                        seq_sum = torch.clamp(seq_sum, max=float(settings.supervised_max_seq_logprob))
+                    supervised_term = -(seq_sum / token_count) * weight_term
                 supervised_loss = supervised_term * supervised_scale
                 loss = supervised_loss
                 components["supervised"] = supervised_loss

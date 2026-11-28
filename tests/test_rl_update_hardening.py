@@ -122,14 +122,15 @@ class SettingsValidationTests(unittest.TestCase):
         defaults = UpdateSettings()
         self.assertIsNone(defaults.dual_clip_ratio)
         self.assertFalse(defaults.kl_on_supervised)
-        self.assertIsNone(defaults.supervised_max_logprob)
+        self.assertIsNone(defaults.supervised_max_seq_logprob)
+        self.assertEqual(defaults.deterrence_min_prob, 0.0)
         defaults.validate()
 
         # Valid WP2 configurations
         UpdateSettings(clip_ratio=0.2, dual_clip_ratio=3.0).validate()
         UpdateSettings(clip_ratio=0.2, dual_clip_ratio=1.2001).validate()
-        UpdateSettings(kl_on_supervised=True, supervised_max_logprob=0.0).validate()
-        UpdateSettings(kl_on_supervised=True, supervised_max_logprob=math.log(0.85)).validate()
+        UpdateSettings(kl_on_supervised=True, supervised_max_seq_logprob=0.0).validate()
+        UpdateSettings(kl_on_supervised=True, supervised_max_seq_logprob=math.log(0.75), deterrence_min_prob=0.05).validate()
 
         # dual_clip_ratio without clip_ratio
         with self.assertRaisesRegex(ValueError, "dual_clip_ratio requires clip_ratio to be set"):
@@ -145,10 +146,15 @@ class SettingsValidationTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=f"kl_on_supervised={bad_kl_sup!r}"):
                 UpdateSettings(kl_on_supervised=bad_kl_sup).validate()  # type: ignore[arg-type]
 
-        # Invalid supervised_max_logprob values
+        # Invalid supervised_max_seq_logprob values
         for bad_cap in (True, False, "0.0", 0.001, 1.0, float("nan"), float("inf"), float("-inf")):
-            with self.assertRaises(ValueError, msg=f"supervised_max_logprob={bad_cap!r}"):
-                UpdateSettings(supervised_max_logprob=bad_cap).validate()  # type: ignore[arg-type]
+            with self.assertRaises(ValueError, msg=f"supervised_max_seq_logprob={bad_cap!r}"):
+                UpdateSettings(supervised_max_seq_logprob=bad_cap).validate()  # type: ignore[arg-type]
+
+        # Invalid deterrence_min_prob values
+        for bad_det in (True, False, "0.05", -0.01, 1.0, 1.5, float("nan"), float("inf")):
+            with self.assertRaises(ValueError, msg=f"deterrence_min_prob={bad_det!r}"):
+                UpdateSettings(deterrence_min_prob=bad_det).validate()  # type: ignore[arg-type]
 
     def test_row_settings_preservation_multiplicity_validation(self) -> None:
         self.assertEqual(PRESERVATION_MULTIPLICITIES, ("sampled", "group"))
@@ -466,52 +472,103 @@ class SupervisedHardeningTests(unittest.TestCase):
                 )
             )
 
-    def test_supervised_max_logprob_caps_confident_rows_and_pushes_uncertain_rows(self) -> None:
-        sup_row = build_step_row(
+    def test_supervised_max_seq_logprob_is_length_invariant_and_deterrence_respects_min_prob(self) -> None:
+        # Verify sequence-total log-probability ceiling applies to full call probability exp(sum_j log p_j),
+        # regardless of whether completion has 2 tokens or 13 tokens!
+        for comp_ids in ([4, 5], [4, 5, 6, 7, 8, 9, 10, 11, 4, 5, 6, 7, 8]):
+            sup_row = build_step_row(
+                root="r",
+                sample_index=2000,
+                step=0,
+                advantage=0.0,
+                prompt_ids=[1, 2, 3],
+                completion_ids=comp_ids,
+                max_length=64,
+                lifecycle_term=0.75,
+                supervised=True,
+            )
+            probe = _TinyLM(seed=5)
+            seq_lp = float(completion_logprobs(probe, sup_row).sum().item())
+            token_count = len(comp_ids)
+
+            # Case A: ceiling strictly below current seq_lp -> full call already confident, gradient is 0!
+            m_above = _TinyLM(seed=5)
+            rec_above = _GradRecorder(m_above)
+            rep_above = policy_gradient_update(
+                m_above,
+                [sup_row],
+                UpdateSettings(optimizer_steps=1, max_grad_norm=1e9, supervised_max_seq_logprob=seq_lp - 0.2),
+                optimizer=rec_above,
+            )
+            self.assertTrue(torch.equal(rec_above.grad, torch.zeros_like(rec_above.grad)))
+            self.assertAlmostEqual(rep_above.supervised_loss[0], -((seq_lp - 0.2) / token_count) * 0.75, places=6)
+
+            # Case B: ceiling at log(0.75) > current seq_lp -> identical gradient to uncapped supervised loss!
+            m_below = _TinyLM(seed=5)
+            rec_below = _GradRecorder(m_below)
+            policy_gradient_update(
+                m_below,
+                [sup_row],
+                UpdateSettings(optimizer_steps=1, max_grad_norm=1e9, supervised_max_seq_logprob=math.log(0.75)),
+                optimizer=rec_below,
+            )
+            m_plain = _TinyLM(seed=5)
+            rec_plain = _GradRecorder(m_plain)
+            policy_gradient_update(
+                m_plain,
+                [sup_row],
+                UpdateSettings(optimizer_steps=1, max_grad_norm=1e9, supervised_max_seq_logprob=None),
+                optimizer=rec_plain,
+            )
+            self.assertGreater(float(rec_below.grad.abs().max()), 0.0)
+            self.assertTrue(torch.equal(rec_below.grad, rec_plain.grad))
+
+        # Case C: Deterrence row (deterrence=True, positive lifecycle_term weight) with scale_supervised_row_bound=True
+        det_row = build_step_row(
             root="r",
-            sample_index=2000,
+            sample_index=2001,
             step=0,
             advantage=0.0,
             prompt_ids=[1, 2, 3],
-            completion_ids=[4, 5],
+            completion_ids=[4],
             max_length=64,
-            lifecycle_term=0.75,
+            lifecycle_term=0.40,
             supervised=True,
+            deterrence=True,
         )
-        probe = _TinyLM(seed=5)
-        mean_lp = float(completion_logprobs(probe, sup_row).mean().item())
+        m_probe = _TinyLM(seed=5)
+        p_det = float(torch.exp(completion_logprobs(m_probe, det_row).sum()).item())
 
-        # Case A: threshold strictly below current mean_lp -> already confident, gradient is identically 0!
-        m_above = _TinyLM(seed=5)
-        rec_above = _GradRecorder(m_above)
-        rep_above = policy_gradient_update(
-            m_above,
-            [sup_row],
-            UpdateSettings(optimizer_steps=1, max_grad_norm=1e9, supervised_max_logprob=mean_lp - 0.2),
-            optimizer=rec_above,
+        # Below deterrence_min_prob -> zero loss & zero gradient
+        m_gated = _TinyLM(seed=5)
+        rec_gated = _GradRecorder(m_gated)
+        rep_gated = policy_gradient_update(
+            m_gated,
+            [det_row],
+            UpdateSettings(optimizer_steps=1, max_grad_norm=1e9, deterrence_min_prob=min(0.99, p_det + 0.05)),
+            optimizer=rec_gated,
         )
-        self.assertTrue(torch.equal(rec_above.grad, torch.zeros_like(rec_above.grad)))
-        self.assertAlmostEqual(rep_above.supervised_loss[0], -(mean_lp - 0.2) * 0.75, places=6)
+        self.assertTrue(torch.equal(rec_gated.grad, torch.zeros_like(rec_gated.grad)))
+        self.assertEqual(rep_gated.supervised_loss[0], 0.0)
 
-        # Case B: threshold above current mean_lp (e.g. -0.05 > ~-2.5) -> full supervised gradient!
-        m_below = _TinyLM(seed=5)
-        rec_below = _GradRecorder(m_below)
-        policy_gradient_update(
-            m_below,
-            [sup_row],
-            UpdateSettings(optimizer_steps=1, max_grad_norm=1e9, supervised_max_logprob=-0.05),
-            optimizer=rec_below,
+        # Above deterrence_min_prob -> positive unlikelihood loss & bounded nonzero gradient
+        m_active = _TinyLM(seed=5)
+        rec_active = _GradRecorder(m_active)
+        rep_active = policy_gradient_update(
+            m_active,
+            [det_row],
+            UpdateSettings(
+                optimizer_steps=1,
+                max_grad_norm=1e9,
+                max_row_grad_norm=1.0,
+                scale_supervised_row_bound=True,
+                deterrence_min_prob=max(0.0, p_det * 0.5),
+            ),
+            optimizer=rec_active,
         )
-        m_plain = _TinyLM(seed=5)
-        rec_plain = _GradRecorder(m_plain)
-        policy_gradient_update(
-            m_plain,
-            [sup_row],
-            UpdateSettings(optimizer_steps=1, max_grad_norm=1e9, supervised_max_logprob=None),
-            optimizer=rec_plain,
-        )
-        self.assertGreater(float(rec_below.grad.abs().max()), 0.0)
-        self.assertTrue(torch.equal(rec_below.grad, rec_plain.grad))
+        self.assertGreater(rep_active.supervised_loss[0], 0.0)
+        self.assertGreater(float(rec_active.grad.abs().max()), 0.0)
+        self.assertLessEqual(float(rec_active.grad.norm()), 0.40 + 1e-5)
 
 
 @unittest.skipIf(torch is None, "torch is not installed")
@@ -667,7 +724,7 @@ class PreemptionCheckpointHardeningTests(unittest.TestCase):
             clip_ratio=0.2,
             dual_clip_ratio=3.0,
             kl_on_supervised=True,
-            supervised_max_logprob=-1.5,
+            supervised_max_seq_logprob=-3.0,
             max_row_grad_norm=0.5,
             step_diagnostics=True,
             diagnostic_components=True,
@@ -702,13 +759,13 @@ class PreemptionCheckpointHardeningTests(unittest.TestCase):
             self.assertEqual(saved_state["plan_digest"], expected.row_accounting["plan_digest"])
             self.assertEqual(saved_state["settings"]["dual_clip_ratio"], 3.0)
             self.assertTrue(saved_state["settings"]["kl_on_supervised"])
-            self.assertEqual(saved_state["settings"]["supervised_max_logprob"], -1.5)
+            self.assertEqual(saved_state["settings"]["supervised_max_seq_logprob"], -3.0)
 
             # Changing any WP2 setting on resume is rejected
             for bad_override in (
                 {"dual_clip_ratio": 4.0},
                 {"kl_on_supervised": False},
-                {"supervised_max_logprob": None},
+                {"supervised_max_seq_logprob": None},
             ):
                 with self.assertRaisesRegex(RuntimeError, "other settings"):
                     policy_gradient_update(

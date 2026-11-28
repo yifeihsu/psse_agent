@@ -1,11 +1,11 @@
-"""Zero-Domain-Rule & Observation/Truth-Isolation Invariant Gate Tests.
+"""Zero-Domain-Rule & Observation/Truth-Isolation Invariant Gate Tests (Streamlined V2).
 
-Enforces Section 0 and Section 4.2 of ``docs/minimal_rl_accuracy_efficiency_workplan_20261128.md``:
+Enforces the governing contract of ``docs/minimal_rl_accuracy_efficiency_workplan_20261128.md``:
 1. No ``CORRECTION_TOOLS`` or numerical estimator threshold gates in fork selection, RL rows/update, or RL driver.
 2. ``is_noop_inspect`` may check ``flip_chi_square is not None`` for column presence only, never numerical comparisons.
-3. Fork selection (``better_branches``, ``states_above_the_own_return``) depends strictly on scalar ``return`` and
-   execution status—flipping hidden truth booleans (``solved``, ``strict_solved``) never alters selected actions,
-   margins, or state sets.
+3. Fork selection (``better_branches``, ``harmful_branches``, ``states_above_the_own_return``, ``min_target_return``)
+   depends strictly on scalar ``return`` and execution status—flipping hidden truth booleans (``solved``,
+   ``strict_solved``) never alters selected actions, margins, harms, or state sets.
 4. ``MinimalDiagnosisEnv.observation()`` and ``state_digest()`` remain strictly free of trainer-only and audit keys.
 """
 from __future__ import annotations
@@ -16,7 +16,13 @@ from pathlib import Path
 from typing import Any
 
 from psse_env.minimal.env import MinimalDiagnosisEnv
-from psse_env.minimal.forks import STATUS_RAN, better_branches, state_digest, states_above_the_own_return
+from psse_env.minimal.forks import (
+    STATUS_RAN,
+    better_branches,
+    harmful_branches,
+    state_digest,
+    states_above_the_own_return,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -86,9 +92,9 @@ def test_forks_flip_chi_square_used_only_for_column_presence_in_is_noop_inspect(
     assert functions_referencing_flip in ([], ["is_noop_inspect"])
 
 
-def test_fork_selection_is_strictly_independent_of_hidden_solved_booleans() -> None:
+def test_fork_selection_and_deterrence_are_strictly_independent_of_hidden_solved_booleans() -> None:
     base_record: dict[str, Any] = {
-        "own": {"return": -0.05, "solved": False, "strict_solved": False, "actions": 5},
+        "own": {"return": 0.88, "solved": True, "strict_solved": True, "actions": 4},
         "branches": [
             {
                 "state": 0,
@@ -105,17 +111,29 @@ def test_fork_selection_is_strictly_independent_of_hidden_solved_booleans() -> N
             },
             {
                 "state": 1,
-                "tool": "correct_parameters",
+                "tool": "undo",
                 "status": STATUS_RAN,
                 "executed": True,
                 "noop": False,
-                "action": {"tool": "correct_parameters", "arguments": {"line": 4}},
-                "arguments": "beam",
-                "beam_rank": 1,
-                "return": 0.42,
+                "action": {"tool": "undo", "arguments": {}},
+                "arguments": "own_decoding",
+                "return": 0.25,
                 "solved": False,
                 "strict_solved": False,
-                "actions": 4,
+                "actions": 5,
+            },
+            {
+                "state": 2,
+                "tool": "finish",
+                "status": STATUS_RAN,
+                "executed": True,
+                "noop": False,
+                "action": {"tool": "finish", "arguments": {"outcome": "unresolved"}},
+                "arguments": "given",
+                "return": -0.02,
+                "solved": False,
+                "strict_solved": False,
+                "actions": 2,
             },
         ],
     }
@@ -126,12 +144,19 @@ def test_fork_selection_is_strictly_independent_of_hidden_solved_booleans() -> N
         branch["solved"] = not branch["solved"]
         branch["strict_solved"] = not branch["strict_solved"]
 
-    assert states_above_the_own_return(base_record) == states_above_the_own_return(flipped)
-    for min_gain in (0.0, 0.02, 0.10):
-        chosen_base = better_branches(base_record, min_gain=min_gain)
-        chosen_flip = better_branches(flipped, min_gain=min_gain)
-        strip = lambda items: [{k: v for k, v in item.items() if k not in ("solved", "strict_solved")} for item in items]
-        assert strip(chosen_base) == strip(chosen_flip)
+    for floor in (None, 0.55):
+        assert states_above_the_own_return(base_record, min_target_return=floor) == states_above_the_own_return(
+            flipped, min_target_return=floor
+        )
+        for min_gain in (0.0, 0.02, 0.10):
+            chosen_base = better_branches(base_record, min_gain=min_gain, min_target_return=floor)
+            chosen_flip = better_branches(flipped, min_gain=min_gain, min_target_return=floor)
+            strip = lambda items: [{k: v for k, v in item.items() if k not in ("solved", "strict_solved")} for item in items]
+            assert strip(chosen_base) == strip(chosen_flip)
+
+    assert harmful_branches(base_record, harm_margin=0.25, min_own_return=0.5) == harmful_branches(
+        flipped, harm_margin=0.25, min_own_return=0.5
+    )
 
 
 def test_minimal_env_observation_exposes_no_trainer_or_audit_fields() -> None:

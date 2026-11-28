@@ -52,10 +52,6 @@ class StepRecord:
     #: (:mod:`psse_env.rl.prompt_digest`); ``None`` for records made before
     #: 2026-10-17 or by policies that do not report it.
     prompt_digest: str | None = None
-    #: Shaped per-step scalar reward and return-to-go (:mod:`psse_env.minimal.scoring`);
-    #: ``None`` for legacy or non-minimal rollouts.
-    step_reward: float | None = None
-    return_to_go: float | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -79,8 +75,6 @@ class StepRecord:
             error_code=value.get("error_code"),
             token_probabilities=[float(item) for item in value.get("token_probabilities") or []],
             prompt_digest=(str(value["prompt_digest"]) if value.get("prompt_digest") else None),
-            step_reward=(None if value.get("step_reward") is None else float(value["step_reward"])),
-            return_to_go=(None if value.get("return_to_go") is None else float(value["return_to_go"])),
         )
 
 

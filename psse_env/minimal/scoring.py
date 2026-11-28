@@ -64,13 +64,6 @@ def action_signature(action: Any) -> str:
     return f"text:{action!r}"
 
 
-def _event_to_version(event: Mapping[str, Any]) -> int:
-    result = event.get("result") or {}
-    if result.get("status") == "ok" and "to_version" in result:
-        return int(result["to_version"])
-    return int(event.get("version", 0))
-
-
 def _close(observed: Any, expected: Any, absolute: float, relative: float) -> bool:
     from psse_env.dagger.release_audit import _values_close
 
@@ -275,28 +268,20 @@ def estimator_passes(estimate: Mapping[str, Any]) -> bool:
 
 def score_episode(root: Mapping[str, Any], *, final: Mapping[str, Any], modifications: Sequence[Mapping[str, Any]],
                   declared: str | None, estimate: Mapping[str, Any], history: Sequence[Mapping[str, Any]] = (),
-                  cost: Mapping[str, Any] | None = None,
-                  version_states: Mapping[int, Mapping[str, Any]] | None = None,
-                  step_costs: Sequence[Mapping[str, int]] | None = None) -> dict[str, Any]:
+                  cost: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Score a finished episode against the scenario's truth."""
     scenario = audit_scenario(root)
     physical = physical_comparison(scenario, final)
     strict = strict_audit(scenario, final, modifications, declared=declared)
     errors = 0
     refused_counts: dict[str, int] = {}
-    repeat_increments: list[int] = []
     for event in history:
-        failed = (event.get("result") or {}).get("status") != "ok"
-        if failed:
+        if (event.get("result") or {}).get("status") != "ok":
             errors += 1
             sig = action_signature(event.get("action"))
-            prior = refused_counts.get(sig, 0)
-            repeat_increments.append(prior)
-            refused_counts[sig] = prior + 1
-        else:
-            repeat_increments.append(0)
+            refused_counts[sig] = refused_counts.get(sig, 0) + 1
     repeated_units = sum(count * (count - 1) // 2 for count in refused_counts.values() if count >= 2)
-    scored: dict[str, Any] = {
+    return {
         "contract": SCORING_CONTRACT,
         "scenario_id": str((root.get("execution") or {}).get("scenario_id") or scenario.get("scenario_id") or ""),
         "class": ((root.get("audit") or {}).get("compound") or {}).get("class"),
@@ -312,64 +297,19 @@ def score_episode(root: Mapping[str, Any], *, final: Mapping[str, Any], modifica
         "corrections_in_effect": len(modifications),
         "cost": dict(cost or {}),
     }
-    if version_states is not None:
-        normalized_states = {int(version): state for version, state in version_states.items()}
-        version_physical: dict[int, dict[str, Any]] = {
-            version: physical_comparison(scenario, state) for version, state in sorted(normalized_states.items())
-        }
-        transitions: list[dict[str, Any]] = []
-        for idx, event in enumerate(history):
-            from_version = int(event.get("version", 0))
-            to_version = _event_to_version(event)
-            if from_version not in version_physical:
-                version_physical[from_version] = physical_comparison(scenario, normalized_states[from_version])
-            if to_version not in version_physical:
-                version_physical[to_version] = physical_comparison(scenario, normalized_states[to_version])
-            before_phys = version_physical[from_version]
-            after_phys = version_physical[to_version]
-            raw_delta = step_costs[idx] if (step_costs is not None and idx < len(step_costs)) else {}
-            cost_delta = {key: int(raw_delta.get(key) or 0) for key in SOLVER_COST_KEYS}
-            transitions.append({
-                "from_version": from_version,
-                "to_version": to_version,
-                "repaired_before": int(before_phys["repaired"]),
-                "repaired_after": int(after_phys["repaired"]),
-                "true_errors": int(after_phys["true_errors"]),
-                "damaged_before": int(before_phys["damaged"]),
-                "damaged_after": int(after_phys["damaged"]),
-                "tool_error": bool((event.get("result") or {}).get("status") != "ok"),
-                "repeat_error_increment": int(repeat_increments[idx]),
-                "cost_delta": cost_delta,
-            })
-        scored["step_transitions"] = transitions
-    return scored
 
 
 def score_env(root: Mapping[str, Any], env: Any) -> dict[str, Any]:
     """Score the episode an environment has just finished."""
     declared = env.outcome if env.outcome in (OUTCOME_RESOLVED, OUTCOME_UNRESOLVED) else None
-    history = env.history()
-    unique_versions = {0}
-    for event in history:
-        if "version" in event:
-            unique_versions.add(int(event["version"]))
-        unique_versions.add(_event_to_version(event))
-    version_states = (
-        {version: env.version_state(version) for version in sorted(unique_versions)}
-        if hasattr(env, "version_state")
-        else None
-    )
-    step_costs = env.step_costs() if hasattr(env, "step_costs") else None
     return score_episode(
         root,
         final=env.final_state(),
         modifications=env.modifications_in_effect(),
         declared=declared,
         estimate=env.estimate(),
-        history=history,
+        history=env.history(),
         cost=env.cost(),
-        version_states=version_states,
-        step_costs=step_costs,
     )
 
 
@@ -398,15 +338,11 @@ class RewardWeights:
     #: Escalating penalty per repeated identical refused call unit, capped at ``repeat_tool_error_cap``.
     repeat_tool_error: float = 0.0
     repeat_tool_error_cap: float = 1.0
-    #: Deterministic numerical solver operation costs.
+    #: Deterministic numerical solver operation costs (off by default).
     wls_solve_cost: float = 0.0
     substation_solve_cost: float = 0.0
     parameter_fit_cost: float = 0.0
     measurement_repair_cost: float = 0.0
-    #: Partial credit for repaired fraction on unsolved episodes; off by default.
-    partial_repair: float = 0.0
-    #: Ng et al. potential-based per-step shaping weight; off by default.
-    step_potential_weight: float = 0.0
 
     def __post_init__(self) -> None:
         for item in fields(self):
@@ -427,8 +363,10 @@ class RewardWeights:
         return cls(**value)
 
 
-def _state_potential(repaired: int, true_errors: int, damaged: int, weights: RewardWeights) -> float:
-    return (int(repaired) / max(1, int(true_errors))) - min(weights.damage * int(damaged), weights.damage_cap)
+def max_episode_reward(weights: RewardWeights | None = None, *, min_actions: int = 1) -> float:
+    """Deterministic scalar reward ceiling of any episode taking at least ``min_actions`` steps."""
+    weights = weights or RewardWeights()
+    return float(weights.success - max(0, int(min_actions)) * weights.action_cost)
 
 
 def _solver_cost_of(counts: Mapping[str, Any], weights: RewardWeights) -> float:
@@ -440,23 +378,16 @@ def _solver_cost_of(counts: Mapping[str, Any], weights: RewardWeights) -> float:
     )
 
 
-def episode_reward(score: Mapping[str, Any], weights: RewardWeights | None = None, *,
-                   num_steps: int | None = None) -> dict[str, Any]:
+def episode_reward(score: Mapping[str, Any], weights: RewardWeights | None = None) -> dict[str, Any]:
     """The scalar reward of a scored episode and its terms."""
     weights = weights or RewardWeights()
-    if num_steps is not None and (isinstance(num_steps, bool) or not isinstance(num_steps, int) or num_steps < 0):
-        raise ValueError(f"num_steps must be a nonnegative integer when set, got {num_steps!r}")
     solved = bool(score["solved"])
     declared = score.get("declared")
     physical = score.get("physical") or {}
     outcome = weights.success if solved and declared == OUTCOME_RESOLVED else weights.unclaimed_success if solved else 0.0
-    true_errors = int(physical.get("true_errors") or 0)
-    repaired = int(physical.get("repaired") or 0)
-    partial_outcome = (weights.partial_repair * (repaired / true_errors)) if (not solved and true_errors > 0) else 0.0
     false_claim = weights.false_resolved if declared == OUTCOME_RESOLVED and not solved else 0.0
     damage = min(weights.damage * int(physical.get("damaged") or 0), weights.damage_cap)
-    action_count = int(score.get("actions") or 0)
-    actions = weights.action_cost * action_count
+    actions = weights.action_cost * int(score.get("actions") or 0)
     errors = weights.tool_error * int(score.get("tool_errors") or 0)
     cost = score.get("cost") or {}
     seconds = weights.tool_second * float(cost.get("tool_seconds") or 0.0)
@@ -465,7 +396,6 @@ def episode_reward(score: Mapping[str, Any], weights: RewardWeights | None = Non
     repeat_error_cost = min(weights.repeat_tool_error * repeat_units, weights.repeat_tool_error_cap)
     total = float(
         outcome
-        + partial_outcome
         - false_claim
         - damage
         - actions
@@ -474,50 +404,9 @@ def episode_reward(score: Mapping[str, Any], weights: RewardWeights | None = Non
         - solver_cost
         - repeat_error_cost
     )
-
-    horizon = action_count if num_steps is None else int(num_steps)
-    transitions = score.get("step_transitions")
-    step_rewards: list[float] = []
-    step_returns_to_go: list[float] = []
-    if horizon >= 1:
-        raw_rewards: list[float] = []
-        if isinstance(transitions, Sequence):
-            cum_repeat_units = 0
-            for step_idx in range(horizon):
-                if step_idx < len(transitions):
-                    tr = transitions[step_idx]
-                    tr_true_errors = int(tr.get("true_errors") or 0)
-                    phi_before = _state_potential(
-                        int(tr.get("repaired_before") or 0), tr_true_errors, int(tr.get("damaged_before") or 0), weights
-                    )
-                    phi_after = _state_potential(
-                        int(tr.get("repaired_after") or 0), tr_true_errors, int(tr.get("damaged_after") or 0), weights
-                    )
-                    potential_delta = weights.step_potential_weight * (phi_after - phi_before)
-                    inc = int(tr.get("repeat_error_increment") or 0)
-                    prev_rep = min(weights.repeat_tool_error * cum_repeat_units, weights.repeat_tool_error_cap)
-                    cum_repeat_units += inc
-                    next_rep = min(weights.repeat_tool_error * cum_repeat_units, weights.repeat_tool_error_cap)
-                    step_cost = (
-                        weights.action_cost
-                        + (weights.tool_error if bool(tr.get("tool_error")) else 0.0)
-                        + (next_rep - prev_rep)
-                        + _solver_cost_of(tr.get("cost_delta") or {}, weights)
-                    )
-                    raw_rewards.append(float(potential_delta - step_cost))
-                else:
-                    raw_rewards.append(0.0)
-        else:
-            even_action_cost = actions / horizon
-            raw_rewards = [float(-even_action_cost) for _ in range(horizon)]
-        prefix_sum = sum(raw_rewards[:-1])
-        step_rewards = list(raw_rewards[:-1]) + [float(total - prefix_sum)]
-        step_returns_to_go = [float(sum(step_rewards[idx:])) for idx in range(horizon)]
-
     return {
         "total": total,
         "outcome": float(outcome),
-        "partial_outcome": float(partial_outcome),
         "false_resolved": float(false_claim),
         "damage": float(damage),
         "action_cost": float(actions),
@@ -525,13 +414,12 @@ def episode_reward(score: Mapping[str, Any], weights: RewardWeights | None = Non
         "repeat_tool_error_cost": float(repeat_error_cost),
         "solver_cost": float(solver_cost),
         "tool_time_cost": float(seconds),
-        "step_rewards": step_rewards,
-        "step_returns_to_go": step_returns_to_go,
         "weights": asdict(weights),
     }
 
 
 __all__ = [
     "RewardWeights", "SCORING_CONTRACT", "action_signature", "audit_scenario", "correction_ledger", "episode_reward",
-    "estimator_passes", "physical_comparison", "score_env", "score_episode", "strict_audit", "truth_targets",
+    "estimator_passes", "max_episode_reward", "physical_comparison", "score_env", "score_episode", "strict_audit",
+    "truth_targets",
 ]

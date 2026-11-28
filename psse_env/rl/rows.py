@@ -176,6 +176,9 @@ class TrainingRow:
     #: (``RowSettings.merge_shared_steps``); ``1`` without merging.
     multiplicity: int = 1
     policy_multiplicity: int | None = None
+    #: A supervised deterrence row: minimizes sequence unlikelihood ``-log(1 - p_seq)``
+    #: weighted by ``lifecycle_term > 0`` instead of positive log-likelihood.
+    deterrence: bool = False
 
     @property
     def policy_row(self) -> bool:
@@ -289,6 +292,7 @@ def build_step_row(
     supervised: bool = False,
     decision: Mapping[str, Any] | None = None,
     decision_credit: bool = False,
+    deterrence: bool = False,
 ) -> TrainingRow:
     if max_length <= 0:
         raise ValueError("max_length must be positive")
@@ -296,6 +300,8 @@ def build_step_row(
         raise ValueError("a lifecycle-only row needs a nonzero lifecycle term")
     if preservation and (lifecycle_term or lifecycle_only or supervised):
         raise ValueError("a preservation row carries no lifecycle term")
+    if deterrence and not supervised:
+        raise ValueError("a deterrence row must be a supervised row with a positive lifecycle_term weight")
     if supervised and (lifecycle_only or float(advantage) != 0.0 or not lifecycle_term or float(lifecycle_term) < 0.0
                        or sampling_probabilities is not None):
         raise ValueError("a supervised row has a positive lifecycle term, no advantage and no sampling record")
@@ -334,6 +340,7 @@ def build_step_row(
         supervised=bool(supervised),
         decision=dict(decision) if isinstance(decision, Mapping) else None,
         decision_credit=bool(decision_credit),
+        deterrence=bool(deterrence),
     )
 
 

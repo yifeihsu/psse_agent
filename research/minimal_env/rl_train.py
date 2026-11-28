@@ -81,7 +81,14 @@ if str(REPO_ROOT) not in sys.path:
 from psse_env.minimal.env import DEFAULT_MAX_ACTIONS, DEFAULT_TABLE_VERSIONS, MinimalDiagnosisEnv  # noqa: E402
 from psse_env.minimal import rollout as minimal_rollout  # noqa: E402
 from psse_env.minimal.episode import OUTCOME_PROMPT_LIMIT, run_episode  # noqa: E402
-from psse_env.minimal.forks import FORK_SAMPLE, ForkSettings, ForkStore, better_branches, fork_roots  # noqa: E402
+from psse_env.minimal.forks import (  # noqa: E402
+    FORK_SAMPLE,
+    ForkSettings,
+    ForkStore,
+    better_branches,
+    fork_roots,
+    harmful_branches,
+)
 from psse_env.minimal.forks import summarize as summarize_forks  # noqa: E402
 from psse_env.minimal.rollout import rollout_roots  # noqa: E402
 from psse_env.minimal.scoring import RewardWeights  # noqa: E402
@@ -118,6 +125,7 @@ from psse_env.rl.update import (  # noqa: E402
     UpdateCheckpoint,
     UpdateSettings,
     build_optimizer,
+    completion_logprobs,
     load_optimizer_state,
     optimizer_steps_taken,
     policy_gradient_update,
@@ -130,6 +138,8 @@ DRIVER_CONTRACT = "minimal_rl_driver_v1"
 EXAMPLE_CONTRACT = "minimal_truth_built_example_v1"
 #: ``sample_index`` of such an example: beside the case's sampled episodes, never one of them.
 EXAMPLE_SAMPLE = 1000
+#: ``sample_index`` of a probability-gated deterrence fork row (distinct from ``FORK_SAMPLE``).
+DETERRENCE_SAMPLE = FORK_SAMPLE + 1
 PHASES = ("baseline", "rollout", "update", "evaluate")
 ITERATION_PHASES = ("rollout", "update", "evaluate")
 SHARDED_PHASES = ("baseline", "rollout", "evaluate")
@@ -190,8 +200,10 @@ class FocusSettings:
 class MinimalRLConfig:
     output_dir: str
     training_suite: str
-    #: The adapter the run starts from, and the reference of the KL penalty: the supervised model.
+    #: The adapter the run starts from, and by default the reference of the KL penalty: the supervised model.
     initial_adapter: str
+    #: Optional explicit KL reference adapter (``None``: ``initial_adapter``).
+    kl_reference_adapter: str | None = None
     development_suite: str | None = None
     #: The first N development cases only (a smoke); null is the whole suite.
     development_limit: int | None = None
@@ -282,6 +294,10 @@ class MinimalRLConfig:
 
     def validate(self) -> None:
         self._spec()
+        if self.kl_reference_adapter is not None and (
+            not isinstance(self.kl_reference_adapter, str) or not self.kl_reference_adapter.strip()
+        ):
+            raise ValueError("kl_reference_adapter must be a non-empty path when set")
         if isinstance(self.samples_per_root, bool) or int(self.samples_per_root) < 2:
             raise ValueError("samples_per_root must be at least 2: an advantage is relative to the case's other samples")
         if int(self.max_actions) < 1 or int(self.max_length) < 1 or int(self.table_versions) < 0:
@@ -340,7 +356,11 @@ class MinimalRLConfig:
         return bool(self.development_suite) and bool(self.evaluate_every_iteration) and (int(iteration) + 1) % int(self.evaluate_every) == 0
 
     def update_settings(self, iteration: int) -> UpdateSettings:
-        return UpdateSettings(**{**self.update, "seed": self.seed + int(iteration), "temperature": float(self.temperature)})
+        payload = dict(self.update)
+        forks = self.fork_settings()
+        if forks.enabled and float(forks.deterrence_weight) > 0.0 and "deterrence_min_prob" not in payload:
+            payload["deterrence_min_prob"] = float(forks.deterrence_min_prob)
+        return UpdateSettings(**{**payload, "seed": self.seed + int(iteration), "temperature": float(self.temperature)})
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -903,14 +923,154 @@ def example_rows(examples: Sequence[tuple[Trajectory, float]], *, weight: float,
 
 
 def stored_forks(out: Path, settings: ForkSettings) -> list[dict[str, Any]]:
-    """The forked cases of an iteration with a state to teach: each case's stored payload with ``better``, the
-    branches ``psse_env.minimal.forks.better_branches`` keeps of its stored record under ``settings.min_gain``."""
+    """The forked cases of an iteration with a state to teach: each case's stored payload with ``better``
+    (and ``harmful`` candidates when ``settings.deterrence_weight > 0``)."""
     found: list[dict[str, Any]] = []
+    want_deterrence = float(settings.deterrence_weight) > 0.0
     for _case, payload in ForkStore(out / "forks").iter():
-        better = better_branches(payload["record"], settings.min_gain)
-        if better:
-            found.append({**payload, "better": better})
+        record = payload["record"]
+        better = better_branches(record, settings.min_gain, min_target_return=settings.min_target_return)
+        harmful = (
+            harmful_branches(
+                record,
+                harm_margin=settings.deterrence_harm_margin,
+                min_own_return=settings.deterrence_min_own_return,
+            )
+            if want_deterrence
+            else []
+        )
+        if better or harmful:
+            found.append({**payload, "better": better, "harmful": harmful})
     return found
+
+
+def deterrence_rows(
+    payloads: Sequence[Mapping[str, Any]],
+    *,
+    model: Any,
+    fork_settings: ForkSettings,
+    update_settings: UpdateSettings,
+    render_prompt: Callable[..., str],
+    prompt_token_ids: Callable[..., Any],
+    render_target: Callable[..., Sequence[int]],
+    max_length: int,
+    required_side_inputs: Sequence[str],
+    row_settings: RowSettings,
+    selection_cache: Path | None = None,
+) -> tuple[list[TrainingRow], dict[str, Any]]:
+    """Probability-gated deterrence rows: harmful branches the current policy gives probability ``>= deterrence_min_prob``.
+
+    At most one harmful branch is kept per ``(case, state)``, maximizing expected counterfactual harm
+    ``seq_prob * harm``.  Persists the selected branch indices to ``selection_cache`` before any optimizer step so a
+    preempted update resumes with the exact same batch digest.
+    """
+    import torch
+
+    report: dict[str, Any] = {
+        "candidates": 0,
+        "missing_observation": 0,
+        "unrenderable": 0,
+        "prompt_over_the_input_limit": 0,
+        "prompt_truncated_rows": 0,
+        "prompt_truncated_rows_rejected": 0,
+        "below_min_prob": 0,
+        "rows": 0,
+        "tokens": 0,
+        "weight": float(fork_settings.deterrence_weight),
+        "min_prob": float(fork_settings.deterrence_min_prob),
+        "rows_by_tool": {},
+    }
+    if not float(fork_settings.deterrence_weight) > 0.0:
+        return [], report
+
+    staged: list[tuple[str, int, dict[str, Any], TrainingRow]] = []
+    for payload in payloads:
+        case = str(payload["case"])
+        observations = payload.get("observations") or {}
+        for item in payload.get("harmful") or []:
+            report["candidates"] += 1
+            state_key = str(item["state"])
+            if state_key not in observations:
+                report["missing_observation"] += 1
+                continue
+            observation = model_view(observations[state_key])
+            prompt_ids, original = prompt_token_ids(render_prompt(observation))
+            if int(original) != len(prompt_ids):
+                report["prompt_over_the_input_limit"] += 1
+                continue
+            try:
+                target_ids = [int(value) for value in render_target(observation, item["action"])]
+            except ValueError:
+                target_ids = []
+            if not target_ids:
+                report["unrenderable"] += 1
+                continue
+            term = float(fork_settings.deterrence_weight) * float(item["harm"])
+            row = build_step_row(
+                root=case,
+                sample_index=DETERRENCE_SAMPLE,
+                step=int(item["state"]) + 1,
+                advantage=0.0,
+                prompt_ids=prompt_ids,
+                completion_ids=target_ids,
+                max_length=max_length,
+                required_side_inputs=required_side_inputs,
+                lifecycle_term=term,
+                supervised=True,
+                deterrence=True,
+            )
+            if row.prompt_truncated:
+                report["prompt_truncated_rows"] += 1
+                if row_settings.reject_truncated_prompts:
+                    report["prompt_truncated_rows_rejected"] += 1
+                    continue
+            row.trajectory_tokens = row.completion_tokens
+            staged.append((case, int(item["state"]), item, row))
+
+    if not staged:
+        return [], report
+
+    cached_choice: dict[str, dict[str, Any]] | None = None
+    if selection_cache is not None and selection_cache.is_file():
+        cached_choice = json.loads(selection_cache.read_text(encoding="utf-8"))
+
+    if cached_choice is None:
+        cached_choice = {}
+        best_by_state: dict[str, tuple[float, int, float]] = {}
+        model.eval()
+        with torch.no_grad():
+            for case, state, item, row in staged:
+                lp = completion_logprobs(
+                    model,
+                    row,
+                    use_logits_to_keep=update_settings.use_logits_to_keep,
+                    temperature=update_settings.temperature,
+                )
+                seq_prob = float(torch.exp(lp.detach().float().sum()).item())
+                if seq_prob < float(fork_settings.deterrence_min_prob):
+                    report["below_min_prob"] += 1
+                    continue
+                key = f"{case}:{state}"
+                score = seq_prob * float(item["harm"])
+                prev = best_by_state.get(key)
+                if prev is None or score > prev[0]:
+                    best_by_state[key] = (score, int(item["branch"]), seq_prob)
+        for key, (_score, branch_idx, seq_prob) in sorted(best_by_state.items()):
+            cached_choice[key] = {"branch": branch_idx, "seq_prob": round(seq_prob, 6)}
+        if selection_cache is not None:
+            _write_json(selection_cache, cached_choice)
+
+    kept_rows: list[TrainingRow] = []
+    for case, state, item, row in staged:
+        chosen = cached_choice.get(f"{case}:{state}")
+        if chosen is not None and int(chosen["branch"]) == int(item["branch"]):
+            kept_rows.append(row)
+            tool = str(item["tool"])
+            report["rows_by_tool"][tool] = int(report["rows_by_tool"].get(tool, 0)) + 1
+    report["rows"] = len(kept_rows)
+    report["tokens"] = sum(row.completion_tokens for row in kept_rows)
+    report["rows_by_tool"] = dict(sorted(report["rows_by_tool"].items()))
+    return kept_rows, report
 
 
 def fork_rows(payloads: Sequence[Mapping[str, Any]], *, weight: float, render_prompt: Callable[..., str],
@@ -1040,8 +1200,8 @@ def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Calla
                                   every_rows=int(config.update_checkpoint_rows))
     resume_dir = checkpoint.model_dir()
     start_adapter = str(resume_dir) if resume_dir is not None else manifest.current_adapter
-    # The KL reference is the run's starting adapter, never the adapter of the iteration before.
-    reference = config.initial_adapter if settings.beta_kl > 0.0 else None
+    # The KL reference defaults to the run's starting adapter unless ``kl_reference_adapter`` names another.
+    reference = (config.kl_reference_adapter or config.initial_adapter) if settings.beta_kl > 0.0 else None
     report["kl_reference"] = reference
     model, processor, side_inputs = load_trainable_model(config, start_adapter, reference_adapter=reference)
     try:
@@ -1065,6 +1225,33 @@ def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Calla
                 required_side_inputs=side_inputs, settings=row_settings)
             rows.extend(taught)
             _count_fork_rows(rows_report, taught_report)
+            if float(forks.deterrence_weight) > 0.0:
+                deterred, deterred_report = deterrence_rows(
+                    forked,
+                    model=model,
+                    fork_settings=forks,
+                    update_settings=settings,
+                    render_prompt=render,
+                    prompt_token_ids=prompt_ids,
+                    render_target=render_target,
+                    max_length=int(config.max_length),
+                    required_side_inputs=side_inputs,
+                    row_settings=row_settings,
+                    selection_cache=out / "deterrence_selected.json",
+                )
+                rows.extend(deterred)
+                rows_report["rows"] = int(rows_report.get("rows") or 0) + int(deterred_report["rows"])
+                rows_report["completion_tokens"] = int(rows_report.get("completion_tokens") or 0) + int(deterred_report["tokens"])
+                rows_report["supervised_rows"] = int(rows_report.get("supervised_rows") or 0) + int(deterred_report["rows"])
+                rows_report["supervised_tokens"] = int(rows_report.get("supervised_tokens") or 0) + int(deterred_report["tokens"])
+                rows_report["prompt_truncated_rows"] = (
+                    int(rows_report.get("prompt_truncated_rows") or 0) + int(deterred_report["prompt_truncated_rows"])
+                )
+                rows_report["prompt_truncated_rows_rejected"] = (
+                    int(rows_report.get("prompt_truncated_rows_rejected") or 0)
+                    + int(deterred_report["prompt_truncated_rows_rejected"])
+                )
+                rows_report["fork_deterrence"] = dict(deterred_report)
         report["rows"] = rows_report
         report["resumed_from_checkpoint"] = str(resume_dir) if resume_dir is not None else None
         if not rows:

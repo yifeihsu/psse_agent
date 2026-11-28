@@ -59,7 +59,6 @@ ESTIMATE_SUMMARY_KEYS = ("converged", "error", "chi_square", "chi_square_thresho
                          "residual_threshold", "bus_count", "line_count")
 ESTIMATE_TABLE_KEYS = ("buses", "lines", "meters")
 SUBSTATION_SUMMARY_KEYS = ("converged", "chi_square", "chi_square_threshold", "chi_square_dof", "max_residual")
-SOLVER_COST_KEYS = ("wls_solves", "substation_solves", "parameter_fits", "measurement_repairs")
 
 
 def execution_part(scenario: Mapping[str, Any]) -> dict[str, Any]:
@@ -107,7 +106,6 @@ class MinimalDiagnosisEnv:
         self._flips: dict[int, list[str]] = {}
         self._modifications: list[dict[str, Any]] = []
         self._history: list[dict[str, Any]] = []
-        self._step_costs: list[dict[str, int]] = []
         self._focus: list[int] = []
         self._steps = 0
         self._breakers = False
@@ -131,7 +129,6 @@ class MinimalDiagnosisEnv:
         self._flips = {}
         self._modifications = []
         self._history = []
-        self._step_costs = []
         self._focus = [0]
         self._steps = 0
         self._breakers = self.kernel.has_substation_model(self.store.state(0))
@@ -160,7 +157,6 @@ class MinimalDiagnosisEnv:
             raise RuntimeError("the episode is over")
         self._steps += 1
         event: dict[str, Any] = {"step": self._steps, "version": store.current}
-        cost_before = self.kernel.cost.snapshot()
         try:
             parsed = parse_action(action)
             event["action"] = parsed
@@ -170,8 +166,6 @@ class MinimalDiagnosisEnv:
         except ActionError as error:
             event.setdefault("action", {"tool": None, "arguments": {}})
             result = {"status": "error", "error_code": error.code, "error_detail": error.detail}
-        cost_after = self.kernel.cost.snapshot()
-        self._step_costs.append({key: int(cost_after[key]) - int(cost_before[key]) for key in SOLVER_COST_KEYS})
         event["result"] = result
         self._history.append(event)
         if not self.done and self._steps >= self.max_actions:
@@ -336,12 +330,6 @@ class MinimalDiagnosisEnv:
 
     def initial_state(self) -> dict[str, Any]:
         return self._require_store().state(0)
-
-    def version_state(self, version: int) -> dict[str, Any]:
-        return self._require_store().state(int(version))
-
-    def step_costs(self) -> list[dict[str, int]]:
-        return copy.deepcopy(self._step_costs)
 
     def modifications_in_effect(self) -> list[dict[str, Any]]:
         lineage = set(self._require_store().lineage())
