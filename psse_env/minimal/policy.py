@@ -19,6 +19,7 @@ would have earned.
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -75,6 +76,59 @@ class MinimalModelPolicy(_CanonicalResearchNativePolicy):
             return _validated_generated_action(text, parameters)
         except GateError:
             return text
+
+    def act_candidates(self, observation: Mapping[str, Any], *, k: int, tool: str | None = None) -> list[Any]:
+        """Up to ``k`` distinct candidate calls on ``observation`` from without-replacement beam decoding.
+
+        When ``tool`` is ``None``, decodes complete tool calls with no forced prefix; when ``tool`` is named, fixes
+        the tool prefix via :func:`forced_call_prefix` and decodes candidate argument completions for ``tool``.
+        Each candidate's text is validated via ``_validated_generated_action`` (catching ``GateError`` and keeping
+        the raw text, matching :meth:`act` / :meth:`act_forced`), deduplicated by canonical action signature in
+        beam rank order, and paired on :attr:`last_candidate_generations` with ``parsed_action`` and ``beam_rank``.
+        """
+        from psse_env.dagger.release_factories import _validated_generated_action
+
+        if isinstance(k, bool) or not isinstance(k, int) or int(k) < 1:
+            raise ValueError(f"candidate beam size k must be a positive integer, got {k!r}")
+        whole = self._whole(observation)
+        parameters = self.render_messages(whole)[2]
+        if tool is not None:
+            if tool not in parameters:
+                raise ValueError(f"{tool!r} is not a tool of this observation ({sorted(parameters)})")
+            prefix: str | None = forced_call_prefix(tool)
+        else:
+            prefix = None
+        raw_candidates = self.generate_candidates(whole, k=int(k), forced_prefix=prefix)
+        actions: list[Any] = []
+        kept_records: list[dict[str, Any]] = []
+        seen_signatures: set[str] = set()
+        for beam_rank, item in enumerate(raw_candidates):
+            text = str(item["text"]) if isinstance(item, Mapping) else str(item)
+            try:
+                parsed: Any = _validated_generated_action(text, parameters)
+            except GateError:
+                parsed = text
+            sig = _action_signature(parsed)
+            if sig in seen_signatures:
+                continue
+            seen_signatures.add(sig)
+            record = copy.deepcopy(dict(item)) if isinstance(item, Mapping) else {"text": text}
+            record["beam_rank"] = int(beam_rank)
+            record["parsed_action"] = copy.deepcopy(parsed)
+            kept_records.append(record)
+            actions.append(parsed)
+        self._last_candidate_generations = kept_records
+        return actions
+
+
+def _action_signature(action: Any) -> str:
+    if isinstance(action, Mapping):
+        return json.dumps(
+            {"tool": action.get("tool"), "arguments": action.get("arguments") or {}},
+            sort_keys=True,
+            default=str,
+        )
+    return f"text:{action!r}"
 
 
 def forced_call_prefix(tool: str) -> str:

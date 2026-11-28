@@ -712,6 +712,7 @@ class _CanonicalResearchNativePolicy:
         self._generation.validate()
         self._generation_calls = 0
         self._last_generation: dict[str, Any] | None = None
+        self._last_candidate_generations: list[dict[str, Any]] | None = None
         #: The shortest complete-history prompt the device refused since the last one it held.  An episode's
         #: history only grows, so its later prompts are tried once and not waited for again.
         self._memory_refused_tokens: int | None = None
@@ -734,6 +735,12 @@ class _CanonicalResearchNativePolicy:
         """
 
         return copy.deepcopy(self._last_generation)
+
+    @property
+    def last_candidate_generations(self) -> list[dict[str, Any]] | None:
+        """The latest candidate generation records from :meth:`generate_candidates`, or ``None``."""
+
+        return copy.deepcopy(self._last_candidate_generations)
 
     def render_messages(
         self, observation: Mapping[str, Any]
@@ -869,23 +876,39 @@ class _CanonicalResearchNativePolicy:
         self._last_generation = record
         self._generation_calls += 1
 
-    def generate_text(self, observation: Mapping[str, Any], *, forced_prefix: str | None = None) -> str:
-        """Generate the model's answer to ``observation``.
+    def _candidate_generation_kwargs(self, torch_module: Any, beam_size: int) -> dict[str, Any]:
+        """Decoding arguments for without-replacement sequence candidate generation."""
 
-        ``forced_prefix`` is text the answer is made to start with: its tokens are appended to the prompt and the
-        model writes what follows, so the answer is the prefix and the model's continuation of it.  Such a call
-        is an intervention of the harness (a fork of an episode, ``psse_env.minimal.forks``): its record carries
-        ``forced_prefix_tokens`` and no token probabilities, and it is never a sampled training row.
-        """
+        if int(beam_size) == 1:
+            return {
+                **self._generation_kwargs(torch_module),
+                "num_beams": 1,
+                "num_return_sequences": 1,
+            }
+        # Pass neutral temperature=1.0 so HuggingFace GenerationConfig never
+        # rejects temperature=0.0 when num_beams > 1 under do_sample=False.
+        return {
+            "do_sample": False,
+            "temperature": 1.0,
+            "num_beams": int(beam_size),
+            "num_return_sequences": int(beam_size),
+        }
 
+    def _prepare_and_run_generate(
+        self,
+        observation: Mapping[str, Any],
+        *,
+        forced_prefix: str | None = None,
+        want_scores: bool = False,
+        generation_kwargs_fn: Any = None,
+    ) -> tuple[Any, ...]:
         from psse_env.dagger.preliminary_e2b_eval import (
             MAX_INPUT_TOKENS,
             MAX_NEW_TOKENS,
-            normalize_episode_state_reference,
         )
 
         self._last_action_metrics = {}
-        rendered, visible_tools, visible_parameters = self.render_prompt(observation)
+        rendered, _visible_tools, visible_parameters = self.render_prompt(observation)
         encoded = tokenize_rendered_text(self._bundle.processor, rendered)
         input_ids = encoded.get("input_ids")
         if input_ids is None or not hasattr(input_ids, "shape"):
@@ -957,19 +980,16 @@ class _CanonicalResearchNativePolicy:
             model_inputs = left_pad_model_inputs(model_inputs, pad_tokens=prefill_pad, pad_token_id=pad_token_id)
         started = time.perf_counter()
         self._bundle.model.eval()
-        # Sampling also records the probability each chosen token had under
-        # the sampling distribution, so a run can tell a peaked policy (every
-        # sample identical) from a broken one.
-        want_scores = bool(self._generation.do_sample)
         complete_view = is_complete_history_view(observation)
         memory_retries = 0
         pauses = MEMORY_RETRY_PAUSES
         if self._memory_refused_tokens is not None and prompt_length >= self._memory_refused_tokens:
             pauses = ()
+        kwargs_builder = generation_kwargs_fn or self._generation_kwargs
         while True:
             # Seeded per call, so an attempt repeated after the device ran out of
             # memory draws what the first one would have drawn.
-            generation_kwargs = self._generation_kwargs(torch)
+            generation_kwargs = kwargs_builder(torch)
             out_of_memory = False
             try:
                 with torch.inference_mode():
@@ -1013,6 +1033,61 @@ class _CanonicalResearchNativePolicy:
         generation_seconds = time.perf_counter() - started
         if self._memory_refused_tokens is not None and prompt_length >= self._memory_refused_tokens:
             self._memory_refused_tokens = None  # the device holds this length again
+        return (
+            torch,
+            generated,
+            visible_parameters,
+            prompt_ids_for_record,
+            forced_ids,
+            prompt_length,
+            original_prompt_length,
+            truncated_input_tokens,
+            conditioned_length,
+            prefill_pad,
+            pad_token_id,
+            complete_view,
+            memory_retries,
+            generation_seconds,
+        )
+
+    def generate_text(self, observation: Mapping[str, Any], *, forced_prefix: str | None = None) -> str:
+        """Generate the model's answer to ``observation``.
+
+        ``forced_prefix`` is text the answer is made to start with: its tokens are appended to the prompt and the
+        model writes what follows, so the answer is the prefix and the model's continuation of it.  Such a call
+        is an intervention of the harness (a fork of an episode, ``psse_env.minimal.forks``): its record carries
+        ``forced_prefix_tokens`` and no token probabilities, and it is never a sampled training row.
+        """
+
+        from psse_env.dagger.preliminary_e2b_eval import (
+            MAX_NEW_TOKENS,
+            normalize_episode_state_reference,
+        )
+
+        # Sampling also records the probability each chosen token had under
+        # the sampling distribution, so a run can tell a peaked policy (every
+        # sample identical) from a broken one.
+        want_scores = bool(self._generation.do_sample)
+        (
+            torch,
+            generated,
+            visible_parameters,
+            prompt_ids_for_record,
+            forced_ids,
+            prompt_length,
+            original_prompt_length,
+            truncated_input_tokens,
+            conditioned_length,
+            prefill_pad,
+            pad_token_id,
+            complete_view,
+            memory_retries,
+            generation_seconds,
+        ) = self._prepare_and_run_generate(
+            observation,
+            forced_prefix=forced_prefix,
+            want_scores=want_scores,
+        )
         sequences = generated.sequences if want_scores else generated
         sampled_ids = sequences[0][conditioned_length + prefill_pad :].detach().cpu()
         token_probabilities = (
@@ -1072,6 +1147,106 @@ class _CanonicalResearchNativePolicy:
             ensure_ascii=False,
             allow_nan=False,
         )
+
+    def generate_candidates(
+        self,
+        observation: Mapping[str, Any],
+        *,
+        k: int,
+        forced_prefix: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Generate ``k`` candidate completions in beam rank order without replacement.
+
+        Uses deterministic sequence beam search (``do_sample=False, num_beams=k, num_return_sequences=k``) when
+        ``k > 1`` and standard single-sequence decoding when ``k == 1``, over the exact prompt, ``forced_prefix``,
+        prefill pad, and complete-history memory handling of :meth:`generate_text`.  Candidate generation is a
+        harness intervention and never overwrites :attr:`last_generation`.
+        """
+
+        from psse_env.dagger.preliminary_e2b_eval import MAX_NEW_TOKENS
+
+        if isinstance(k, bool) or not isinstance(k, int) or int(k) < 1:
+            raise ValueError(f"candidate beam size k must be a positive integer, got {k!r}")
+        beam_size = int(k)
+        self._last_candidate_generations = None
+        (
+            torch,
+            generated,
+            _visible_parameters,
+            _prompt_ids_for_record,
+            forced_ids,
+            prompt_length,
+            original_prompt_length,
+            truncated_input_tokens,
+            conditioned_length,
+            prefill_pad,
+            pad_token_id,
+            complete_view,
+            memory_retries,
+            generation_seconds,
+        ) = self._prepare_and_run_generate(
+            observation,
+            forced_prefix=forced_prefix,
+            want_scores=False,
+            generation_kwargs_fn=lambda torch_mod: self._candidate_generation_kwargs(torch_mod, beam_size),
+        )
+        raw_sequences = generated.sequences if hasattr(generated, "sequences") else generated
+        sliced_rows = [
+            row[conditioned_length + prefill_pad :].detach().cpu()
+            for row in raw_sequences
+        ]
+        if complete_view and prompt_length >= MEMORY_RELEASE_PROMPT_TOKENS:
+            generated = raw_sequences = None
+            release_device_memory(torch)
+        candidates: list[dict[str, Any]] = []
+        trimmed_pads: list[int] = []
+        forced_tensor = (
+            torch.tensor(forced_ids, dtype=sliced_rows[0].dtype)
+            if (forced_ids and sliced_rows)
+            else None
+        )
+        for seq_ids in sliced_rows:
+            if forced_tensor is not None:
+                seq_ids = torch.cat((forced_tensor, seq_ids))
+            text, generated_tokens, trimmed_pad_tokens = decode_generated_response(
+                self._bundle.processor,
+                seq_ids,
+                pad_token_id=pad_token_id,
+            )
+            completion = seq_ids[: int(generated_tokens)]
+            completion_ids = [int(value) for value in completion.reshape(-1).tolist()]
+            candidate: dict[str, Any] = {
+                "text": str(text),
+                "completion_token_ids": completion_ids,
+                "generated_tokens": int(generated_tokens),
+                "prompt_tokens": int(prompt_length),
+                "original_prompt_tokens": int(original_prompt_length),
+            }
+            if forced_ids:
+                candidate["forced_prefix_tokens"] = len(forced_ids)
+            candidates.append(candidate)
+            trimmed_pads.append(int(trimmed_pad_tokens))
+        first_ids = candidates[0]["completion_token_ids"] if candidates else []
+        repetition = _token_repetition_metrics(first_ids)
+        self._last_action_metrics = {
+            "prompt_tokens": prompt_length,
+            "original_prompt_tokens": original_prompt_length,
+            "truncated_input_tokens": truncated_input_tokens,
+            "generated_tokens": int(candidates[0]["generated_tokens"]) if candidates else 0,
+            "candidate_beam_size": int(beam_size),
+            "candidates_returned": len(candidates),
+            "generation_seconds": float(generation_seconds),
+            "hit_max_new_tokens": any(int(item["generated_tokens"]) >= MAX_NEW_TOKENS for item in candidates),
+            "forced_tool_prefix": forced_prefix,
+            "trimmed_trailing_pad_tokens": int(trimmed_pads[0]) if trimmed_pads else 0,
+            "prefill_pad_tokens": int(prefill_pad),
+            **repetition,
+        }
+        if memory_retries:
+            self._last_action_metrics["memory_retries"] = memory_retries
+        self._generation_calls += 1
+        self._last_candidate_generations = candidates
+        return copy.deepcopy(candidates)
 
     def act(self, observation: Mapping[str, Any]) -> dict[str, Any]:
         return _validated_generated_action(
@@ -1145,6 +1320,11 @@ class ResearchGemmaPolicy:
     def last_generation(self) -> dict[str, Any] | None:
         getter = getattr(self._canonical_policy, "last_generation", None)
         return copy.deepcopy(getter) if isinstance(getter, Mapping) else getter
+
+    @property
+    def last_candidate_generations(self) -> list[dict[str, Any]] | None:
+        getter = getattr(self._canonical_policy, "last_candidate_generations", None)
+        return copy.deepcopy(getter) if isinstance(getter, list) else getter
 
     @property
     def research_policy_identity(self) -> dict[str, Any]:
