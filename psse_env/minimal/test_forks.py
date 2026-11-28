@@ -137,6 +137,8 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual((settings.weight, settings.min_gain, settings.argument_samples), (2.0, 0.05, 2))
         for bad in ({"enabled": 1}, {"enabled": True, "weight": 0.0}, {"weight": -1.0}, {"min_gain": float("inf")},
                     {"argument_samples": -1}, {"argument_samples": 1.5}, {"own_tool_samples": -1},
+                    {"state_beam_size": -1}, {"state_beam_size": True}, {"tool_beam_size": 0}, {"tool_beam_size": False},
+                    {"state_beam_size": 4, "own_tool_samples": 2},
                     {"stop_on_refused_call": 1}, {"ignore_noop_inspect": "yes"},
                     {"max_consecutive_refused_states": -1}, {"max_consecutive_refused_states": True}, {"states": "last"}):
             with self.assertRaises(ValueError, msg=str(bad)):
@@ -324,9 +326,11 @@ class ForkCaseTests(unittest.TestCase):
         # Five tools in the model's own decoding, the other outcome of ``finish``, five sampled calls.
         self.assertEqual((totals["branches"], totals["branches_duplicate"], totals["branches_ran"]), (11, 4, 7))
 
-    def test_own_tool_samples_explore_other_correction_targets_without_sampling_other_tools(self) -> None:
+    def test_own_tool_samples_explore_any_non_finish_own_tool_without_domain_rules(self) -> None:
+        # Per the Zero-Domain-Rule contract, legacy ``own_tool_samples`` is tool-agnostic across all non-``finish``
+        # tools rather than privileging ``CORRECTION_TOOLS`` (only ``finish`` is grammar-enumerated over ``OUTCOMES``).
         root, order = ROOTS["control_meter"], ORDERS["control_meter"]
-        # The own episode tries a wrong meter correction ([0]) and then finishes; own_tool_samples=2 draws the true meters.
+
         class _WrongMeter(_Model):
             def act(self, observation: dict) -> dict:
                 self.calls += 1
@@ -339,7 +343,7 @@ class ForkCaseTests(unittest.TestCase):
         record = fork_case(root, env_factory=_env, policy=model, argument_policy=sampler,
                            settings=ForkSettings(enabled=True, own_tool_samples=2))["record"]
         sampled_state0 = [b for b in record["branches"] if b["state"] == 0 and b["arguments"] == ARGUMENTS_SAMPLED]
-        # Only ``correct_measurements`` (the own correction tool at state 0) is sampled; state 1's own tool is ``finish``.
+        # Only ``correct_measurements`` (the own tool at state 0) is sampled; state 1's own tool is ``finish``.
         self.assertEqual([b["tool"] for b in sampled_state0], ["correct_measurements", "correct_measurements"])
         self.assertEqual([b["tool"] for b in record["branches"] if b["state"] == 1 and b["arguments"] == ARGUMENTS_SAMPLED], [])
         # First sample repairs with the true meters; second repeats it and is skipped as duplicate.
@@ -347,6 +351,17 @@ class ForkCaseTests(unittest.TestCase):
                          (STATUS_RAN, True, STATUS_DUPLICATE))
         self.assertTrue(any(item["state"] == 0 and item["tool"] == "correct_measurements" and item["solved"]
                             for item in record["better"]))
+
+        # Tool-agnostic check: when state 0's own tool is ``inspect`` (non-correction, non-``finish``),
+        # ``own_tool_samples`` samples ``inspect`` as well rather than gating on a tool-class rule.
+        look_sampler = _Model(order, stop_after=0)
+        look_sampler.forced_answers = {"inspect": {"tool": "inspect", "arguments": {"view": "breakers"}}}
+        look_record = fork_case(
+            root, env_factory=_env, policy=_Model(order, stop_after=0, look_first=True), argument_policy=look_sampler,
+            settings=ForkSettings(enabled=True, own_tool_samples=1),
+        )["record"]
+        sampled_look = [b for b in look_record["branches"] if b["state"] == 0 and b["arguments"] == ARGUMENTS_SAMPLED]
+        self.assertEqual([(b["tool"], b["status"]) for b in sampled_look], [("inspect", STATUS_RAN)])
 
     def test_refused_calls_noop_inspects_and_repeated_refusal_loops_can_be_pruned(self) -> None:
         root, order = ROOTS["control_meter"], ORDERS["control_meter"]

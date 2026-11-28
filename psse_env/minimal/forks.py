@@ -51,7 +51,6 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from psse_env.minimal import observation as view
 from psse_env.minimal.actions import (
-    CORRECTION_TOOLS,
     FINISH,
     INSPECT,
     OUTCOMES,
@@ -68,9 +67,10 @@ from psse_env.rl.rollout import sample_seed, scenario_root
 #: v2 (2026-11-22): both outcomes of ``finish`` given by the harness; ``better`` compares a state with what going
 #: on can still reach and carries ``margin``.
 FORK_CONTRACT = "minimal_one_step_forks_v2"
-#: Who wrote the forced call's arguments: the policy's own decoding, the sampling policy, or the harness (the two
-#: outcomes of ``finish``, a whole call each).
+#: Who wrote the forced call's arguments: the policy's own greedy decoding, deterministic sequence beam decoding,
+#: the legacy sampling policy, or the harness (the two outcomes of ``finish``, a whole call each).
 ARGUMENTS_GREEDY = "own_decoding"
+ARGUMENTS_BEAM = "beam"
 ARGUMENTS_SAMPLED = "sampled"
 ARGUMENTS_GIVEN = "given"
 #: A branch that ran to the end of its episode with a valid call of the forced tool.
@@ -102,10 +102,13 @@ class ForkSettings:
     min_gain: float = 0.0
     #: Further branches per tool whose forced call a sampling policy writes (0: none).
     argument_samples: int = 0
-    #: Further sampled branches of the own episode's tool alone when that tool is a correction tool
-    #: (``correct_topology``, ``correct_parameters``, ``correct_measurements``), so wrong-object turns are
-    #: explored without sampling every other tool (0: none).
+    #: Legacy further sampled branches of the own episode's non-``finish`` tool alone, superseded by
+    #: ``state_beam_size`` (0: none; tool-agnostic across all non-``finish`` tools).
     own_tool_samples: int = 0
+    #: Unforced state-level candidate beam width decoded without replacement via ``policy.act_candidates`` (0: off).
+    state_beam_size: int = 0
+    #: Per-other-tool forced candidate beam width (1: standard single ``act_forced`` greedy call; >1: beam).
+    tool_beam_size: int = 1
     #: End a branch immediately after a forced call the environment refused (``better_branches`` never teaches
     #: a refused call; ``False`` keeps the continuation for diagnostics such as ``fork_probe``).
     stop_on_refused_call: bool = False
@@ -135,10 +138,14 @@ class ForkSettings:
                 raise ValueError(f"forks.{name} must be finite and nonnegative")
         if self.enabled and not float(self.weight) > 0.0:
             raise ValueError("forks.weight must be positive when forks are enabled")
-        for name in ("argument_samples", "own_tool_samples"):
+        for name in ("argument_samples", "own_tool_samples", "state_beam_size"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"forks.{name} must be a nonnegative integer")
+        if isinstance(self.tool_beam_size, bool) or not isinstance(self.tool_beam_size, int) or self.tool_beam_size < 1:
+            raise ValueError("forks.tool_beam_size must be a positive integer")
+        if self.state_beam_size > 0 and self.own_tool_samples > 0:
+            raise ValueError("use state_beam_size instead of legacy own_tool_samples")
         for name in ("stop_on_refused_call", "ignore_noop_inspect"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"forks.{name} must be true or false")
@@ -400,7 +407,9 @@ def better_branches(record: Mapping[str, Any], min_gain: float = 0.0) -> list[di
             best[state] = {
                 "state": state, "branch": position, "tool": branch["tool"], "action": copy.deepcopy(branch["action"]),
                 "arguments": branch.get("arguments"), "return": float(branch["return"]),
-                "solved": bool(branch["solved"]), "actions": int(branch["actions"])}
+                "solved": bool(branch["solved"]), "actions": int(branch["actions"]),
+                **({"beam_rank": int(branch["beam_rank"])} if "beam_rank" in branch else {}),
+            }
     kept: list[dict[str, Any]] = []
     ahead = own
     for state in sorted(best, reverse=True):
@@ -465,21 +474,74 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
         tools = offered_tools(state["observation"])
         seen = {signature(own_action)}
         # Every other tool with a call the policy writes; ``finish`` with each of its outcomes as a whole call.
-        plan: list[tuple[str, str, int | None, dict[str, Any] | None]] = []
+        # Tuple layout: (tool, arguments_kind, sample_idx, beam_rank, given_action, forced_generation_info).
+        plan: list[tuple[str, str, int | None, int | None, dict[str, Any] | None, dict[str, Any] | None]] = []
+
+        def _append_beam_candidates(beam_k: int, beam_tool: str | None) -> None:
+            try:
+                candidates = policy.act_candidates(state["observation"], k=int(beam_k), tool=beam_tool)
+            except Exception as exc:
+                if type(exc).__name__ != "PromptLimitError":
+                    raise
+                branches.append({
+                    "state": index,
+                    "tool": str(beam_tool or own_tool or ""),
+                    "status": STATUS_NO_CALL,
+                    "action": None,
+                    "arguments": ARGUMENTS_BEAM,
+                })
+                return
+            gen_records = getattr(policy, "last_candidate_generations", None)
+            for cand_idx, cand_action in enumerate(candidates):
+                gen_rec = (
+                    gen_records[cand_idx]
+                    if isinstance(gen_records, Sequence)
+                    and cand_idx < len(gen_records)
+                    and isinstance(gen_records[cand_idx], Mapping)
+                    else None
+                )
+                beam_rank = int(gen_rec["beam_rank"]) if (gen_rec is not None and "beam_rank" in gen_rec) else cand_idx
+                if not isinstance(cand_action, Mapping):
+                    continue
+                if beam_tool is None:
+                    if cand_action.get("tool") not in tools:
+                        continue
+                    cand_tool = str(cand_action["tool"])
+                else:
+                    if cand_action.get("tool") != beam_tool:
+                        continue
+                    cand_tool = str(beam_tool)
+                if signature(cand_action) in seen:
+                    continue
+                gen_info: dict[str, Any] | None = None
+                if gen_rec is not None and gen_rec.get("forced_prefix_tokens"):
+                    gen_info = {
+                        "completion_token_ids": [int(v) for v in gen_rec.get("completion_token_ids") or []],
+                        "forced_prefix_tokens": int(gen_rec["forced_prefix_tokens"]),
+                    }
+                plan.append((cand_tool, ARGUMENTS_BEAM, None, beam_rank, copy.deepcopy(dict(cand_action)), gen_info))
+
         for tool in tools:
             if tool == FINISH:
                 calls = [{"tool": FINISH, "arguments": {"outcome": outcome}} for outcome in OUTCOMES]
-                plan += [(FINISH, ARGUMENTS_GIVEN, None, call) for call in calls if signature(call) not in seen]
+                plan += [(FINISH, ARGUMENTS_GIVEN, None, None, call, None) for call in calls if signature(call) not in seen]
             elif tool != own_tool:
-                plan.append((tool, ARGUMENTS_GREEDY, None, None))
+                if int(settings.tool_beam_size) > 1:
+                    _append_beam_candidates(int(settings.tool_beam_size), tool)
+                else:
+                    plan.append((tool, ARGUMENTS_GREEDY, None, None, None, None))
+        if int(settings.state_beam_size) > 0:
+            _append_beam_candidates(int(settings.state_beam_size), None)
         if settings.argument_samples and argument_policy is not None:
-            plan += [(tool, ARGUMENTS_SAMPLED, sample, None) for tool in tools if tool != FINISH
+            plan += [(tool, ARGUMENTS_SAMPLED, sample, None, None, None) for tool in tools if tool != FINISH
                      for sample in range(int(settings.argument_samples))]
-        if settings.own_tool_samples and argument_policy is not None and own_tool in CORRECTION_TOOLS:
+        if settings.own_tool_samples and argument_policy is not None and own_tool is not None and own_tool != FINISH:
             offset = int(settings.argument_samples)
-            plan += [(str(own_tool), ARGUMENTS_SAMPLED, offset + sample, None)
+            plan += [(str(own_tool), ARGUMENTS_SAMPLED, offset + sample, None, None, None)
                      for sample in range(int(settings.own_tool_samples))]
-        for tool, arguments, sample, given in plan:
+        for tool, arguments, sample, beam_rank, given, gen_info in plan:
+            if given is not None and signature(given) in seen:
+                continue
             branch = run_branch(root, env=env_factory(), policy=policy, prefix=replay[:index], digests=digests[: index + 1],
                                 tool=tool, weights=weights, forced_policy=argument_policy if arguments == ARGUMENTS_SAMPLED else None,
                                 seen=seen, given=given, stop_on_refused_call=settings.stop_on_refused_call,
@@ -487,7 +549,9 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
             branch["arguments"] = arguments
             if sample is not None:
                 branch["sample"] = int(sample)
-            generation = branch.pop("forced_generation", None)
+            if beam_rank is not None:
+                branch["beam_rank"] = int(beam_rank)
+            generation = branch.pop("forced_generation", None) or gen_info
             if branch["status"] == STATUS_RAN:
                 seen.add(signature(branch["action"]))
             if generation is not None:
@@ -626,6 +690,8 @@ def summarize(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         totals["branches"] += len(branches)
         for branch in branches:
             totals[f"branches_{branch['status']}"] += 1
+            if branch.get("arguments") == ARGUMENTS_BEAM:
+                totals["branches_beam"] += 1
             if branch["status"] == STATUS_RAN and not branch.get("executed"):
                 totals["forced_calls_the_environment_refused"] += 1
             if branch.get("noop"):
@@ -690,8 +756,8 @@ def summarize(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 __all__ = [
-    "ARGUMENTS_GIVEN", "ARGUMENTS_GREEDY", "ARGUMENTS_SAMPLED", "FORK_CONTRACT", "FORK_SAMPLE", "ForkPolicy", "ForkSettings",
-    "ForkStore", "STATUSES", "STATUS_DRIFTED", "STATUS_DUPLICATE", "STATUS_INVALID", "STATUS_NO_CALL", "STATUS_RAN",
-    "better_branches", "class_of", "fork_case", "fork_roots", "is_noop_inspect", "offered_tools", "run_branch", "signature",
-    "state_digest", "states_above_the_own_return", "summarize",
+    "ARGUMENTS_BEAM", "ARGUMENTS_GIVEN", "ARGUMENTS_GREEDY", "ARGUMENTS_SAMPLED", "FORK_CONTRACT", "FORK_SAMPLE",
+    "ForkPolicy", "ForkSettings", "ForkStore", "STATUSES", "STATUS_DRIFTED", "STATUS_DUPLICATE", "STATUS_INVALID",
+    "STATUS_NO_CALL", "STATUS_RAN", "better_branches", "class_of", "fork_case", "fork_roots", "is_noop_inspect",
+    "offered_tools", "run_branch", "signature", "state_digest", "states_above_the_own_return", "summarize",
 ]
