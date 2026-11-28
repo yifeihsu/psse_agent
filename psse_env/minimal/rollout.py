@@ -71,11 +71,18 @@ def rollout_group(scenario: Mapping[str, Any], *, samples: int, base_seed: int,
         episode = run_episode(env_factory(), scenario, recorder, weights=weights, keep_observations=False)
         trace = _trace(episode)
         steps, paired, note = pair_records_with_trace(recorder.records, trace)
+        reward = episode["reward"]
+        step_rewards = reward.get("step_rewards") or []
+        step_returns = reward.get("step_returns_to_go") or []
+        if paired and len(steps) == len(step_rewards) == len(step_returns):
+            for step_record, step_reward_val, rtg_val in zip(steps, step_rewards, step_returns):
+                step_record.step_reward = float(step_reward_val)
+                step_record.return_to_go = float(rtg_val)
         score = episode["score"]
         identity = recorder.research_policy_identity
         trajectories.append(Trajectory(
             root=root, family=family, sample_index=index, episode_seed=seed, steps=steps,
-            reward={**episode["reward"], "calls": int(score["actions"])},
+            reward={**reward, "calls": int(score["actions"])},
             evaluation={
                 # The RL summaries read this key for an episode's success.
                 "truth_audited_task_success": bool(score["success"]),

@@ -76,7 +76,7 @@ def run_episode(env: MinimalDiagnosisEnv, root: Mapping[str, Any], policy: Any, 
         "steps": steps,
         "outcome": env.outcome,
         "score": score,
-        "reward": episode_reward(score, weights),
+        "reward": episode_reward(score, weights, num_steps=len(steps)),
         "seconds": {"episode": round(time.perf_counter() - started, 4), "policy": round(policy_seconds, 4)},
     }
 
