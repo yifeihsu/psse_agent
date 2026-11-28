@@ -59,6 +59,7 @@ TargetRendererLike = Callable[[Mapping[str, Any], str, Mapping[str, Any]], Seque
 #: gives a finite reference log-probability.
 MIN_SAMPLING_PROBABILITY = 1e-12
 PRESERVATION_MODES = ("none", "one", "all")
+PRESERVATION_MULTIPLICITIES = ("sampled", "group")
 
 PromptRenderer = Callable[[Mapping[str, Any]], str]
 PromptTokenizer = Callable[[str], tuple[list[int], int]]
@@ -84,6 +85,11 @@ class RowSettings:
     #: ``none``: no preservation rows; ``one``: the first paired trajectory of
     #: each uninformative group; ``all``: every paired trajectory of them.
     preservation: str = "none"
+    #: Multiplicity assigned to preservation rows under ``preservation == 'one'``:
+    #: ``sampled`` keeps ``1`` (the single evaluated trajectory); ``group`` sets
+    #: ``multiplicity = len(paired)`` so one forward/backward pass carries the
+    #: full group's KL retention weight.
+    preservation_multiplicity: str = "sampled"
     #: At most this many uninformative groups contribute preservation rows
     #: (a seeded draw); ``None`` is all of them.
     preservation_max_groups: int | None = None
@@ -109,6 +115,11 @@ class RowSettings:
     def validate(self) -> None:
         if self.preservation not in PRESERVATION_MODES:
             raise ValueError(f"rows.preservation must be one of {PRESERVATION_MODES}, got {self.preservation!r}")
+        if self.preservation_multiplicity not in PRESERVATION_MULTIPLICITIES:
+            raise ValueError(
+                f"rows.preservation_multiplicity must be one of {PRESERVATION_MULTIPLICITIES}, "
+                f"got {self.preservation_multiplicity!r}"
+            )
         if self.preservation_max_groups is not None and int(self.preservation_max_groups) < 0:
             raise ValueError("rows.preservation_max_groups must be nonnegative when set")
         if not isinstance(self.merge_shared_steps, bool):
@@ -746,6 +757,11 @@ def build_rows(
                 report["trajectories"] += 1
                 built.extend(trajectory_rows(trajectory, 0.0, preservation=True))
             if built:
+                if settings.preservation == "one" and settings.preservation_multiplicity == "group":
+                    group_multiplicity = len(paired)
+                    for row in built:
+                        if row.preservation:
+                            row.multiplicity = group_multiplicity
                 report["preservation_groups"] += 1
                 report["preservation_rows"] += sum(1 for row in built if row.preservation)
                 report["preservation_tokens"] += sum(row.completion_tokens for row in built if row.preservation)
@@ -769,6 +785,7 @@ def build_rows(
 __all__ = [
     "MIN_SAMPLING_PROBABILITY",
     "PRESERVATION_MODES",
+    "PRESERVATION_MULTIPLICITIES",
     "ROWS_CONTRACT",
     "PromptRenderer",
     "PromptTokenizer",

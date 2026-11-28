@@ -221,6 +221,19 @@ class UpdateSettings:
     #: preserves the relative weights between high-margin repairs and smaller
     #: margins.
     scale_supervised_row_bound: bool = False
+    #: Ye et al. (2020) dual-clip upper ratio bound ``c > 1 + clip_ratio`` for
+    #: negative-advantage tokens: clamps ``surrogate >= c * A`` so off-policy
+    #: negative-advantage tokens with ``r > c`` have zero gradient instead of an
+    #: unbounded downward push.  ``None`` keeps standard one-sided PPO clipping.
+    dual_clip_ratio: float | None = None
+    #: Apply the reference-adapter KL penalty (``beta_kl > 0``) to supervised
+    #: rows as well as sampled rows, anchoring off-policy/fork targets to the
+    #: reference distribution.
+    kl_on_supervised: bool = False
+    #: Upper cap on a supervised row's mean token log-probability ``<= 0``
+    #: (e.g., ``math.log(0.85)``): once ``logprobs.mean()`` exceeds this ceiling,
+    #: the positive supervised push vanishes.
+    supervised_max_logprob: float | None = None
 
     @property
     def bounds_rows(self) -> bool:
@@ -246,9 +259,18 @@ class UpdateSettings:
         if self.row_grad_norm_warmup < 1:
             raise ValueError("row_grad_norm_warmup must be at least 1")
         if self.clip_ratio is not None and (
-            not math.isfinite(float(self.clip_ratio)) or not 0.0 < float(self.clip_ratio) < 1.0
+            isinstance(self.clip_ratio, bool)
+            or not math.isfinite(float(self.clip_ratio))
+            or not 0.0 < float(self.clip_ratio) < 1.0
         ):
             raise ValueError("clip_ratio must lie in (0, 1) when set")
+        if self.dual_clip_ratio is not None:
+            if isinstance(self.dual_clip_ratio, bool) or not isinstance(self.dual_clip_ratio, (int, float)):
+                raise ValueError("dual_clip_ratio must be a finite float when set")
+            if self.clip_ratio is None:
+                raise ValueError("dual_clip_ratio requires clip_ratio to be set")
+            if not math.isfinite(float(self.dual_clip_ratio)) or float(self.dual_clip_ratio) <= 1.0 + float(self.clip_ratio):
+                raise ValueError("dual_clip_ratio must be finite and greater than 1 + clip_ratio when set")
         if self.max_on_policy_log_ratio is not None and (
             not math.isfinite(float(self.max_on_policy_log_ratio)) or float(self.max_on_policy_log_ratio) <= 0.0
         ):
@@ -276,6 +298,13 @@ class UpdateSettings:
             )
         if not isinstance(self.scale_supervised_row_bound, bool):
             raise ValueError("scale_supervised_row_bound must be true or false")
+        if not isinstance(self.kl_on_supervised, bool):
+            raise ValueError("kl_on_supervised must be true or false")
+        if self.supervised_max_logprob is not None:
+            if isinstance(self.supervised_max_logprob, bool) or not isinstance(self.supervised_max_logprob, (int, float)):
+                raise ValueError("supervised_max_logprob must be a finite float <= 0 when set")
+            if not math.isfinite(float(self.supervised_max_logprob)) or float(self.supervised_max_logprob) > 0.0:
+                raise ValueError("supervised_max_logprob must be finite and <= 0 when set")
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -366,11 +395,20 @@ class OnPolicyCheck:
         self.sum = float(state.get("sum") or 0.0)
         self.max_abs = float(state.get("max_abs") or 0.0)
         self.beyond = int(state.get("beyond") or 0)
+        self.dual_clipped = int(state.get("dual_clipped") or 0)
         self.uncertain_tokens = int(state.get("uncertain_tokens") or 0)
         self.uncertain_sum_abs = float(state.get("uncertain_sum_abs") or 0.0)
         self.uncertain_max_abs = float(state.get("uncertain_max_abs") or 0.0)
 
-    def record(self, logprobs: Any, sampling_logprobs: Any | None, *, weight: int = 1) -> None:
+    def record(
+        self,
+        logprobs: Any,
+        sampling_logprobs: Any | None,
+        *,
+        weight: int = 1,
+        advantage: float | None = None,
+        dual_clip_ratio: float | None = None,
+    ) -> None:
         """Compare one row's recomputed log-probabilities (shape ``[n]``) with its recorded ones."""
         copies = max(1, int(weight))
         if sampling_logprobs is None:
@@ -386,6 +424,8 @@ class OnPolicyCheck:
             self.sum += copies * float(delta.sum())
             self.max_abs = max(self.max_abs, float(delta.abs().max()))
             self.beyond += copies * int((delta.abs() > self.threshold).sum())
+            if dual_clip_ratio is not None and advantage is not None and float(advantage) < 0.0:
+                self.dual_clipped += copies * int((delta > math.log(float(dual_clip_ratio))).sum())
             uncertain = delta[recorded < self.UNCERTAIN_LOGPROB]
             if int(uncertain.numel()):
                 self.uncertain_tokens += copies * int(uncertain.numel())
@@ -402,6 +442,7 @@ class OnPolicyCheck:
             "sum": self.sum,
             "max_abs": self.max_abs,
             "beyond": self.beyond,
+            "dual_clipped": self.dual_clipped,
             "uncertain_tokens": self.uncertain_tokens,
             "uncertain_sum_abs": self.uncertain_sum_abs,
             "uncertain_max_abs": self.uncertain_max_abs,
@@ -416,6 +457,7 @@ class OnPolicyCheck:
             "mean_abs_log_ratio": (self.sum_abs / self.tokens) if self.tokens else None,
             "max_abs_log_ratio": self.max_abs if self.tokens else None,
             "tokens_beyond_threshold": self.beyond,
+            "dual_clipped_tokens": self.dual_clipped,
             "threshold_log_ratio": self.threshold,
             "uncertain_tokens": self.uncertain_tokens,
             "uncertain_mean_abs_log_ratio": (self.uncertain_sum_abs / self.uncertain_tokens) if self.uncertain_tokens else None,
@@ -1079,28 +1121,55 @@ def _split_groups(rows: Sequence[TrainingRow], chunks: Sequence[Sequence[int]]) 
     return sum(1 for positions in steps.values() if len(positions) > 1)
 
 
-def _chunk_weights(rows: Sequence[TrainingRow], chunk: Sequence[int]) -> dict[str, int]:
+def _sampled_trajectory_count(rows: Sequence[TrainingRow], sampled: Sequence[int]) -> int:
+    """Effective trajectory count of ``sampled`` rows, honouring group-multiplicity preservation."""
+
+    by_key: dict[tuple[str, int], int] = {}
+    for index in sampled:
+        row = rows[index]
+        mult = int(row.multiplicity) if row.preservation else 1
+        key = row.trajectory_key
+        if mult > by_key.get(key, 0):
+            by_key[key] = mult
+    return sum(by_key.values())
+
+
+def _chunk_weights(
+    rows: Sequence[TrainingRow],
+    chunk: Sequence[int],
+    *,
+    kl_on_supervised: bool = False,
+) -> dict[str, int]:
     """Token, row and trajectory counts of a step, for the policy rows, the lifecycle rows and all rows.
 
     The policy term is normalized over the rows that carry an advantage, the
     lifecycle term over the rows that carry a lifecycle term, and the KL term
-    over every row, so preservation and lifecycle-only rows regularize
-    without diluting the policy gradient.
+    over every sampled row (plus supervised rows when ``kl_on_supervised`` is
+    active), so preservation and lifecycle-only rows regularize without
+    diluting the policy gradient.
     """
 
     policy = [index for index in chunk if rows[index].policy_row]
-    # Supervised rows are outside the KL normalization too: their completion was not sampled.
     sampled = [index for index in chunk if not rows[index].supervised]
+    supervised = [index for index in chunk if rows[index].supervised]
+    sampled_tokens = sum(int(rows[index].multiplicity) * rows[index].completion_tokens for index in sampled)
+    sampled_rows = sum(int(rows[index].multiplicity) for index in sampled)
+    sampled_trajectories = _sampled_trajectory_count(rows, sampled)
+    supervised_kl_tokens = sum(int(rows[index].multiplicity) * rows[index].completion_tokens for index in supervised)
+    supervised_kl_rows = sum(int(rows[index].multiplicity) for index in supervised)
     return {
-        "tokens": sum(int(rows[index].multiplicity) * rows[index].completion_tokens for index in sampled),
+        "tokens": sampled_tokens,
         "policy_tokens": sum(int(rows[index].effective_policy_multiplicity) * rows[index].completion_tokens for index in policy),
-        "rows": sum(int(rows[index].multiplicity) for index in sampled),
+        "rows": sampled_rows,
         "policy_rows": sum(int(rows[index].effective_policy_multiplicity) for index in policy),
         "groups": len({rows[index].root for index in chunk}),
         "lifecycle_rows": sum(1 for index in sampled if rows[index].lifecycle_term),
-        "supervised_rows": len(chunk) - len(sampled),
-        "trajectories": len({rows[index].trajectory_key for index in sampled}),
+        "supervised_rows": len(supervised),
+        "trajectories": sampled_trajectories,
         "policy_trajectories": len({rows[index].trajectory_key for index in policy}),
+        "kl_tokens": sampled_tokens + (supervised_kl_tokens if kl_on_supervised else 0),
+        "kl_rows": sampled_rows + (supervised_kl_rows if kl_on_supervised else 0),
+        "kl_trajectories": sampled_trajectories + (supervised_kl_rows if kl_on_supervised else 0),
     }
 
 
@@ -1271,7 +1340,8 @@ def policy_gradient_update(
     if not accounting["each_row_once"]:
         raise RuntimeError(f"the deal of rows to optimizer steps is not one pass over the batch: {accounting}")
     digest = batch_digest(rows)
-    weights = [_chunk_weights(rows, chunk) for chunk in chunks]
+    kl_on_supervised = bool(settings.kl_on_supervised and settings.beta_kl > 0.0)
+    weights = [_chunk_weights(rows, chunk, kl_on_supervised=kl_on_supervised) for chunk in chunks]
     chunk_tokens = [weight["tokens"] for weight in weights]
     policy_losses: list[float] = []
     kls: list[float] = []
@@ -1451,19 +1521,50 @@ def policy_gradient_update(
             kl_term = None
             # The row's loss by term, for the diagnostics alone; the step's gradient comes from ``loss``.
             components: dict[str, Any] = {}
+            # The policy term is normalized over the policy rows of the step, the
+            # lifecycle term over its lifecycle rows (one weight per decision),
+            # the KL term over all of its KL-eligible rows.
+            if settings.loss_normalization == "dapo":
+                policy_scale = 1.0 / max(1, weight["policy_tokens"])
+                kl_scale = 1.0 / max(1, weight["kl_tokens"])
+                reduce = torch.sum
+            elif settings.loss_normalization == "trajectory":
+                # A row without a trajectory total (rows built outside build_rows) is its own trajectory.
+                own = max(1, int(row.trajectory_tokens or row.completion_tokens))
+                policy_scale = 1.0 / (own * max(1, weight["policy_trajectories"]))
+                kl_scale = 1.0 / (own * max(1, weight["kl_trajectories"]))
+                reduce = torch.sum
+            else:
+                policy_scale = 1.0 / max(1, weight["policy_rows"])
+                kl_scale = 1.0 / max(1, weight["kl_rows"])
+                reduce = torch.mean
             if row.supervised:
-                # The supervised lifecycle term: the audit's choice rendered as the
-                # completion, not a sampled one, so no reference, clip, sampling
-                # record or on-policy check applies; one weight per decision.
+                # The supervised lifecycle term: the audit's or fork's choice rendered
+                # as the completion, not a sampled one, so no clip, sampling record or
+                # on-policy check applies; one weight per decision.  When
+                # ``kl_on_supervised`` is active, run the reference pass before the
+                # trainable forward so no autograd graph is alive across adapter switches.
+                reference = reference_logprobs(row).detach() if kl_on_supervised else None
                 logprobs = completion_logprobs(
                     model, row, use_logits_to_keep=settings.use_logits_to_keep, temperature=settings.temperature
                 )
                 supervised_denom = weight["groups"] if settings.supervised_normalization == "groups" else weight["supervised_rows"]
                 supervised_scale = 1.0 / max(1, supervised_denom)
-                supervised_term = -(logprobs.mean()) * float(row.lifecycle_term)
-                loss = supervised_term * supervised_scale
-                components["supervised"] = loss
+                seq_logprob = logprobs.mean()
+                if settings.supervised_max_logprob is not None:
+                    seq_logprob = torch.clamp(seq_logprob, max=float(settings.supervised_max_logprob))
+                supervised_term = -seq_logprob * float(row.lifecycle_term)
+                supervised_loss = supervised_term * supervised_scale
+                loss = supervised_loss
+                components["supervised"] = supervised_loss
                 chunk_supervised += float(supervised_term.detach()) * supervised_scale
+                if reference is not None:
+                    delta = reference.to(logprobs.device) - logprobs
+                    kl_term = torch.exp(delta) - delta - 1.0
+                    kl_loss = settings.beta_kl * float(multiplicity) * reduce(kl_term) * kl_scale
+                    loss = loss + kl_loss
+                    if diagnostics is not None:
+                        components["kl"] = kl_loss
             else:
                 # The reference pass runs first, with no autograd graph alive while
                 # the adapter is switched (gradient checkpointing recomputes the
@@ -1485,37 +1586,32 @@ def policy_gradient_update(
                 # update that ran no baseline pass has nothing to compare with.
                 if settings.clip_ratio is not None and not (own_first_step and training_old is None
                                                             and settings.clip_reference == "training"):
-                    clip_check.record(logprobs, clip_old, weight=multiplicity)
+                    clip_check.record(
+                        logprobs,
+                        clip_old,
+                        weight=multiplicity,
+                        advantage=0.0 if row.lifecycle_only else float(row.advantage),
+                        dual_clip_ratio=settings.dual_clip_ratio,
+                    )
                 if own_first_step and chunk_index == 0:
                     clip_old = logprobs.detach()
                 # A lifecycle-only row has no policy term; a preservation row keeps
                 # its zero-advantage term, as before, outside the policy normalization.
                 policy_term = None
                 if not row.lifecycle_only:
-                    policy_term = _policy_term(logprobs, clip_old, float(row.advantage), settings.clip_ratio, torch)
+                    policy_term = _policy_term(
+                        logprobs, clip_old, float(row.advantage), settings.clip_ratio, torch,
+                        dual_clip_ratio=settings.dual_clip_ratio,
+                    )
                 lifecycle_term = None
                 if row.lifecycle_term:
-                    lifecycle_term = _policy_term(logprobs, clip_old, float(row.lifecycle_term), settings.clip_ratio, torch)
+                    lifecycle_term = _policy_term(
+                        logprobs, clip_old, float(row.lifecycle_term), settings.clip_ratio, torch,
+                        dual_clip_ratio=settings.dual_clip_ratio,
+                    )
                 if reference is not None:
                     delta = reference.to(logprobs.device) - logprobs
                     kl_term = torch.exp(delta) - delta - 1.0
-                # The policy term is normalized over the policy rows of the step, the
-                # lifecycle term over its lifecycle rows (one weight per decision),
-                # the KL term over all of its sampled rows (preservation rows included).
-                if settings.loss_normalization == "dapo":
-                    policy_scale = 1.0 / max(1, weight["policy_tokens"])
-                    kl_scale = 1.0 / max(1, weight["tokens"])
-                    reduce = torch.sum
-                elif settings.loss_normalization == "trajectory":
-                    # A row without a trajectory total (rows built outside build_rows) is its own trajectory.
-                    own = max(1, int(row.trajectory_tokens or row.completion_tokens))
-                    policy_scale = 1.0 / (own * max(1, weight["policy_trajectories"]))
-                    kl_scale = 1.0 / (own * max(1, weight["trajectories"]))
-                    reduce = torch.sum
-                else:
-                    policy_scale = 1.0 / max(1, weight["policy_rows"])
-                    kl_scale = 1.0 / max(1, weight["rows"])
-                    reduce = torch.mean
                 loss = logprobs.new_zeros(())
                 if policy_term is not None:
                     loss = loss + reduce(policy_term) * policy_scale
@@ -1645,15 +1741,25 @@ def policy_gradient_update(
     )
 
 
-def _policy_term(logprobs: Any, old_logprobs: Any | None, advantage: float, clip_ratio: float | None, torch_module: Any) -> Any:
-    """Per-token policy loss: the plain on-policy term, or the clipped PPO surrogate.
+def _policy_term(
+    logprobs: Any,
+    old_logprobs: Any | None,
+    advantage: float,
+    clip_ratio: float | None,
+    torch_module: Any,
+    *,
+    dual_clip_ratio: float | None = None,
+) -> Any:
+    """Per-token policy loss: the plain on-policy term, or the (optionally dual-)clipped PPO surrogate.
 
     The surrogate needs both a clip and the row's recorded sampling
     log-probabilities; ``min(r A, clip(r) A)`` with ``r`` the per-token
-    ratio.  At ``r = 1`` its gradient is ``A`` times the score, the plain
-    term's gradient, so a first optimizer step is the same either way.  A
-    clip without a record is refused: a silent fall-back to the plain term
-    would train an unclipped step the caller believes is clipped.
+    ratio, and ``max(min(r A, clip(r) A), c A)`` for ``A < 0`` when
+    ``dual_clip_ratio = c`` is set.  At ``r = 1`` its gradient is ``A`` times
+    the score, the plain term's gradient, so a first optimizer step is the
+    same either way.  A clip without a record is refused: a silent fall-back
+    to the plain term would train an unclipped step the caller believes is
+    clipped.
     """
 
     if clip_ratio is None:
@@ -1662,7 +1768,11 @@ def _policy_term(logprobs: Any, old_logprobs: Any | None, advantage: float, clip
         raise ValueError("clip_ratio is set but the row carries no clip baseline")
     ratio = torch_module.exp(logprobs - old_logprobs)
     clipped = torch_module.clamp(ratio, 1.0 - float(clip_ratio), 1.0 + float(clip_ratio))
-    return -torch_module.minimum(ratio * advantage, clipped * advantage)
+    surrogate = torch_module.minimum(ratio * advantage, clipped * advantage)
+    if dual_clip_ratio is not None and float(advantage) < 0.0:
+        floor = logprobs.new_tensor(float(dual_clip_ratio) * float(advantage))
+        surrogate = torch_module.maximum(surrogate, floor)
+    return -surrogate
 
 
 def _bounded_row_backward(
