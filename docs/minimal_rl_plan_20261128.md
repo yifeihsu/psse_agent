@@ -76,6 +76,15 @@ little; the fall from 85 to 71 to 51 with the `undo` share rising from 24 to 48 
 the adapter after 65 steps solves fewer than 213 development cases. If it solves 213 or more, the reading is
 wrong for greedy episodes and the stop rule of section 4.2 is not adopted as written.
 
+**The outcome (read 2026-11-29, 22:42 UTC; stage B is complete).** The adapter after 65 steps solves 208 of the
+247 (206 strict): 24 gained and 14 lost against the supervised model's 198, where the adapter after 41 steps had
+24 gained and 9 lost. It is below 213, as predicted, by five cases; it is level with the 208 after 17 steps, not
+below it. It makes fewer false claims (30, against 51 after 41 steps and 72 for the supervised model) and takes
+more actions an episode (6.45, against 5.22 and 4.45). In iteration 8 the sampled episodes of the repaired cases
+came part of the way back: 75 of 96 repaired, after 91, 81 and 63 in iterations 5 to 7 (this count is "repaired",
+which reads a few higher than the "solved and declared" of the table above). The update's KL to the supervised
+model went on rising: 0.31 to 0.40 a step in iteration 8.
+
 The development losses at 41 steps have the same shape. Six of the nine lost cases add a fit of a healthy line;
 in three of them (all `control_meter`) the model repairs the meter, calls `undo(0)`, fits a healthy line and
 repairs the meter again. Two are refused calls sent 13 and 15 times. Stage A lost its cases the same way (added
@@ -466,7 +475,7 @@ Recommended order:
 - The worse-branch term has never run. Its balance at 0.23 is arithmetic on stage B's counts; whether it holds a
   run is arm B's question.
 - Whether the sampled episodes' turn in iterations 6 and 7 shows in greedy development episodes: the prediction
-  of 2.1.
+  of 2.1. (Read 2026-11-29: it does, by five cases: 208 after 65 steps against 213 after 41.)
 - Every cost in 5.5 is an estimate from measured rates; the row estimate of 4.1 has no measurement behind it.
 - That a branch of stage B's run continues cleanly: what the carried optimizer and the run's history read from
   the earlier iterations' folders is to be checked when the cell is prepared.
