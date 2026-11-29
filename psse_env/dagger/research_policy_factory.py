@@ -899,9 +899,10 @@ class _CanonicalResearchNativePolicy:
         observation: Mapping[str, Any],
         *,
         forced_prefix: str | None = None,
-        want_scores: bool = False,
+        want_scores: bool | None = None,
         generation_kwargs_fn: Any = None,
     ) -> tuple[Any, ...]:
+        # ``want_scores`` None: as the policy decodes (its sampling setting, read once the prompt is rendered).
         from psse_env.dagger.preliminary_e2b_eval import (
             MAX_INPUT_TOKENS,
             MAX_NEW_TOKENS,
@@ -980,6 +981,11 @@ class _CanonicalResearchNativePolicy:
             model_inputs = left_pad_model_inputs(model_inputs, pad_tokens=prefill_pad, pad_token_id=pad_token_id)
         started = time.perf_counter()
         self._bundle.model.eval()
+        if want_scores is None:
+            # Sampling also records the probability each chosen token had under
+            # the sampling distribution, so a run can tell a peaked policy (every
+            # sample identical) from a broken one.
+            want_scores = bool(self._generation.do_sample)
         complete_view = is_complete_history_view(observation)
         memory_retries = 0
         pauses = MEMORY_RETRY_PAUSES
@@ -1064,10 +1070,6 @@ class _CanonicalResearchNativePolicy:
             normalize_episode_state_reference,
         )
 
-        # Sampling also records the probability each chosen token had under
-        # the sampling distribution, so a run can tell a peaked policy (every
-        # sample identical) from a broken one.
-        want_scores = bool(self._generation.do_sample)
         (
             torch,
             generated,
@@ -1083,11 +1085,11 @@ class _CanonicalResearchNativePolicy:
             complete_view,
             memory_retries,
             generation_seconds,
-        ) = self._prepare_and_run_generate(
-            observation,
-            forced_prefix=forced_prefix,
-            want_scores=want_scores,
-        )
+        ) = self._prepare_and_run_generate(observation, forced_prefix=forced_prefix)
+        # As the helper decoded: with the chosen tokens' probabilities when the policy samples.  Read after the
+        # prompt is rendered, as before the helper was split off: nothing of the policy's decoding settings is
+        # touched for a prompt that does not render.
+        want_scores = bool(self._generation.do_sample)
         sequences = generated.sequences if want_scores else generated
         sampled_ids = sequences[0][conditioned_length + prefill_pad :].detach().cpu()
         token_probabilities = (

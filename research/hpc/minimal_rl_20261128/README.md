@@ -45,6 +45,14 @@ evaluation, not with the one that gave 213. Now the closing job of the training 
 episodes, checks that they give the totals stage B recorded, and writes `out/eval_dev300_stageb`; both configs
 name that folder. Nothing is evaluated twice. No other setting of any config was changed.
 
+**One line of the build's code was moved back.** The build split `generate_text` in
+`psse_env/dagger/research_policy_factory.py` into a shared helper, for its candidate decoding. Every rollout,
+fork and evaluation generates through that function, whether or not candidates are decoded. Compared line by
+line, the function before and its two halves now are the same lines, except that the sampling setting was read
+before the prompt is rendered. A policy object is not affected; an existing test of the renderers
+(`psse_env/dagger/test_scada_policy_tools.py`), which builds a bare object, failed in three subtests. The setting
+is read where it was read before.
+
 **What the configs still read from stage B's source.** Every config names the truth-built sequences and the
 development reference under `/scratch/yx3882/minimal_rl_20261122/source`, as stage B's own config does. Both
 files are in this cell's source too; every stage compares the two copies before it starts and stops if they
@@ -160,6 +168,12 @@ once when the target is reached.
   episodes do not; a skipped evaluation, a missing episode, other totals and unrecorded settings are refused.
 - In those tests the environment and the scoring are the real ones, on freshly generated cases. The model is a
   stand-in that decides from the observation alone.
+- The repository's suite on this branch (2026-11-29, without the cells' `test_cell.py`, which run one file at a
+  time): 3,100 passed, 20 skipped, 544 subtests passed, 4 failed. Three were the subtests of section 2's renderer
+  test, which pass since the line was moved back; with them every test file that names the generation code was
+  run again (202 tests). The fourth is `tests/test_hif_operating_point_regulation.py`, the OpenDSS divergence
+  under load, which passes alone. The twelve cells' `test_cell.py` pass (194 tests), and the build's own
+  `test_cell_20261128.py` (3).
 
 ## 9. Not checked, and what is open
 
@@ -170,8 +184,9 @@ Not checked:
 - **The cluster could not be reached while the cell was prepared** (2026-11-29, no SSH master). Not checked
   there: that stage B's `iteration_005` holds its adapter, `evaluation.json` and 300 episodes (the layout is read
   from the driver's code); and stage B's third evaluation. The deploy prints the first.
-- The candidate decoding in `psse_env/dagger/research_policy_factory.py` is off in every config
-  (`state_beam_size` 0, `tool_beam_size` 1) and was not reviewed for this cell.
+- The candidate decoding in `psse_env/dagger/research_policy_factory.py` (`generate_candidates`) is off in every
+  config (`state_beam_size` 0, `tool_beam_size` 1) and was not reviewed for this cell. The split of
+  `generate_text` it brought was (section 2).
 - Every cost in section 6.
 
 Open, all the user's:
