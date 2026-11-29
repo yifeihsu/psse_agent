@@ -168,12 +168,11 @@ once when the target is reached.
   episodes do not; a skipped evaluation, a missing episode, other totals and unrecorded settings are refused.
 - In those tests the environment and the scoring are the real ones, on freshly generated cases. The model is a
   stand-in that decides from the observation alone.
-- The repository's suite on this branch (2026-11-29, without the cells' `test_cell.py`, which run one file at a
-  time): 3,100 passed, 20 skipped, 544 subtests passed, 4 failed. Three were the subtests of section 2's renderer
-  test, which pass since the line was moved back; with them every test file that names the generation code was
-  run again (202 tests). The fourth is `tests/test_hif_operating_point_regulation.py`, the OpenDSS divergence
-  under load, which passes alone. The twelve cells' `test_cell.py` pass (194 tests), and the build's own
-  `test_cell_20261128.py` (3).
+- The repository's suite at 1f4b299 (2026-11-29, without the cells' `test_cell.py`, which run one file at a
+  time): 3,100 passed, 20 skipped, 547 subtests passed, 1 failed. The one is
+  `tests/test_hif_operating_point_regulation.py`, the OpenDSS divergence under load, which passes alone. Before
+  section 2's line was moved back the same run had three more failures, the subtests of the renderer test. The
+  twelve cells' `test_cell.py` pass (194 tests), and the build's own `test_cell_20261128.py` (3).
 
 ## 9. Not checked, and what is open
 
