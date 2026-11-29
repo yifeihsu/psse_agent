@@ -1,11 +1,12 @@
 # Minimal RL Streamlined Stage C Cell (`minimal_rl_20261128`)
 
-**Status: DEPLOYED 2026-11-29 at f193920, on the user's word ("Yes, deploy"); NOTHING SUBMITTED** (section 10).
+**Status: DEPLOYED 2026-11-29 at f193920, on the user's word ("Yes, deploy"); the first smoke SUBMITTED the same
+evening ("Yes, submit it"): `mrc-c1_from_sft_smoke`, job 25123218, not read yet** (section 10).
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
-tests, one path corrected in two configs and one line moved back in the generation code (section 2). Every smoke
-and every run each need the user's word.
+tests, one path corrected in two configs and one line moved back in the generation code (section 2). Every
+further submission needs the user's word.
 
 The plan and its reasons are in `docs/minimal_rl_accuracy_efficiency_workplan_20261128.md`. Stage B is
 `research/hpc/minimal_rl_20261122` (`mrp-forks`), now complete: 208 of the 247 solvable development cases after 17
@@ -219,7 +220,11 @@ config holds a carriage return, and every script passes `bash -n`; the nine sour
 since stage B's commit parse under the job environment's Python (3.12.13; this machine runs 3.13);
 `status_cell.sh` runs. An ssh call took about 30 s that evening, so the deploy took 11 minutes.
 
-**What that settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
+**Submitted 2026-11-29, 23:53 UTC, on the user's word ("Yes, submit it")**: `submit_cell.sh c1-smoke`, which is
+`mrc-c1_from_sft_smoke`, job 25123218, from the source at f193920: two small iterations of the first arm in one
+job with a four-hour limit. It started within two minutes, on ga020. Section 5 says what it is read for.
+
+**What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
 spelling (`precision`, `prompt_limits`), which is what `adopt_evaluation.py` reads. `research/minimal_env/evaluate.py`
 and `repair_breakdown.py` are unchanged since stage B's commit, so the copied episodes summarize to the totals
