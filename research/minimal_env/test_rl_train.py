@@ -22,7 +22,7 @@ from psse_env.minimal import observation as view
 from psse_env.minimal import truth
 from psse_env.minimal.env import MinimalDiagnosisEnv
 from psse_env.minimal.episode import ScriptedPolicy, run_episode
-from psse_env.minimal.forks import FORK_SAMPLE, ForkStore
+from psse_env.minimal.forks import FORK_SAMPLE, WORSE_BRANCH_SAMPLE, ForkStore, worse_branches
 from psse_env.minimal.kernel import NumericalKernel
 from psse_env.minimal.policy import MinimalModelPolicy
 from psse_env.providers.scenario_generator import DEFAULT_COMPOUND_CLASSES, Round0ScenarioGenerator
@@ -532,7 +532,10 @@ class IterationTests(unittest.TestCase):
             self.assertEqual((evaluation["cases"], evaluation["solved"]), (2, sum(REPAIRED)))
             self.assertEqual(evaluation["against_baseline"],
                              {"cases_in_both": 2, "cases_in_one_only": 0, "solved_before": 0, "solved_now": sum(REPAIRED),
-                              "gained": sum(REPAIRED), "lost": 0})
+                              "gained": sum(REPAIRED), "lost": 0,
+                              # The baseline solved nothing, so no case is solved in both to compare the lengths on.
+                              "actions_on_cases_solved_in_both": {"cases": 0, "mean_before": None, "mean_now": None,
+                                                                  "longer_now": 0, "shorter_now": 0}})
             written = _json(out / "evaluation.json")
             self.assertEqual((written["iteration"], written["settings"]["decoding"], written["settings"]["precision"]),
                              (0, "greedy", "bf16"))
@@ -1155,6 +1158,365 @@ class ForkIterationTests(unittest.TestCase):
                              ("groups", True))
             self.assertGreater(sum(update["supervised_loss"]), 0.0)
             self.assertEqual((report["integrity"]["ok"], report["integrity"]["failures"]), (True, []))
+
+
+#: The update of the tests' configs with the supervised rows weighed case by case, as the worse-branch rows need.
+BY_CASES = {"learning_rate": 0.01, "carry_optimizer": True, "chunk_by": "group", "supervised_normalization": "groups"}
+
+
+@unittest.skipIf(torch is None, "torch is not installed")
+class WorseBranchIterationTests(unittest.TestCase):
+    """A forced branch that did worse than the greedy episode is a row of the update that lowers its call
+    (RL plan of 2026-11-28, section 4.1)."""
+
+    def test_a_branch_below_the_greedy_episode_becomes_a_row_that_lowers_its_call(self) -> None:
+        holder = {"never_repair": True}  # the starting adapter's greedy episode claims every case without acting
+        with tempfile.TemporaryDirectory() as folder, _stand_ins(holder):
+            # A gap below one action's cost: a forced look that changes nothing already counts as worse.
+            config = _config(folder, forks={"enabled": True, "harm_gap": 0.005}, rows=FOCUS_ROWS, update=BY_CASES)
+            out = iteration_dir(config, 0)
+            rollout = _run(config, "rollout")
+            stored = dict(ForkStore(out / "forks").iter())
+            expected = [(case, item) for case in sorted(stored) for item in worse_branches(stored[case]["record"], 0.005)]
+            better = [(case, item) for case in sorted(stored) for item in stored[case]["record"]["better"]]
+            # Each greedy episode is the false claim at its one state.  A forced look, and a forced correction that
+            # repairs nothing, end on the same claim one action later; the calls the environment refused are not rows.
+            self.assertGreaterEqual(len(expected), 2)
+            self.assertTrue(all(item["state"] == 0 and item["gap"] >= 0.01 - 1e-9 for _case, item in expected))
+            self.assertEqual(sum(1 for _case, item in expected if item["tool"] == "inspect"), 2)
+            self.assertFalse({item["tool"] for _case, item in expected} & {"undo", "correct_topology", "finish"})
+            summary = rollout["forks"]["worse_branches"]
+            self.assertEqual((summary["harm_gap"], summary["cases"], summary["branches"]), (0.005, 2, len(expected)))
+            self.assertEqual((summary["branches_on_own_episodes_solved_and_declared"], summary["branches_whose_call_the_harness_gave"]), (0, 0))
+
+            report = _run(config, "update")
+            rows = report["rows"]
+            self.assertEqual((rows["policy_rows"], rows["preservation_rows"], rows["supervised_rows"], rows["worse_branch_rows"], rows["rows"]),
+                             (0, 2, len(better), len(expected), 2 + len(better) + len(expected)))
+            lowered = rows["worse_branches"]
+            self.assertEqual((lowered["candidates"], lowered["rows"], lowered["unrenderable"], lowered["prompt_over_the_input_limit"],
+                              lowered["states_with_a_row"]), (len(expected), len(expected), 0, 0, 2))
+            self.assertAlmostEqual(lowered["weight_of_rows"], sum(item["gap"] for _case, item in expected))
+            self.assertAlmostEqual(lowered["row_weights"]["max"], max(item["gap"] for _case, item in expected))
+            self.assertEqual(sum(lowered["rows_by_call"].values()), len(expected))
+            self.assertEqual((lowered["rows_on_episodes_solved_and_declared"], lowered["rows_whose_call_the_harness_gave"]), (0, 0))
+            # The term adds rows and takes none away: the fork rows are the ones a run without it builds.
+            self.assertEqual((rows["one_step_forks"]["rows"], rows["one_step_forks"]["candidates"]), (len(better), len(better)))
+            # Every row is its branch's forced call on the prompt the model read at that state: the fork rows first.
+            self.assertEqual([action for _prompt, action in holder["targets"]],
+                             [item["action"] for _case, item in better] + [item["action"] for _case, item in expected])
+            first = {case: view.user_text(MinimalDiagnosisEnv(KERNEL).reset(root))
+                     for case, root in ((root["execution"]["scenario_id"], root) for root in ROOTS)}
+            self.assertEqual([prompt for prompt, _action in holder["targets"][len(better):]], [first[case] for case, _item in expected])
+            update = report["update"]
+            self.assertEqual((update["rows"], update["supervised_rows"], update["worse_branch_rows"], update["optimizer_steps"]),
+                             (2 + len(better) + len(expected), len(better), len(expected), 1))
+            self.assertEqual(update["row_accounting"]["rows_by_kind"]["worse_branch"], len(expected))
+            self.assertTrue(update["row_accounting"]["each_row_once"])
+            step = update["worse_branch"][0]
+            self.assertEqual((step["rows"], step["rows_with_a_gradient"]), (len(expected), len(expected)))
+            self.assertAlmostEqual(step["weight"], lowered["weight_of_rows"])
+            self.assertTrue(0.0 < step["weighted_probability"] < step["weight"])
+            self.assertGreater(update["supervised_loss"][0], 0.0)
+            self.assertEqual((report["integrity"]["ok"], report["integrity"]["failures"]), (True, []))
+
+    def test_the_rows_carry_their_branch_their_gap_and_the_configs_weight(self) -> None:
+        seen: dict = {}
+        original = rl_train.worse_branch_rows
+
+        def spy(payloads, **options):
+            rows, report = original(payloads, **options)
+            seen["rows"], seen["payloads"] = rows, payloads
+            return rows, report
+
+        holder = {"never_repair": True}
+        with tempfile.TemporaryDirectory() as folder, _stand_ins(holder), mock.patch.object(rl_train, "worse_branch_rows", spy):
+            config = _config(folder, forks={"enabled": True, "harm_gap": 0.005, "harm_weight": 2.0}, rows=FOCUS_ROWS, update=BY_CASES)
+            _run(config, "rollout")
+            lowered = _run(config, "update")["rows"]["worse_branches"]
+        items = [item for payload in seen["payloads"] for item in payload["worse"]]
+        self.assertTrue(seen["rows"])
+        self.assertEqual(len(seen["rows"]), len(items))
+        for row, item in zip(seen["rows"], items):
+            self.assertEqual((row.sample_index, row.supervised, row.worse_branch, row.advantage, row.step, row.sampling_logprobs),
+                             (WORSE_BRANCH_SAMPLE + item["branch"], True, True, 0.0, 1, None))
+            self.assertAlmostEqual(row.lifecycle_term, 2.0 * item["gap"])
+        self.assertEqual(lowered["weight"], 2.0)
+        self.assertAlmostEqual(lowered["weight_of_rows"], 2.0 * sum(item["gap"] for item in items))
+
+    def test_the_gap_is_the_configs_and_without_one_there_is_no_such_row(self) -> None:
+        counts = {}
+        for gap in (None, 0.005, 0.25, 5.0):
+            holder = {"never_repair": True}
+            with tempfile.TemporaryDirectory() as folder, _stand_ins(holder):
+                forks = {"enabled": True, **({"harm_gap": gap} if gap is not None else {})}
+                config = _config(folder, forks=forks, rows=FOCUS_ROWS, update=BY_CASES)
+                rollout = _run(config, "rollout")
+                report = _run(config, "update")
+                counts[gap] = int(report["rows"].get("worse_branch_rows") or 0)
+                self.assertEqual("worse_branches" in rollout["forks"], gap is not None, gap)
+                self.assertEqual("worse_branches" in report["rows"], bool(counts[gap]), gap)
+                self.assertEqual(report["update"]["worse_branch_rows"], counts[gap])
+                self.assertEqual("worse_branch" in report["update"]["row_accounting"]["rows_by_kind"], bool(counts[gap]))
+                self.assertTrue(report["integrity"]["ok"])
+                if gap == 0.25:
+                    # A quarter of a reward below a false claim: only a call that damaged a healthy object.
+                    stored = dict(ForkStore(iteration_dir(config, 0) / "forks").iter())
+                    found = [item for payload in stored.values() for item in worse_branches(payload["record"], 0.25)]
+                    self.assertEqual(len(found), counts[gap])
+                    self.assertTrue(all(item["return"] <= -0.5 - 0.01 - 0.25 + 1e-9 for item in found))
+        self.assertEqual((counts[None], counts[5.0]), (0, 0))
+        self.assertGreater(counts[0.005], counts[0.25])
+        # Neither a better branch nor a worse one, and no sample that differs: the adapter is carried over.
+        holder = {"never_repair": True}
+        with tempfile.TemporaryDirectory() as folder, _stand_ins(holder):
+            config = _config(folder, forks={"enabled": True, "min_gain": 5.0, "harm_gap": 5.0}, rows=FOCUS_ROWS, update=BY_CASES)
+            _run(config, "rollout")
+            report = _run(config, "update")
+            self.assertIsNone(report["update"])
+            self.assertIn("no forced branch above the greedy episode or at least 5.0 below it", report["note"])
+            self.assertNotIn("loads", holder)
+
+    def test_forks_made_without_the_gap_are_refused_not_read_without_their_rows(self) -> None:
+        holder = {"never_repair": True}
+        with tempfile.TemporaryDirectory() as folder, _stand_ins(holder):
+            config = _config(folder, forks={"enabled": True, "harm_gap": 0.005}, rows=FOCUS_ROWS, update=BY_CASES)
+            _run(config, "rollout")
+            [payload] = [payload for case, payload in ForkStore(iteration_dir(config, 0) / "forks").iter()][:1]
+        worse = worse_branches(payload["record"], 0.005)
+        self.assertTrue(worse)
+        without = {**payload, "observations": {}, "worse": worse}
+
+        def unused(*_arguments, **_options):
+            raise AssertionError("nothing is rendered for a case whose observations are missing")
+
+        with self.assertRaisesRegex(ValueError, "hold no observation of state.*forked without forks.harm_gap"):
+            rl_train.worse_branch_rows([without], weight=1.0, render_prompt=unused, prompt_token_ids=unused, render_target=unused,
+                                       max_length=64, required_side_inputs=(), settings=rl_train.RowSettings())
+
+    def test_a_preempted_update_with_such_rows_resumes_to_the_same_weights(self) -> None:
+        tables, sums = {}, {}
+        for preempted in (False, True):
+            holder = {"never_repair": True}
+            with tempfile.TemporaryDirectory() as folder, _stand_ins(holder):
+                config = _config(folder, forks={"enabled": True, "harm_gap": 0.005}, rows=FOCUS_ROWS, update=BY_CASES)
+                out = iteration_dir(config, 0)
+                _run(config, "rollout")
+                if preempted:
+                    holder["fail_after"] = 6
+                    with self.assertRaises(_Preempted):
+                        _run(config, "update")
+                    holder["fail_after"] = None
+                    state = _json(out / "update_checkpoint" / "state.json")
+                    self.assertGreater(state["chunk_rows_done"], 0)
+                    self.assertIn("partial_sums", state)
+                report = _run(config, "update")
+                self.assertTrue(report["integrity"]["ok"])
+                self.assertEqual(bool(report["update"]["resumed_from"]), preempted)
+                tables[preempted] = torch.load(out / "adapter" / "weights.pt")["table"]
+                sums[preempted] = report["update"]["worse_branch"][0]
+        self.assertTrue(torch.allclose(tables[True], tables[False], atol=1e-7))
+        self.assertEqual((sums[True]["rows"], sums[True]["rows_with_a_gradient"]), (sums[False]["rows"], sums[False]["rows_with_a_gradient"]))
+        for name in ("weight", "weighted_probability", "loss"):
+            self.assertAlmostEqual(sums[True][name], sums[False][name], places=6, msg=name)
+
+    def test_the_config_asks_for_the_normalization_the_rows_need(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(ValueError, "forks.harm_gap needs update.supervised_normalization 'groups'"):
+                _config(folder, forks={"enabled": True, "harm_gap": 0.25})
+            for bad in (dict(forks={"enabled": True, "harm_gap": 0.0}), dict(forks={"enabled": True, "harm_gap": 0.25, "harm_weight": 0.0})):
+                with self.assertRaises(ValueError, msg=str(bad)):
+                    _config(folder, update=BY_CASES, **bad)
+            # A gap without forks asks for nothing: there are no forks to read.
+            self.assertFalse(_config(folder, forks={"harm_gap": 0.25}).fork_settings().worse_rows)
+            found = rl_train.check(_config(folder, forks={"enabled": True, "harm_gap": 0.25, "harm_weight": 0.5}, update=BY_CASES))
+            self.assertEqual((found["forks"]["harm_gap"], found["forks"]["harm_weight"]), (0.25, 0.5))
+
+
+@unittest.skipIf(torch is None, "torch is not installed")
+class StopRuleTests(unittest.TestCase):
+    """A run whose samples no longer repair the cases its starting adapter repaired does not go on
+    (RL plan of 2026-11-28, section 4.2)."""
+
+    @staticmethod
+    def _config(folder: str, **settings) -> MinimalRLConfig:
+        focus_settings = {key: settings.pop(key) for key in list(settings) if key in ("stop_share",)}
+        # The first case is the one the starting adapter repaired; one case of each kind an iteration, no examples.
+        focus = _focus(folder, repaired=(True, False), failed_per_iteration=1, solved_per_iteration=1, demonstration_weight=0.0,
+                       **focus_settings)
+        return _config(folder, focus=focus, rows=FOCUS_ROWS, **settings)
+
+    def test_the_reading_is_the_share_of_the_repaired_cases_episodes(self) -> None:
+        def reading(share: float, kept: int, episodes: int = 96) -> dict:
+            return rl_train.stop_rule_reading(share, {"episodes": episodes, "episodes_solved_and_declared": kept})
+
+        # Stage B's series, iterations 0 to 7: at 0.8 the first reading below the line is the seventh.
+        series = [90, 85, 89, 84, 89, 85, 71, 51]
+        self.assertEqual([reading(0.8, kept)["stop"] for kept in series], [False] * 6 + [True, True])
+        self.assertEqual((reading(0.8, 77)["needed"], reading(0.8, 77)["stop"], reading(0.8, 76)["stop"]), (77, False, True))
+        # A share that falls on a whole count: that count is not below it.
+        self.assertEqual((reading(0.75, 72)["needed"], reading(0.75, 72)["stop"], reading(0.75, 71)["stop"]), (72, False, True))
+        self.assertEqual((reading(0.7, 7, 10)["needed"], reading(0.7, 7, 10)["stop"]), (7, False))
+        self.assertEqual((reading(1.0, 96)["stop"], reading(1.0, 95)["stop"]), (False, True))
+        # An iteration that drew no repaired case has nothing to read.
+        self.assertEqual(reading(0.8, 0, 0), {"stop_share": 0.8, "episodes_of_the_repaired_cases": 0, "solved_and_declared": 0,
+                                              "needed": 0, "stop": False})
+
+    def test_a_rollout_below_the_share_stops_the_run_before_its_update(self) -> None:
+        holder: dict = {}
+        with tempfile.TemporaryDirectory() as folder, _stand_ins(holder) as rl:
+            config = self._config(folder, stop_share=0.8)
+            out = iteration_dir(config, 0)
+            _run(config, "rollout", shard=(0, 2))
+            self.assertFalse((out / rl_train.STOP_FILE).exists())  # a shard closes nothing and reads nothing
+            rollout = _run(config, "rollout")
+            # The repaired case's two samples: one repairs and claims, one claims without acting.
+            read = rollout["focus"]["repaired_by_the_starting_adapter"]
+            self.assertEqual((read["cases"], read["episodes"], read["episodes_solved_and_declared"], read["episodes_with_an_undo"]),
+                             (1, 2, 1, 0))
+            self.assertEqual(rollout["stop_rule"], {"stop_share": 0.8, "episodes_of_the_repaired_cases": 2, "solved_and_declared": 1,
+                                                    "needed": 2, "stop": True})
+            marker = _json(out / rl_train.STOP_FILE)
+            self.assertEqual((marker["iteration"], marker["adapter"], marker["stop"], marker["solved_and_declared"], marker["needed"]),
+                             (0, config.initial_adapter, True, 1, 2))
+            # The rollout closed as any other does; what does not run is the update, and it loads no model to say so.
+            self.assertEqual(rl.load_manifest(config).phase, "update")
+            self.assertTrue(_json(out / "rollout_summary.json")["stop_rule"]["stop"])
+            for _attempt in range(2):
+                with self.assertRaisesRegex(rl_train.StopRuleError, "met the stop rule"):
+                    _run(config, "update")
+            self.assertNotIn("loads", holder)
+            self.assertFalse((out / "update_report.json").exists())
+            self.assertEqual(rl.load_manifest(config).phase, "update")
+            self.assertEqual(rl.status(config)["stop_rule"]["needed"], 2)
+            # The file is removed on a person's decision; the update then runs as it would have.
+            (out / rl_train.STOP_FILE).unlink()
+            self.assertNotIn("stop_rule", rl.status(config))
+            report = _run(config, "update")
+            self.assertIsNotNone(report["update"])
+            self.assertEqual(rl.load_manifest(config).phase, "evaluate")
+
+    def test_a_whole_iteration_in_one_call_stops_there_too(self) -> None:
+        with tempfile.TemporaryDirectory() as folder, _stand_ins({}) as rl:
+            config = self._config(folder, stop_share=0.8)
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(rl_train.StopRuleError):
+                rl.run_iterations(config, 2)
+            manifest = rl.load_manifest(config)
+            self.assertEqual((manifest.iteration, manifest.phase, manifest.history), (0, "update", []))
+
+    def test_at_the_share_or_without_one_nothing_stops(self) -> None:
+        for share in (0.5, None):
+            holder: dict = {}
+            with tempfile.TemporaryDirectory() as folder, _stand_ins(holder) as rl:
+                config = self._config(folder, **({"stop_share": share} if share is not None else {}))
+                out = iteration_dir(config, 0)
+                rollout = _run(config, "rollout")
+                # One of the two episodes: at a share of one half that is not below it.
+                self.assertEqual(rollout["focus"]["repaired_by_the_starting_adapter"]["episodes_solved_and_declared"], 1)
+                if share is None:
+                    self.assertNotIn("stop_rule", rollout)  # the count is in the summary all the same
+                else:
+                    self.assertEqual((rollout["stop_rule"]["needed"], rollout["stop_rule"]["stop"]), (1, False))
+                self.assertFalse((out / rl_train.STOP_FILE).exists())
+                self.assertNotIn("stop_rule", rl.status(config))
+                self.assertIsNotNone(_run(config, "update")["update"])
+        # Without a share even a rollout in which no sample repairs anything goes on.
+        holder = {"never_repair": True}
+        with tempfile.TemporaryDirectory() as folder, _stand_ins(holder):
+            config = self._config(folder)
+            rollout = _run(config, "rollout")
+            self.assertEqual(rollout["focus"]["repaired_by_the_starting_adapter"]["episodes_solved_and_declared"], 0)
+            self.assertFalse((iteration_dir(config, 0) / rl_train.STOP_FILE).exists())
+            _run(config, "update")
+
+    def test_the_summary_reads_the_greedy_episodes_of_a_run_that_forks(self) -> None:
+        with tempfile.TemporaryDirectory() as folder, _stand_ins({}):
+            rollout = _run(self._config(folder, forks={"enabled": True}), "rollout")
+            for name in ("repaired_by_the_starting_adapter", "left_unrepaired_by_the_starting_adapter"):
+                read = rollout["focus"][name]
+                # The starting adapter's greedy episode claims the case without acting: forked, and not a repair.
+                self.assertEqual((read["greedy_episodes"], read["greedy_episodes_solved_and_declared"]), (1, 0), name)
+                self.assertIsNotNone(read["mean_actions"])
+        with tempfile.TemporaryDirectory() as folder, _stand_ins({}):
+            self.assertNotIn("greedy_episodes", _run(self._config(folder), "rollout")["focus"]["repaired_by_the_starting_adapter"])
+
+    def test_the_stopped_runs_last_adapter_gets_its_evaluation(self) -> None:
+        holder: dict = {}
+        with tempfile.TemporaryDirectory() as folder, _stand_ins(holder) as rl:
+            config = self._config(folder, stop_share=0.5, evaluate_every=2)
+            first, second = iteration_dir(config, 0), iteration_dir(config, 1)
+            for phase in ("rollout", "update", "evaluate"):
+                _run(config, phase)
+            self.assertIn("skipped", _json(first / "evaluation.json")["summary"])  # the run evaluates every second iteration
+            with self.assertRaisesRegex(RuntimeError, "not stopped by the stop rule"):
+                rl.evaluate_stopped(config)
+            # The next rollout: no sample repairs the repaired case any more.
+            holder["never_repair"] = True
+            rollout = _run(config, "rollout")
+            self.assertEqual((rollout["stop_rule"]["solved_and_declared"], rollout["stop_rule"]["stop"]), (0, True))
+            self.assertEqual(_json(second / rl_train.STOP_FILE)["adapter"], str(first / "adapter"))
+            # The adapter that rollout sampled is the run's last, and it has no evaluation: it gets one, sharded or not.
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rl.evaluate_stopped(config, shard=(0, 2)), {"shard": "0/2", "evaluated": 1})
+                self.assertIn("skipped", _json(first / "evaluation.json")["summary"])
+                result = rl.evaluate_stopped(config)
+            self.assertEqual((result["iteration"], result["after_the_stop_rule"], result["cases"], result["solved"]),
+                             (0, True, 2, sum(REPAIRED)))
+            written = _json(first / "evaluation.json")
+            self.assertEqual((written["iteration"], written["after_the_stop_rule"], len(written["episodes"]), written["adapter"]),
+                             (0, True, 2, str(first / "adapter")))
+            manifest = rl.load_manifest(config)
+            self.assertEqual((manifest.iteration, manifest.phase, manifest.history[0]["evaluation"]["solved"]), (1, "update", sum(REPAIRED)))
+            # Asked again, there is nothing left to run.
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rl.evaluate_stopped(config), {"iteration": 0, "skipped": "the adapter has its development evaluation"})
+            with self.assertRaises(rl_train.StopRuleError):
+                _run(config, "update")
+
+    def test_a_run_stopped_on_its_starting_adapter_has_the_baseline_as_its_evaluation(self) -> None:
+        with tempfile.TemporaryDirectory() as folder, _stand_ins({}) as rl:
+            config = self._config(folder, stop_share=0.8)
+            _run(config, "rollout")
+            path = Path(folder) / "rl.json"
+            path.write_text(json.dumps(config.as_dict()), encoding="utf-8")
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                self.assertEqual(rl.main(["--config", str(path), "--evaluate-stopped"]), 0)
+            found = json.loads(printed.getvalue().strip().splitlines()[-1])
+            self.assertEqual((found["evaluate_stopped"], found["shard"]), (True, None))
+            self.assertIn("starting adapter", found["result"]["skipped"])
+            with self.assertRaises(SystemExit):
+                rl.main(["--config", str(path), "--evaluate-stopped", "--phase", "update"])
+
+    def test_the_share_is_checked_and_the_check_names_it(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            for bad in (0.0, -0.1, 1.5, True, "most"):
+                with self.assertRaises(ValueError, msg=str(bad)):
+                    self._config(folder, stop_share=bad)
+            focus = _focus(folder, repaired=(True, False), failed_per_iteration=1, solved_per_iteration=0, stop_share=0.8)
+            with self.assertRaisesRegex(ValueError, "set focus.solved_per_iteration"):
+                _config(folder, focus=focus, rows=FOCUS_ROWS)
+            with self.assertRaises(ValueError):
+                _config(folder, focus={"stop_share": 0.8})  # a share without a focused draw has nothing to read
+            self.assertEqual(rl_train.check(self._config(folder, stop_share=0.8))["focus"]["stop_share"], 0.8)
+            self.assertNotIn("stop_share", rl_train.check(self._config(folder))["focus"])
+            self.assertIsNone(self._config(folder).focus_settings().stop_share)
+
+
+class PairedChangeTests(unittest.TestCase):
+    def test_the_lengths_are_compared_on_the_cases_both_evaluations_solve(self) -> None:
+        def record(case: str, solved: bool, actions: int) -> dict:
+            return {"scenario_id": case, "score": {"solved": solved, "actions": actions}}
+
+        earlier = [record("a", True, 4), record("b", True, 5), record("c", False, 6), record("d", True, 3), record("only_then", True, 2)]
+        now = [record("a", True, 6), record("b", True, 4), record("c", True, 9), record("d", False, 16), record("only_now", True, 2)]
+        found = rl_train.paired_change(now, earlier)
+        self.assertEqual((found["cases_in_both"], found["cases_in_one_only"], found["solved_before"], found["solved_now"]), (4, 2, 3, 3))
+        self.assertEqual((found["gained"], found["lost"]), (["c"], ["d"]))
+        # ``a`` and ``b`` are solved by both: 4.5 actions then, 5.0 now, one longer and one shorter.  The case gained
+        # in nine actions and the case lost at the budget are in neither mean.
+        self.assertEqual(found["actions_on_cases_solved_in_both"],
+                         {"cases": 2, "mean_before": 4.5, "mean_now": 5.0, "longer_now": 1, "shorter_now": 1})
 
 
 @unittest.skipIf(torch is None, "torch is not installed")

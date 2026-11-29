@@ -64,6 +64,8 @@ def update_integrity(report: Mapping[str, Any]) -> dict[str, Any]:
     if applied:
         series = [value for name in ("policy_loss", "kl", "lifecycle_loss", "supervised_loss", "grad_norm")
                   for value in (update.get(name) or [])]
+        # The worse-branch term of each step, where a batch has such rows.
+        series += [step.get("loss") for step in update.get("worse_branch") or [] if isinstance(step, Mapping)]
         dropped = sum(int(step.get("dropped_nonfinite") or 0) for step in update.get("row_grad_norms") or [])
         checks["finite_losses_and_gradient_norms"] = _finite(series)
         checks["rows_dropped_as_nonfinite"] = dropped

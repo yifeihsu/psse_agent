@@ -138,9 +138,16 @@ class SettingsTests(unittest.TestCase):
         for bad in ({"enabled": 1}, {"enabled": True, "weight": 0.0}, {"weight": -1.0}, {"min_gain": float("inf")},
                     {"argument_samples": -1}, {"argument_samples": 1.5}, {"own_tool_samples": -1},
                     {"stop_on_refused_call": 1}, {"ignore_noop_inspect": "yes"},
-                    {"max_consecutive_refused_states": -1}, {"max_consecutive_refused_states": True}, {"states": "last"}):
+                    {"max_consecutive_refused_states": -1}, {"max_consecutive_refused_states": True}, {"states": "last"},
+                    {"harm_gap": 0.0}, {"harm_gap": -0.25}, {"harm_gap": True}, {"harm_gap": float("inf")},
+                    {"harm_weight": -1.0}, {"harm_gap": 0.25, "harm_weight": 0.0}):
             with self.assertRaises(ValueError, msg=str(bad)):
                 ForkSettings.from_mapping(bad)
+        # Without a gap there are no worse-branch rows, whatever the weight; and none without forks.
+        self.assertEqual((settings.harm_gap, settings.harm_weight, settings.worse_rows), (None, 1.0, False))
+        lowering = ForkSettings.from_mapping({"enabled": True, "harm_gap": 0.25, "harm_weight": 2.0})
+        self.assertEqual((lowering.harm_gap, lowering.harm_weight, lowering.worse_rows), (0.25, 2.0, True))
+        self.assertFalse(ForkSettings.from_mapping({"harm_gap": 0.25}).worse_rows)
 
     def test_an_observation_offers_the_six_tools(self) -> None:
         observation = _env().reset(ROOTS["control_meter"])
@@ -441,6 +448,143 @@ class ForkCaseTests(unittest.TestCase):
         self.assertEqual(by_tool["inspect"]["forced_prefix_tokens"], 2)
         totals = summarize([record])["totals"]
         self.assertEqual((totals["forced_prefixes_checked"], totals["forced_prefixes_canonical"]), (5, 3))
+
+
+class _GivesUpAfterAnUndo(_Model):
+    """The stand-in that repairs and claims, but claims at once when its last call was an ``undo``: what a forced
+    ``undo`` after the repair turns into a false claim."""
+
+    def act(self, observation: dict) -> dict:
+        history = observation["history"]
+        if history and history[-1]["action"]["tool"] == "undo" and history[-1]["result"]["status"] == "ok":
+            self.calls += 1
+            return copy.deepcopy(FINISH)
+        return super().act(observation)
+
+
+class WorseBranchTests(unittest.TestCase):
+    """The branches that did worse than the own episode: what the update lowers (RL plan of 2026-11-28, section 4.1)."""
+
+    def _fork(self, **settings) -> dict:
+        root, order = ROOTS["control_meter"], ORDERS["control_meter"]
+        model = _GivesUpAfterAnUndo(order)
+        # Its forced look asks for the estimate's tables, which every state here already shows.
+        model.forced_answers = {"inspect": {"tool": "inspect", "arguments": {"view": "estimate"}}}
+        return fork_case(root, env_factory=_env, policy=model,
+                         settings=ForkSettings(enabled=True, stop_on_refused_call=True, ignore_noop_inspect=True, **settings))
+
+    def test_a_forced_undo_that_costs_a_solved_case_is_a_worse_branch_and_no_fork_row(self) -> None:
+        payload = self._fork(harm_gap=0.25)
+        record = payload["record"]
+        # The own episode repairs the meter and claims the case: nothing can do better, so there is no fork row.
+        self.assertEqual((record["own"]["solved"], record["own"]["declared"], record["states"]), (True, "resolved", 2))
+        self.assertAlmostEqual(record["own"]["return"], 1.0 - 0.02)
+        self.assertEqual(record["better"], [])
+        worse = forks.worse_branches(record, 0.25)
+        by_call = {(item["state"], forks.call_label(item)): item for item in worse}
+        # After the repair a forced undo takes it back, and the stand-in then claims a case that is no longer repaired.
+        undo = by_call[(1, "undo")]
+        self.assertEqual((undo["action"], undo["solved"], undo["arguments"]), ({"tool": "undo", "arguments": {}}, False, ARGUMENTS_GREEDY))
+        self.assertAlmostEqual(undo["return"], -0.5 - 0.03)
+        self.assertAlmostEqual(undo["gap"], (1.0 - 0.02) - (-0.5 - 0.03))
+        self.assertEqual(record["branches"][undo["branch"]]["tool"], "undo")
+        # Declaring the repaired case unresolved there costs half a reward; both outcomes of ``finish`` before the
+        # repair cost more.  The harness gave those calls.
+        self.assertAlmostEqual(by_call[(1, "finish:unresolved")]["gap"], 0.5)
+        self.assertAlmostEqual(by_call[(0, "finish:unresolved")]["gap"], (1.0 - 0.02) - (-0.01))
+        self.assertAlmostEqual(by_call[(0, "finish:resolved")]["gap"], (1.0 - 0.02) - (-0.5 - 0.01))
+        self.assertTrue(all(by_call[key]["arguments"] == ARGUMENTS_GIVEN for key in by_call if key[1].startswith("finish")))
+        # A needless fit of a healthy line, before the repair or after it, leaves that line damaged.
+        for state in (0, 1):
+            self.assertFalse(by_call[(state, "correct_parameters")]["solved"])
+            self.assertGreater(by_call[(state, "correct_parameters")]["gap"], 1.0)
+        # What is not one: a call the environment refused, a look at tables already shown, and a branch that only took
+        # more actions (a forced repair of a healthy meter after the true repair still ends solved and declared, one
+        # action later).  The first two end low because the harness stops them, not because of what the call did.
+        branches = record["branches"]
+        listed = {item["branch"] for item in worse}
+        refused = [index for index, branch in enumerate(branches) if branch["status"] == STATUS_RAN and not branch["executed"]]
+        noop = [index for index, branch in enumerate(branches) if branch.get("noop")]
+        within = [index for index, branch in enumerate(branches) if branch["status"] == STATUS_RAN and branch["executed"]
+                  and not branch.get("noop") and record["own"]["return"] - branch["return"] < 0.25]
+        self.assertTrue(refused and noop and within, (refused, noop, within))
+        self.assertTrue(any(record["own"]["return"] - branches[index]["return"] >= 0.25 for index in refused + noop))
+        self.assertFalse(listed & set(refused + noop + within))
+        self.assertTrue(any(branches[index]["solved"] and branches[index]["actions"] == 3 for index in within))
+        # Every carried-out branch is on one side of the gap or the other, and the order is the branches'.
+        carried = [index for index, branch in enumerate(branches)
+                   if branch["status"] == STATUS_RAN and branch["executed"] and not branch.get("noop")]
+        self.assertEqual(sorted(listed | set(within)), carried)
+        self.assertEqual([item["branch"] for item in worse], sorted(listed))
+        # A smaller gap takes the branches that only cost actions as well; a larger one drops the half reward.
+        self.assertEqual({item["branch"] for item in forks.worse_branches(record, 0.005)}, set(carried))
+        self.assertNotIn((1, "finish:unresolved"), {(item["state"], forks.call_label(item)) for item in forks.worse_branches(record, 0.75)})
+
+    def test_what_counts_as_worse_is_read_from_the_returns_alone(self) -> None:
+        record = self._fork(harm_gap=0.25)["record"]
+        # The scorer's flags are kept on a record for the counts.  Turned over, they change nothing that is selected.
+        flipped = copy.deepcopy(record)
+        flipped["own"]["solved"] = not flipped["own"]["solved"]
+        flipped["own"]["declared"] = "unresolved"
+        for branch in flipped["branches"]:
+            if "solved" in branch:
+                branch["solved"] = not branch["solved"]
+
+        def selected(items: list[dict]) -> list[tuple]:
+            return [(item["state"], item["branch"], item["tool"], round(item["gap"], 9)) for item in items]
+
+        self.assertEqual(selected(forks.worse_branches(flipped, 0.25)), selected(forks.worse_branches(record, 0.25)))
+        self.assertTrue(selected(forks.worse_branches(record, 0.25)))
+
+    def test_the_observation_of_a_state_with_only_worse_branches_is_kept(self) -> None:
+        root, order = ROOTS["control_meter"], ORDERS["control_meter"]
+        # Today's forks keep the observations of the states with a branch above the own return: here none.
+        plain = self._fork()
+        self.assertEqual((plain["record"]["better"], plain["observations"]), ([], {}))
+        self.assertEqual((plain["record"]["settings"]["harm_gap"], plain["record"]["settings"]["harm_weight"]), (None, 1.0))
+        payload = self._fork(harm_gap=0.25)
+        self.assertEqual(sorted(payload["observations"]), ["0", "1"])
+        # Each is what the model read there: the first state, and the state after the repair.
+        env = _env()
+        first = env.reset(root)
+        second, _result = env.step(copy.deepcopy(order[0]))
+        self.assertEqual(state_digest(payload["observations"]["0"]), state_digest(first))
+        self.assertEqual(state_digest(payload["observations"]["1"]), state_digest(second))
+        self.assertEqual(payload["observations"]["1"]["history"][0]["action"], order[0])
+        # The two records hold the same branches: the gap changes what is kept beside them, not what is run.
+        self.assertEqual([(branch["state"], branch["tool"], branch["status"]) for branch in plain["record"]["branches"]],
+                         [(branch["state"], branch["tool"], branch["status"]) for branch in payload["record"]["branches"]])
+        json.dumps(payload, allow_nan=False)
+
+    def test_the_summary_counts_them_for_the_cases_forked_with_a_gap(self) -> None:
+        plain = self._fork()["record"]
+        self.assertNotIn("worse_branches", summarize([plain]))
+        record = self._fork(harm_gap=0.25)["record"]
+        found = summarize([record])["worse_branches"]
+        worse = forks.worse_branches(record, 0.25)
+        self.assertEqual((found["harm_gap"], found["cases"], found["cases_with_a_worse_branch"], found["branches"]), (0.25, 1, 1, len(worse)))
+        self.assertEqual(found["states_with_a_worse_branch"], 2)
+        # The own episode ends solved and declared, so every one of them is a call that cost a solved case.
+        self.assertEqual(found["branches_on_own_episodes_solved_and_declared"], len(worse))
+        self.assertEqual(found["branches_whose_call_the_harness_gave"], 3)
+        self.assertEqual((found["by_call"]["undo"], found["by_call"]["finish:unresolved"], found["by_call"]["finish:resolved"]), (1, 2, 1))
+        self.assertAlmostEqual(found["gap"]["total"], sum(item["gap"] for item in worse))
+        self.assertAlmostEqual(found["gap"]["min"], min(item["gap"] for item in worse))
+        # A record forked without a gap is left out of the count, also beside one that has it.
+        both = summarize([plain, record])["worse_branches"]
+        self.assertEqual((both["cases"], both["branches"]), (1, len(worse)))
+
+    def test_a_false_claim_has_worse_branches_only_where_a_call_did_damage(self) -> None:
+        root, order = ROOTS["control_meter"], ORDERS["control_meter"]
+        record = fork_case(root, env_factory=_env, policy=_Model(order, stop_after=0),
+                           settings=ForkSettings(enabled=True, harm_gap=0.25))["record"]
+        # The own episode is the false claim itself (-0.51): a branch is 0.25 below it only if it damaged something.
+        self.assertAlmostEqual(record["own"]["return"], -0.5 - 0.01)
+        for item in forks.worse_branches(record, 0.25):
+            self.assertLessEqual(item["return"], -0.5 - 0.01 - 0.25 + 1e-9)
+            self.assertFalse(item["solved"])
+        # The fork rows are what they were: the repair, as the one better branch.
+        self.assertEqual([(item["state"], item["tool"]) for item in record["better"]], [(0, "correct_measurements")])
 
 
 class ForcedCallTests(unittest.TestCase):

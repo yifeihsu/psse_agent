@@ -512,6 +512,51 @@ class ScoringTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             RewardWeights.from_mapping({"lifecycle_credit": 0.25})
 
+    def test_a_weight_is_a_size_never_a_sign(self) -> None:
+        for bad in ({"action_cost": -0.01}, {"damage": -0.25}, {"success": float("inf")}, {"tool_error": float("nan")},
+                    {"repeat_tool_error": -0.05}):
+            with self.assertRaisesRegex(ValueError, "finite and nonnegative", msg=str(bad)):
+                RewardWeights.from_mapping(bad)
+        with self.assertRaisesRegex(ValueError, "finite and nonnegative"):
+            RewardWeights(false_resolved=-0.5)
+        self.assertEqual(RewardWeights.from_mapping({"repeat_tool_error": 0.05}).repeat_tool_error, 0.05)
+        self.assertEqual(RewardWeights().repeat_tool_error, 0.0)
+
+    def test_a_refused_call_sent_again_on_the_same_version_can_be_charged(self) -> None:
+        root = ROOTS["control_meter"]
+        meters = truth_targets(root)["meters"]
+        no_such = {"tool": "correct_parameters", "arguments": {"line": 99}}
+        nothing_to_undo = {"tool": "undo", "arguments": {}}
+        repair = {"tool": "correct_measurements", "arguments": {"meters": meters}}
+
+        def run(actions: list, weights: RewardWeights | None = None) -> dict:
+            return run_episode(_env(), root, ScriptedPolicy(copy.deepcopy(actions)), weights=weights)
+
+        charged = RewardWeights(repeat_tool_error=0.05)
+        # One call refused three times on one version: the first refusal is not a repeat, the two after it are.
+        thrice = run([no_such] * 3 + [repair], charged)
+        self.assertEqual((thrice["score"]["tool_errors"], thrice["score"]["repeated_tool_errors"]), (3, 2))
+        self.assertAlmostEqual(thrice["reward"]["repeat_tool_error_cost"], 0.10)
+        self.assertAlmostEqual(thrice["reward"]["total"], 1.0 - 5 * 0.01 - 3 * 0.02 - 2 * 0.05)
+        # The same call refused on two versions is asked of two states: nothing more than the refusals themselves.
+        twice = run([no_such, repair, no_such], charged)
+        self.assertEqual((twice["score"]["tool_errors"], twice["score"]["repeated_tool_errors"]), (2, 0))
+        self.assertEqual(twice["reward"]["repeat_tool_error_cost"], 0.0)
+        # Two different refused calls on one version are two questions too.
+        self.assertEqual(run([no_such, nothing_to_undo, repair], charged)["score"]["repeated_tool_errors"], 0)
+        # An output that was no call at all has nothing to compare: counted as a tool error, never as a repeat.
+        words = run(["I would look at line 6."] * 3 + [repair], charged)["score"]
+        self.assertEqual((words["tool_errors"], words["repeated_tool_errors"]), (3, 0))
+        # The count is written whatever the weights; with the default weight the reward is what it was.
+        plain = run([no_such] * 3 + [repair])
+        self.assertEqual(plain["score"]["repeated_tool_errors"], 2)
+        self.assertEqual(plain["reward"]["repeat_tool_error_cost"], 0.0)
+        self.assertEqual(plain["reward"]["total"], 1.0 - 5 * 0.01 - 3 * 0.02)
+        # A score written before the count existed is rewarded as it was, under any weight.
+        old = {key: value for key, value in thrice["score"].items() if key != "repeated_tool_errors"}
+        self.assertEqual(episode_reward(old, charged)["total"], plain["reward"]["total"])
+        self.assertEqual(episode_reward(old)["total"], plain["reward"]["total"])
+
 
 class DemonstrationTests(unittest.TestCase):
     def test_a_success_path_is_one_action_per_correction_then_finish(self) -> None:

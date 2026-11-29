@@ -1,16 +1,20 @@
 # RL plan for the minimal environment, 2026-11-28: stage C, reduced
 
-**Status (2026-11-29, 02:20 UTC): a plan only. Nothing in it is built, deployed or submitted, and every cluster
-action in it needs the user's word.** It was written on the user's "Yes, write it", after my review of
-`docs/minimal_rl_accuracy_efficiency_workplan_20261128.md` (another session's workplan for stage C; that file
-stays in the worktree as it is). The review's verdict was "not as written": the workplan's baseline is right, but
-its step potential, its contrastive loss with harm pairs, its eight-fold preservation weight and its efficiency
-stage would not do what it says (section 7). This plan is the reduced version. The readings made for it (section
-2) changed three points of the list I gave the user in the review and corrected one number; section 8 names them.
+**Status (2026-11-29, 07:30 UTC): sections 4.1 to 4.4 are built and tested locally (section 12, on the user's
+"Yes, build it"). No cell is prepared, nothing is deployed or submitted, and every cluster action in this plan
+needs the user's word. Decisions D2 to D7 (section 8) are open.** The plan was written on the user's "Yes, write
+it", after my review of `docs/minimal_rl_accuracy_efficiency_workplan_20261128.md` (another session's workplan
+for stage C; that file stays in the worktree as it is). The review's verdict was "not as written": the workplan's
+baseline is right, but its step potential, its contrastive loss with harm pairs, its eight-fold preservation
+weight and its efficiency stage would not do what it says (section 7). This plan is the reduced version. The
+readings made for it (section 2) changed three points of the list I gave the user in the review and corrected
+one number; section 8 names them. The other session has since revised its workplan and built the revision on a
+local branch; section 13 compares the two.
 
 Stage B (`mrp-forks`, cell `research/hpc/minimal_rl_20261122`, source 600049b, another session's run) is still
-going: at the last read it was in the update of iteration 7 (iterations run from 0 to 8), so its third
-evaluation, after 65 optimizer steps, does not exist yet.
+going: at the last read (2026-11-29 06:37 UTC) it was sampling iteration 8, the last one (16 of 32 cases done),
+so its third evaluation, after 65 optimizer steps, does not exist yet. Iteration 7's update is done; its KL to the
+supervised model was 0.27 to 0.34 a step (0.10 to 0.18 in iteration 5, 0.15 to 0.24 in iteration 6).
 
 Background: `docs/minimal_rl_plan_20261122.md` (stages A and B), `research/hpc/minimal_rl_20261122/README.md`
 (what was run and read), `docs/minimal_env_20261115.md` (the environment and every earlier result),
@@ -409,7 +413,8 @@ What changed against the list I gave in the review:
 Recommended order:
 
 1. Read stage B's third evaluation when it is written; it settles D3 and D4. No action.
-2. Build sections 4.1 to 4.4 locally with the tests of 4.6, and prepare the cell. No cluster action.
+2. Build sections 4.1 to 4.4 locally with the tests of 4.6 (done, section 12), and prepare the cell (open: it
+   needs D2 to D6, and the choice between this build and the other session's, section 13). No cluster action.
 3. On the user's word: deploy, the smoke.
 4. On the user's word: arm B and arm S (the user decided on 2026-11-28, in the other session, that both starts
    run in parallel), and the control if wanted.
@@ -417,7 +422,7 @@ Recommended order:
 
 | | Question | My recommendation |
 | --- | --- | --- |
-| D1 | Build 4.1 to 4.4 now? | Yes |
+| D1 | Build 4.1 to 4.4 now? | Decided: yes (2026-11-29). Built, section 12 |
 | D2 | `forks.harm_gap` 0.25 and `forks.harm_weight` 1.0? | Yes: the gap is the reward's smallest outcome term, and the weight leaves both sides in the reward's units |
 | D3 | The stop rule in arm S at 0.8? | Yes if stage B's third evaluation is below 213; otherwise write the reading and do not stop on it |
 | D4 | Arm B from iteration 5's adapter (41 steps)? | Yes, unless the third evaluation is above 213 |
@@ -469,3 +474,107 @@ Recommended order:
 - The share "one claim in ten" of 2.2 is from the supervised model's training pass by its endings, not a count
   of states.
 - Stage B's numbers after iteration 7's rollout: its update was running at the read.
+
+## 12. What was built (2026-11-29)
+
+Sections 4.1 to 4.4, on the branch of this document. Every setting is off by default, and an update without the
+new rows and settings is the committed one: on six runs of the tiny model (three settings families, two sampling
+records each) the weights, losses, gradient norms and checkpoint keys are identical to commit 38e135d's.
+
+| Section | Setting | What it does | Where |
+| --- | --- | --- | --- |
+| 4.1 | `forks.harm_gap`, `forks.harm_weight` | The forks keep the observation of every state with a branch at least the gap below the greedy episode; each such branch is a row; the update lowers its call with loss = weight × π / N | `psse_env/minimal/forks.py` (`worse_branches`), `psse_env/rl/rows.py` (`TrainingRow.worse_branch`), `psse_env/rl/update.py`, `research/minimal_env/rl_train.py` (`worse_branch_rows`) |
+| 4.2 | `focus.stop_share` | A rollout whose repaired cases' samples fall below the share writes `stop_rule.json`; the update refuses while it is there | `research/minimal_env/rl_train.py` |
+| 4.3 | `update.dual_clip_ratio` | The clipped surrogate of a negative advantage is bounded at that ratio | `psse_env/rl/update.py` |
+| 4.3 | `reward.repeat_tool_error` | A refused call that repeats one already refused on the same version costs that much more | `psse_env/minimal/scoring.py` |
+| 4.4 | none | Read-outs in every evaluation summary, and the lengths on the cases both evaluations solve | `research/minimal_env/evaluate.py`, `rl_train.paired_change` |
+
+What a run's records now hold beside what they held:
+
+- **Rollout summary** (every focused run, with or without a share): per pool, the sampled episodes that end
+  solved and declared, those with an `undo`, their mean actions, and (a run that forks) the greedy episodes that
+  end solved and declared: the series of section 2.1, which I had to read from the stored episodes. With a gap,
+  the forks' summary counts the worse branches by call.
+- **Update report**: `rows.worse_branches` (candidates, rows, rows by call, their weight, how many sit on greedy
+  episodes that end solved and declared); per optimizer step `update.worse_branch` (rows, Σ weight, Σ weight × π,
+  the largest π, the rows that took no backward pass) and `update.dual_clip` (tokens held, the largest ratio).
+- **Every score**: `repeated_tool_errors`, whatever the weights.
+- **Evaluation summary**: `action_read_outs`; `against_baseline.actions_on_cases_solved_in_both`.
+
+Where the build differs from the text above:
+
+- The worse-branch rows need `update.supervised_normalization: "groups"` (stage B's setting). The config and the
+  update refuse them otherwise: under the other normalization a step's weights would depend on how many rows of
+  the other kind it holds.
+- An update refuses forks that hold no observation for a state with a worse branch (cases forked without the gap,
+  or with a larger one). Leaving those rows out without a word would be a run without its term.
+- A branch the harness ended early is not a worse branch, although it returns less: a refused call and a look at
+  tables already shown are stopped at once and declared unresolved, which is the harness's doing.
+- The repeated-call cost does not count an output that was no call at all: nothing says two such outputs were the
+  same.
+- The evaluation of a stopped run's last adapter is its own command (`--evaluate-stopped`, with `--shard` like an
+  evaluation phase); `--status` shows the stop rule's reading while the run is stopped.
+- A step whose rows are all worse-branch rows without a gradient is taken with a zero gradient, so a carried
+  optimizer counts it.
+
+Not built: the cell (`research/hpc/minimal_rl_20261128`: configs, a job script that ends on the stop rule, the
+copy that makes arm B a branch of stage B's run). It depends on D2 to D6 and on stage B's third evaluation.
+
+Checked: the tests of section 4.6 are written (38 new) and pass with the rest: the whole repository suite, 3,106
+passed and 17 skipped, with one failure under load that passes alone (the OpenDSS regulation test, known and
+unrelated); the eleven cells' tests, run one file at a time, 166 passed. The stand-ins are the tiny bigram model and
+scripted policies on the real environment and scoring. What only the model can show (the rows' probabilities, how
+many take a gradient, the update's memory and time with them) is first seen in a smoke.
+
+## 13. The other session's revised workplan (V2), compared
+
+After the review the other session revised its workplan (the same file, now headed "V2") and built it on a local
+branch, `claude/minimal-rl-wave1-20261128` (c450174, not pushed: 21 files, 3,529 lines added, with a cell of five
+configs). Its own tests and the existing tests of the files it changes pass here (219). It was written while stage
+B was sampling iteration 7, so it does not use the readings of sections 2.1 to 2.3. I read its workplan, its
+configs and its changes to the update, the rows, the forks, the scoring and the driver; I did not review its
+changes to the generation code (`psse_env/dagger/research_policy_factory.py`, 208 lines, for candidate decoding
+that every config leaves off).
+
+It took from the review: no step potential; no unfiltered harm pairs; the cap on the call's probability, not on
+the mean token's; no online frontier; candidate decoding off; no sampled calls of the own tool; the forks skipped
+where no branch can become a row; efficiency gates above the truth-informed floor.
+
+| | V2 | This plan |
+| --- | --- | --- |
+| Centre of stage C1 | Stage B with stabilizers and less fork time: dual clip, a cap of 0.75 on a taught call's probability, the KL term on fork rows, a cost for repeated refused calls, no forks on cases no branch can beat | The worse-branch term and the stop rule; the dual clip and the repeated-call cost beside them |
+| A counterweight to the fork rows | An optional fourth arm ("deterrence"), from stage B's adapter only, at half weight | In both arms, at full weight |
+| Its form | loss = weight × −log(1 − π) / N; only on greedy episodes that return at least 0.5; only calls with π of at least 0.05 before the update; one call a state, the largest π × harm | loss = weight × π / N; every greedy episode; every branch, weighted by its own π; rows below 1e-6 take no backward pass |
+| A stop rule | None | 0.8 on the repaired cases' samples (D3) |
+| The start from stage B | A new run from its adapter: a new training pass for the pools (6 to 9 GPU-hours, its estimate), another seed, a new optimizer, rate 1.5e-5, with the stabilizers | A branch of stage B's run at iteration 6: its cases, seeds, optimizer state and KL reference, with the term alone |
+| What a result can be put down to | The control without forks; the deterrence arm against the arm it copies | Arm B against stage B's own iterations 6 to 8, case by case; arm S against stage B at the same step counts |
+| Efficiency | Stage C2 as a config: action cost 0.02, costs per solve, `min_gain` 0.02, a return floor of 0.55, gates of 4.15 actions and 2,300 substation solves | Not built; three levers measured (section 6), the exchange rate is D7 |
+| Runs it prepares | Five configs, no job script | None yet |
+
+Reading (mine):
+
+1. **The two counterweights are close relatives.** Both read the branches at least 0.25 below the greedy episode
+   and both push a call down in proportion to its probability while that is small. At the adapter that was
+   forked, a forced call's π is below one half (a call above it would have been the greedy one), where the two
+   gradients differ by a factor of at most two. By the arithmetic of section 4.1, V2's version balances the
+   one-sided rows at π of about 0.31 and this plan's at 0.23; both are below one half.
+2. **V2's main arms have nothing that says a claim was right.** Of its stabilizers, the cap stops a taught call
+   at 0.75, above the half at which a greedy episode flips on a state the model cannot tell apart; the KL term on
+   a fork row is about a thousand times smaller than the pull it is set against (0.04 over the step's roughly
+   2,400 sampled tokens, against a margin near 0.84 over 13 tokens and 4 cases); the preservation rows it
+   re-weights are gone by iteration 5. By sections 2.1 and 2.2 I expect those arms to turn as stage B does.
+   This is an expectation, not a measurement.
+3. **V2's arm from stage B cannot say what helped.** It differs from stage B's own continuation in the pools, the
+   seed, the optimizer, the rate and five settings at once, and it draws other cases, so its rollouts cannot be
+   compared with stage B's iterations 6 to 8.
+4. **V2's stage C2 needs two decisions that are the user's:** `min_gain` 0.02 is below the 0.1 the user set on
+   2026-11-23, and its costs fix what a saved action is worth (D7). Its gate "net solved loss of at most 1" is
+   inside what one evaluation moves by chance.
+5. **The two builds do not merge as they are.** Both change the update, the rows, the forks, the scoring and the
+   driver, both add `dual_clip_ratio` (the same formula) and `repeat_tool_error` (different definitions: V2
+   charges m(m − 1)/2 units for a call refused m times anywhere in the episode, capped at 1.0, and counts all
+   outputs that were no call as one call), and both name the cell `research/hpc/minimal_rl_20261128`. V2's
+   invariant test also forbids `CORRECTION_TOOLS` in the forks module, which this build leaves where stage B has
+   it (the sampled calls of the own tool, off in arm S). In both builds what is selected for training is read from
+   returns and execution status alone; this build reads the scorer's flag in the stop rule and in report counts,
+   where V2 would read a return threshold. One base has to be chosen; that is the user's decision.

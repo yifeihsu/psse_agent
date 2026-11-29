@@ -35,7 +35,12 @@ Three kinds of rows (:class:`RowSettings`, 2026-10-17; lifecycle rows 2026-11-07
   own prompt.  The update trains its tokens with weight ``credit``, one
   weight per decision, outside the policy term, the KL term, the clip and
   the on-policy check (the completion was not sampled).  In this form the
-  sampled decision rows carry no lifecycle term.
+  sampled decision rows carry no lifecycle term;
+- **worse-branch rows** (``worse_branch``, 2026-11-28; built by the minimal
+  environment's driver from its one-step forks): a supervised row whose
+  completion is a forced call that cost its episode at least a set gap.  The
+  update lowers the call's probability instead of raising its likelihood,
+  with the gap as the weight.
 """
 from __future__ import annotations
 
@@ -165,6 +170,13 @@ class TrainingRow:
     #: (``RowSettings.merge_shared_steps``); ``1`` without merging.
     multiplicity: int = 1
     policy_multiplicity: int | None = None
+    #: A worse-branch row (RL plan of 2026-11-28, section 4.1): the completion is a
+    #: forced call whose branch ended below the model's own episode, and
+    #: ``lifecycle_term`` is what it cost there.  The update lowers the
+    #: probability the model gives the whole call, in proportion to that
+    #: probability, instead of raising its log-likelihood.  It is a supervised
+    #: row in every other respect (``supervised`` is set with it).
+    worse_branch: bool = False
 
     @property
     def policy_row(self) -> bool:
@@ -278,6 +290,7 @@ def build_step_row(
     supervised: bool = False,
     decision: Mapping[str, Any] | None = None,
     decision_credit: bool = False,
+    worse_branch: bool = False,
 ) -> TrainingRow:
     if max_length <= 0:
         raise ValueError("max_length must be positive")
@@ -288,6 +301,8 @@ def build_step_row(
     if supervised and (lifecycle_only or float(advantage) != 0.0 or not lifecycle_term or float(lifecycle_term) < 0.0
                        or sampling_probabilities is not None):
         raise ValueError("a supervised row has a positive lifecycle term, no advantage and no sampling record")
+    if worse_branch and not supervised:
+        raise ValueError("a worse-branch row is a supervised row: a positive weight, no advantage and no sampling record")
     if decision_credit and (supervised or preservation or float(advantage) != 0.0):
         raise ValueError("a decision-credit row is a sampled decision row whose only term is the fork-local advantage")
     prompt = [int(value) for value in prompt_ids]
@@ -323,6 +338,7 @@ def build_step_row(
         supervised=bool(supervised),
         decision=dict(decision) if isinstance(decision, Mapping) else None,
         decision_credit=bool(decision_credit),
+        worse_branch=bool(worse_branch),
     )
 
 

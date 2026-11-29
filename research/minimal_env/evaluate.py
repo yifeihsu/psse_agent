@@ -40,6 +40,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from psse_env.minimal.actions import CORRECTION_TOOLS  # noqa: E402
 from psse_env.minimal.env import DEFAULT_MAX_ACTIONS, DEFAULT_TABLE_VERSIONS, MinimalDiagnosisEnv  # noqa: E402
 from psse_env.minimal.episode import OUTCOME_PROMPT_LIMIT, compact, run_episode  # noqa: E402
 from research.minimal_env import repair_breakdown  # noqa: E402
@@ -144,11 +145,63 @@ def _percentile(values: Sequence[float], share: float) -> float | None:
     return ordered[min(len(ordered) - 1, int(share * len(ordered)))]
 
 
+#: A refused call sent this many times in one episode is a loop, for the read-out.
+REFUSED_CALL_LOOP = 5
+
+
+def call_name(action: Any) -> str:
+    """A step's call for a count: the tool, and for ``inspect`` its view (``none`` where the output was no call)."""
+    if not isinstance(action, Mapping) or not action.get("tool"):
+        return "none"
+    if action.get("tool") == "inspect":
+        return f"inspect:{(action.get('arguments') or {}).get('view')}"
+    return str(action["tool"])
+
+
+def action_read_outs(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """How the episodes are made, read from their calls alone (carried out or refused); no judgement is attached.
+
+    The opening call; the episodes with an ``undo`` call; those with a look at the breakers after a correction
+    call; those in which one refused call was sent ``REFUSED_CALL_LOOP`` times or more; and the mean actions of
+    the solved and of the unsolved episodes.  These are the places where the RL runs of November 2026 grew longer
+    (docs/minimal_rl_plan_20261128.md, section 2.5), so every evaluation shows them.
+    """
+    opening: Counter = Counter()
+    with_undo = second_look = loops = 0
+    solved_actions: list[int] = []
+    unsolved_actions: list[int] = []
+    for record in records:
+        steps = record.get("steps") or []
+        names = [call_name(step.get("action")) for step in steps]
+        opening[names[0] if names else "none"] += 1
+        with_undo += int("undo" in names)
+        corrected = looked_again = False
+        for name in names:
+            if name in CORRECTION_TOOLS:
+                corrected = True
+            elif name == "inspect:breakers" and corrected:
+                looked_again = True
+        second_look += int(looked_again)
+        refused = Counter(json.dumps(step.get("action"), sort_keys=True, default=str) for step in steps
+                          if (step.get("result") or {}).get("status") != "ok")
+        loops += int(bool(refused) and max(refused.values()) >= REFUSED_CALL_LOOP)
+        (solved_actions if record["score"]["solved"] else unsolved_actions).append(int(record["score"].get("actions") or 0))
+    return {
+        "opening_call": dict(sorted(opening.items())),
+        "episodes_with_an_undo": with_undo,
+        "episodes_with_a_look_at_the_breakers_after_a_correction": second_look,
+        "episodes_with_a_refused_call_sent_five_times_or_more": loops,
+        "mean_actions_of_solved_episodes": round(statistics.mean(solved_actions), 2) if solved_actions else None,
+        "mean_actions_of_unsolved_episodes": round(statistics.mean(unsolved_actions), 2) if unsolved_actions else None,
+    }
+
+
 def summarize(records: Sequence[Mapping[str, Any]], reference: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
     """Counts over the evaluated episodes.  ``solved`` is the object-level audit, ``strict_solved`` the old one.
 
     ``repairs`` is what lies under ``solved`` (``research.minimal_env.repair_breakdown``): the episodes that
     repaired every error, some of them or none, the errors repaired by kind, and how the unsolved episodes ended.
+    ``action_read_outs`` is how the episodes are made (:func:`action_read_outs`).
     """
     totals: Counter = Counter()
     by_class: dict[str, Counter] = defaultdict(Counter)
@@ -213,6 +266,7 @@ def summarize(records: Sequence[Mapping[str, Any]], reference: Mapping[str, Mapp
                           "max": max(prompt_tokens) if prompt_tokens else None, "steps": len(prompt_tokens)},
         "by_class": {name: dict(sorted(cell.items())) for name, cell in sorted(by_class.items())},
         "repairs": repair_breakdown.breakdown(records, reference),
+        "action_read_outs": action_read_outs(records),
     }
     if reference is not None:
         summary["by_reference"] = {name: dict(sorted(cell.items())) for name, cell in by_reference.items()}

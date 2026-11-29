@@ -62,6 +62,24 @@ how its rows were dealt (``row_accounting``: each row in exactly one step of
 the one pass) and binds its checkpoint to a digest of the batch, so a
 checkpoint, and the clip baseline kept in it, cannot be continued on another
 batch of the same size.
+
+Two more for the RL plan of 2026-11-28 (its sections 4.1 and 4.3), off
+unless a batch or a config asks.  A **worse-branch row**
+(``TrainingRow.worse_branch``) is a supervised row whose call the update
+pushes down: with ``pi`` the probability the model gives the whole call (the
+product of its token probabilities at the update's temperature), ``N`` its
+tokens and ``w`` the row's weight, its loss is ``w * pi / N``.  The gradient
+is ``w * pi`` times the mean score of the call's tokens: nothing where the
+model never makes the call, most where it has started to.  A log-likelihood
+term has no such limit and would keep lowering calls already at zero.  The
+``1 / N`` keeps the term in the units of a supervised row, which weighs the
+mean token log-probability, so a call that gained ``w`` on one case and one
+that lost ``w`` on another meet in the same units.  A row whose term is below
+``WORSE_BRANCH_MIN_TERM`` takes its forward pass and no backward pass, and is
+counted.  ``dual_clip_ratio`` bounds the clipped surrogate from the other
+side: a sampled token with a negative advantage that has become more than
+that many times as probable as when it was sampled has a constant term, where
+the plain clip pushes it back with a gradient that grows with the ratio.
 """
 from __future__ import annotations
 
@@ -97,6 +115,9 @@ CHUNKINGS = ("trajectory", "group")
 SUPERVISED_NORMALIZATIONS = ("rows", "groups")
 REFERENCE_ADAPTER = "reference"
 TRAINED_ADAPTER = "default"
+#: A worse-branch row whose term ``weight * pi / N`` is below this takes no backward pass: its gradient is that
+#: term times a score of order one, against a supervised row's weight times the same score.
+WORSE_BRANCH_MIN_TERM = 1e-6
 
 
 @dataclass(frozen=True)
@@ -221,6 +242,17 @@ class UpdateSettings:
     #: preserves the relative weights between high-margin repairs and smaller
     #: margins.
     scale_supervised_row_bound: bool = False
+    #: The dual clip of the PPO surrogate (``None``: the plain clip).  For a
+    #: sampled token with a negative advantage ``A`` the clipped surrogate is
+    #: ``min(r A, clip(r) A)``, which is ``r A`` once the ratio ``r`` has
+    #: passed ``1 + clip_ratio``: its gradient grows with the ratio, so one
+    #: token that has become far more probable than when it was sampled is
+    #: pushed back hardest.  With the dual clip the surrogate is bounded below
+    #: by ``dual_clip_ratio * A``: beyond that ratio the token's term is
+    #: constant.  Nothing changes at a ratio of one, below the bound, or for a
+    #: positive advantage.  Needs ``clip_ratio``, and a value above
+    #: ``1 + clip_ratio``.
+    dual_clip_ratio: float | None = None
 
     @property
     def bounds_rows(self) -> bool:
@@ -276,9 +308,60 @@ class UpdateSettings:
             )
         if not isinstance(self.scale_supervised_row_bound, bool):
             raise ValueError("scale_supervised_row_bound must be true or false")
+        dual = self.dual_clip_ratio
+        if dual is not None:
+            if isinstance(dual, bool) or not isinstance(dual, (int, float)) or not math.isfinite(float(dual)):
+                raise ValueError("dual_clip_ratio must be a finite number when set")
+            if self.clip_ratio is None:
+                raise ValueError("dual_clip_ratio bounds the clipped surrogate: set clip_ratio with it")
+            if not float(dual) > 1.0 + float(self.clip_ratio):
+                raise ValueError(f"dual_clip_ratio must exceed 1 + clip_ratio ({1.0 + float(self.clip_ratio)}), got {dual}")
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+class StepSums:
+    """Named sums of one optimizer step, kept beside the losses and continued by a preempted step.
+
+    What the worse-branch rows and the dual clip amount to in a step is read from here: counts and sums that the
+    step's gradient does not depend on.
+    """
+
+    def __init__(self, state: Mapping[str, Any] | None = None) -> None:
+        self.values: dict[str, float] = {str(name): float(value) for name, value in dict(state or {}).items()}
+
+    def add(self, name: str, value: float = 1.0) -> None:
+        self.values[name] = self.values.get(name, 0.0) + float(value)
+
+    def highest(self, name: str, value: float) -> None:
+        self.values[name] = max(self.values.get(name, float(value)), float(value))
+
+    def get(self, name: str) -> float:
+        return float(self.values.get(name, 0.0))
+
+    def state(self) -> dict[str, float]:
+        return dict(self.values)
+
+    def worse_branch_summary(self) -> dict[str, Any]:
+        """The step's worse-branch rows: how many, their weight, and how much of it the model's probabilities carry."""
+        rows = int(self.get("worse_branch/rows"))
+        return {
+            "rows": rows,
+            "rows_with_a_gradient": int(self.get("worse_branch/rows_with_a_gradient")),
+            "rows_below_the_minimum_term": rows - int(self.get("worse_branch/rows_with_a_gradient")),
+            "weight": self.get("worse_branch/weight"),
+            # The sum of weight times the call's probability: what the term pushes down, before the step.
+            "weighted_probability": self.get("worse_branch/weighted_probability"),
+            "max_probability": self.values.get("worse_branch/max_probability"),
+            # The term as it enters the step's loss (normalized over the step's cases), rows with a gradient only.
+            "loss": self.get("worse_branch/loss"),
+        }
+
+    def dual_clip_summary(self) -> dict[str, Any]:
+        """The sampled tokens of the step whose term the dual clip held constant, and the rows they sit in."""
+        return {"tokens": int(self.get("dual_clip/tokens")), "rows": int(self.get("dual_clip/rows")),
+                "max_ratio": self.values.get("dual_clip/max_ratio")}
 
 
 class RowGradientBound:
@@ -473,16 +556,24 @@ class UpdateReport:
     batch_digest: str | None = None
     #: Per optimizer step, with ``step_diagnostics``: :meth:`StepDiagnostics.summary`.
     diagnostics: list[dict[str, Any]] = field(default_factory=list)
+    #: The worse-branch rows of the batch, and per optimizer step what they amount to
+    #: (:meth:`StepSums.worse_branch_summary`); empty for a batch without such rows.
+    worse_branch_rows: int = 0
+    worse_branch: list[dict[str, Any]] = field(default_factory=list)
+    #: Per optimizer step, with ``dual_clip_ratio``: the tokens whose term the dual clip held constant
+    #: (:meth:`StepSums.dual_clip_summary`).
+    dual_clip: list[dict[str, Any]] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
 def row_kind(row: TrainingRow) -> str:
-    """What a row trains: the audit's choice, a decision by its outcome, a decision by its label, the KL term alone, or the policy."""
+    """What a row trains: the audit's choice, a call a fork measured as worse, a decision by its outcome, a decision by its
+    label, the KL term alone, or the policy."""
 
     if row.supervised:
-        return "supervised"
+        return "worse_branch" if row.worse_branch else "supervised"
     if row.decision_credit:
         return "decision_credit"
     if row.lifecycle_only:
@@ -540,12 +631,14 @@ def row_accounting(rows: Sequence[TrainingRow], chunks: Sequence[Sequence[int]])
     duplicated = sorted(index for index, count in seen.items() if count > 1)
     missing = sorted(set(range(len(rows))) - set(seen))
     unknown = sorted(index for index in seen if not 0 <= index < len(rows))
+    kinds = ["policy", "preservation", "lifecycle_only", "decision_credit", "supervised"]
+    if any(row.worse_branch for row in rows):
+        kinds.append("worse_branch")  # named only in a batch that has such rows, so every other report reads as before
     return {
         "passes": 1,
         "rows": len(rows),
         "rows_per_step": [len(chunk) for chunk in chunks],
-        "rows_by_kind": {kind: sum(1 for row in rows if row_kind(row) == kind)
-                         for kind in ("policy", "preservation", "lifecycle_only", "decision_credit", "supervised")},
+        "rows_by_kind": {kind: sum(1 for row in rows if row_kind(row) == kind) for kind in kinds},
         "rows_duplicated": len(duplicated),
         "rows_missing": len(missing),
         "rows_unknown": len(unknown),
@@ -557,7 +650,7 @@ def row_accounting(rows: Sequence[TrainingRow], chunks: Sequence[Sequence[int]])
 #: Keys of a partial-gradient file that hold a diagnostic component's accumulated gradient, not the step's.
 COMPONENT_PREFIX = "__component__/"
 #: The loss terms a step's gradient is split by.
-COMPONENTS = ("policy", "lifecycle", "kl", "supervised")
+COMPONENTS = ("policy", "lifecycle", "kl", "supervised", "worse_branch")
 _ROLLBACK_TOOL = "rollback_state"
 
 
@@ -1091,6 +1184,7 @@ def _chunk_weights(rows: Sequence[TrainingRow], chunk: Sequence[int]) -> dict[st
     policy = [index for index in chunk if rows[index].policy_row]
     # Supervised rows are outside the KL normalization too: their completion was not sampled.
     sampled = [index for index in chunk if not rows[index].supervised]
+    worse = sum(1 for index in chunk if rows[index].worse_branch)
     return {
         "tokens": sum(int(rows[index].multiplicity) * rows[index].completion_tokens for index in sampled),
         "policy_tokens": sum(int(rows[index].effective_policy_multiplicity) * rows[index].completion_tokens for index in policy),
@@ -1098,7 +1192,9 @@ def _chunk_weights(rows: Sequence[TrainingRow], chunk: Sequence[int]) -> dict[st
         "policy_rows": sum(int(rows[index].effective_policy_multiplicity) for index in policy),
         "groups": len({rows[index].root for index in chunk}),
         "lifecycle_rows": sum(1 for index in sampled if rows[index].lifecycle_term),
-        "supervised_rows": len(chunk) - len(sampled),
+        # The rows whose likelihood is raised; the worse-branch rows, whose call is lowered, are counted apart.
+        "supervised_rows": len(chunk) - len(sampled) - worse,
+        "worse_branch_rows": worse,
         "trajectories": len({rows[index].trajectory_key for index in sampled}),
         "policy_trajectories": len({rows[index].trajectory_key for index in policy}),
     }
@@ -1256,6 +1352,14 @@ def policy_gradient_update(
                 f"none or a mismatched record (first: root {first.root} sample {first.sample_index} step {first.step}). "
                 "Build the rows with require_sampling_records or sample with a recording policy."
             )
+    has_worse = any(row.worse_branch for row in rows)
+    if has_worse and settings.supervised_normalization != "groups":
+        raise ValueError(
+            "worse-branch rows need supervised_normalization 'groups': they weigh against the supervised rows case by case, "
+            "and under 'rows' a step's normalization would depend on how many rows of the other kind it holds"
+        )
+    # Sums a step keeps beside its losses (``StepSums``): only where a batch or a setting gives them something to hold.
+    keeps_sums = has_worse or settings.dual_clip_ratio is not None
     state = checkpoint.load_state() if checkpoint is not None else None
     # Whether the optimizer is new is read before a checkpoint's state is loaded over it, so a
     # resumed update plans the steps the interrupted one planned (which its checkpoint also records).
@@ -1308,6 +1412,11 @@ def policy_gradient_update(
     if settings.step_diagnostics:
         extra_state["step_diagnostics"] = diagnostic_steps
         extra_state["partial_diagnostics"] = {}
+    sum_steps: list[dict[str, float]] = []
+    partial_sums: Mapping[str, Any] = {}
+    if keeps_sums:
+        extra_state["step_sums"] = sum_steps
+        extra_state["partial_sums"] = {}
     if state is not None:
         if int(state.get("row_count", -1)) != len(rows) or int(state.get("chunk_count", -1)) != len(chunks):
             raise RuntimeError("the update checkpoint was written for a different batch of rows")
@@ -1318,6 +1427,9 @@ def policy_gradient_update(
         if settings.step_diagnostics:
             diagnostic_steps.extend(dict(item) for item in state.get("step_diagnostics") or [])
             partial_diagnostics = state.get("partial_diagnostics") or {}
+        if keeps_sums:
+            sum_steps.extend(dict(item) for item in state.get("step_sums") or [])
+            partial_sums = state.get("partial_sums") or {}
         written_by = str(state.get("chunk_by") or "trajectory")
         if written_by != settings.chunk_by:
             raise RuntimeError(
@@ -1425,6 +1537,7 @@ def policy_gradient_update(
         clip_check = OnPolicyCheck(threshold=clip_threshold, state=partial_clip if first_row > 0 else None)
         diagnostics = (StepDiagnostics(settings, state=partial_diagnostics if first_row > 0 else None)
                        if settings.step_diagnostics else None)
+        sums = StepSums(partial_sums if first_row > 0 else None)
         if first_row == 0:
             optimizer.zero_grad(set_to_none=True)
             chunk_policy = 0.0
@@ -1460,10 +1573,28 @@ def policy_gradient_update(
                 )
                 supervised_denom = weight["groups"] if settings.supervised_normalization == "groups" else weight["supervised_rows"]
                 supervised_scale = 1.0 / max(1, supervised_denom)
-                supervised_term = -(logprobs.mean()) * float(row.lifecycle_term)
-                loss = supervised_term * supervised_scale
-                components["supervised"] = loss
-                chunk_supervised += float(supervised_term.detach()) * supervised_scale
+                if row.worse_branch:
+                    # A call a fork measured as worse than the model's own: its probability, as a whole call, is
+                    # lowered in proportion to itself.  loss = weight * pi / N (the module docstring has why).
+                    probability = torch.exp(logprobs.sum())
+                    worse_term = float(row.lifecycle_term) * probability / float(logprobs.shape[0])
+                    worse_value = float(worse_term.detach())
+                    sums.add("worse_branch/rows")
+                    sums.add("worse_branch/weight", float(row.lifecycle_term))
+                    sums.add("worse_branch/weighted_probability", float(row.lifecycle_term) * float(probability.detach()))
+                    sums.highest("worse_branch/max_probability", float(probability.detach()))
+                    if worse_value < WORSE_BRANCH_MIN_TERM:
+                        loss = None  # counted above; no backward pass (a value that is not a number is not below)
+                    else:
+                        loss = worse_term * supervised_scale
+                        components["worse_branch"] = loss
+                        sums.add("worse_branch/rows_with_a_gradient")
+                        sums.add("worse_branch/loss", worse_value * supervised_scale)
+                else:
+                    supervised_term = -(logprobs.mean()) * float(row.lifecycle_term)
+                    loss = supervised_term * supervised_scale
+                    components["supervised"] = loss
+                    chunk_supervised += float(supervised_term.detach()) * supervised_scale
             else:
                 # The reference pass runs first, with no autograd graph alive while
                 # the adapter is switched (gradient checkpointing recomputes the
@@ -1492,10 +1623,22 @@ def policy_gradient_update(
                 # its zero-advantage term, as before, outside the policy normalization.
                 policy_term = None
                 if not row.lifecycle_only:
-                    policy_term = _policy_term(logprobs, clip_old, float(row.advantage), settings.clip_ratio, torch)
+                    policy_term = _policy_term(logprobs, clip_old, float(row.advantage), settings.clip_ratio, torch,
+                                               dual_clip_ratio=settings.dual_clip_ratio)
                 lifecycle_term = None
                 if row.lifecycle_term:
-                    lifecycle_term = _policy_term(logprobs, clip_old, float(row.lifecycle_term), settings.clip_ratio, torch)
+                    lifecycle_term = _policy_term(logprobs, clip_old, float(row.lifecycle_term), settings.clip_ratio, torch,
+                                                  dual_clip_ratio=settings.dual_clip_ratio)
+                if settings.dual_clip_ratio is not None and clip_old is not None and (
+                        (policy_term is not None and float(row.advantage) < 0.0)
+                        or (lifecycle_term is not None and float(row.lifecycle_term) < 0.0)):
+                    # Report only: the tokens whose term the dual clip holds constant in this step.
+                    ratios = torch.exp(logprobs.detach() - clip_old)
+                    held = int((ratios > float(settings.dual_clip_ratio)).sum())
+                    if held:
+                        sums.add("dual_clip/tokens", held)
+                        sums.add("dual_clip/rows")
+                        sums.highest("dual_clip/max_ratio", float(ratios.max()))
                 if reference is not None:
                     delta = reference.to(logprobs.device) - logprobs
                     kl_term = torch.exp(delta) - delta - 1.0
@@ -1533,7 +1676,13 @@ def policy_gradient_update(
                     loss = loss + kl_loss
                     if diagnostics is not None:
                         components["kl"] = kl_loss
-            if diagnostics is not None:
+            if loss is None:
+                # A worse-branch row below the minimum term: no backward pass, a row of norm zero in the step's records.
+                if diagnostics is not None or settings.bounds_rows:
+                    bound.record(0.0, clipped=False, dropped=False)
+                if diagnostics is not None:
+                    diagnostics.record_row(chunk[position], row, norm=0.0, clipped=False, dropped=False, logprobs=logprobs)
+            elif diagnostics is not None:
                 norm, clipped, finite = _diagnosed_row_backward(loss, components if settings.diagnostic_components else {},
                                                                 parameters, bound, diagnostics, torch, bounded=settings.bounds_rows,
                                                                 row=row)
@@ -1557,7 +1706,8 @@ def policy_gradient_update(
                                           "clip_checks": list(clip_summaries),
                                           "partial_clip": clip_check.state(),
                                           **extra_state,
-                                          **({"partial_diagnostics": diagnostics.partial_state()} if diagnostics is not None else {})},
+                                          **({"partial_diagnostics": diagnostics.partial_state()} if diagnostics is not None else {}),
+                                          **({"partial_sums": sums.state()} if keeps_sums else {})},
                               rows_done=done, partial_policy=chunk_policy, partial_kl=chunk_kl,
                               partial_lifecycle=chunk_lifecycle, partial_supervised=chunk_supervised, previous=state,
                               components=(diagnostics.component_payload([name for name, _parameter in _named_trainable(model)])
@@ -1573,12 +1723,19 @@ def policy_gradient_update(
                     f"{gap['rows_without_record']} rows without a record; decision tokens: {gap['uncertain_tokens']} "
                     f"with mean gap {gap['uncertain_mean_abs_log_ratio']}. The update was not applied."
                 )
+        if has_worse and all(parameter.grad is None for parameter in parameters):
+            # Every row of the step was a worse-branch row below the minimum term.  The step is taken with a zero
+            # gradient, as a step of zero-advantage rows is, so the optimizer counts it.
+            for parameter in parameters:
+                parameter.grad = torch.zeros_like(parameter)
         if diagnostics is not None:
             diagnostics.before_step(parameters)
         grad_norm = float(torch.nn.utils.clip_grad_norm_(parameters, settings.max_grad_norm))
         optimizer.step()
         if diagnostics is not None:
             diagnostic_steps.append(diagnostics.summary(rows, parameters, grad_norm=grad_norm))
+        if keeps_sums:
+            sum_steps.append(sums.state())
         policy_losses.append(chunk_policy)
         kls.append(chunk_kl)
         lifecycle_losses.append(chunk_lifecycle)
@@ -1612,6 +1769,8 @@ def policy_gradient_update(
                 "clip_check": clip_summaries[-1] if clip_summaries else None,
                 "movement": diagnostic_steps[-1].get("movement") if diagnostics is not None else None,
                 "elapsed_seconds": time.perf_counter() - started,
+                **({"worse_branch": sums.worse_branch_summary()} if has_worse else {}),
+                **({"dual_clip": sums.dual_clip_summary()} if settings.dual_clip_ratio is not None else {}),
             })
     model.eval()
     mean_advantage = sum(row.advantage for row in rows) / len(rows)
@@ -1635,17 +1794,21 @@ def policy_gradient_update(
         lifecycle_loss=lifecycle_losses,
         lifecycle_rows=sum(1 for row in rows if row.lifecycle_term and not row.supervised),
         supervised_loss=supervised_losses,
-        supervised_rows=sum(1 for row in rows if row.supervised),
+        supervised_rows=sum(1 for row in rows if row.supervised and not row.worse_branch),
         split_groups=_split_groups(rows, chunks),
         row_accounting=accounting,
         fresh_optimizer=fresh,
         planned_steps=planned,
         batch_digest=digest,
         diagnostics=[dict(item) for item in diagnostic_steps],
+        worse_branch_rows=sum(1 for row in rows if row.worse_branch),
+        worse_branch=[StepSums(item).worse_branch_summary() for item in sum_steps] if has_worse else [],
+        dual_clip=[StepSums(item).dual_clip_summary() for item in sum_steps] if settings.dual_clip_ratio is not None else [],
     )
 
 
-def _policy_term(logprobs: Any, old_logprobs: Any | None, advantage: float, clip_ratio: float | None, torch_module: Any) -> Any:
+def _policy_term(logprobs: Any, old_logprobs: Any | None, advantage: float, clip_ratio: float | None, torch_module: Any,
+                 *, dual_clip_ratio: float | None = None) -> Any:
     """Per-token policy loss: the plain on-policy term, or the clipped PPO surrogate.
 
     The surrogate needs both a clip and the row's recorded sampling
@@ -1654,6 +1817,11 @@ def _policy_term(logprobs: Any, old_logprobs: Any | None, advantage: float, clip
     term's gradient, so a first optimizer step is the same either way.  A
     clip without a record is refused: a silent fall-back to the plain term
     would train an unclipped step the caller believes is clipped.
+
+    ``dual_clip_ratio`` (``c``) bounds the surrogate of a negative advantage
+    from below, ``max(min(r A, clip(r) A), c A)``: beyond ``r = c`` the term is
+    the constant ``c A`` and has no gradient.  For ``r <= c``, and for every
+    positive advantage, the term is the plain surrogate's.
     """
 
     if clip_ratio is None:
@@ -1662,7 +1830,10 @@ def _policy_term(logprobs: Any, old_logprobs: Any | None, advantage: float, clip
         raise ValueError("clip_ratio is set but the row carries no clip baseline")
     ratio = torch_module.exp(logprobs - old_logprobs)
     clipped = torch_module.clamp(ratio, 1.0 - float(clip_ratio), 1.0 + float(clip_ratio))
-    return -torch_module.minimum(ratio * advantage, clipped * advantage)
+    surrogate = torch_module.minimum(ratio * advantage, clipped * advantage)
+    if dual_clip_ratio is not None and advantage < 0.0:
+        surrogate = torch_module.clamp(surrogate, min=float(dual_clip_ratio) * advantage)
+    return -surrogate
 
 
 def _bounded_row_backward(
@@ -1878,8 +2049,10 @@ __all__ = [
     "row_kind",
     "REFERENCE_ADAPTER",
     "RowGradientBound",
+    "StepSums",
     "TRAINED_ADAPTER",
     "UPDATE_CONTRACT",
+    "WORSE_BRANCH_MIN_TERM",
     "UpdateCheckpoint",
     "UpdateReport",
     "UpdateSettings",

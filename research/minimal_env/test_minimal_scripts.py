@@ -220,6 +220,43 @@ class EvaluationSummaryTests(unittest.TestCase):
         self.assertEqual(summary["actions_by_tool"]["finish"], 5)
         self.assertNotIn("by_reference", evaluate.summarize(records))
 
+    def test_the_action_read_outs_say_how_the_episodes_are_made(self) -> None:
+        def step(tool: str | None, status: str = "ok", **arguments) -> dict:
+            return {"action": {"tool": tool, "arguments": arguments}, "result": {"status": status}}
+
+        look, estimate = step("inspect", view="breakers"), step("inspect", view="estimate")
+        fit, meters, flip = step("correct_parameters", line=4), step("correct_measurements", meters=[3]), step(
+            "correct_topology", breaker="CB_1", status="open")
+        undo, claim = step("undo"), step("finish", outcome="resolved")
+        refused = step("correct_parameters", "error", line=99)
+        records = [
+            # Opens with the look at the breakers, repairs, claims: three actions, solved.
+            _episode("a", "x", solved=True, declared="resolved", steps=[look, meters, claim]),
+            # Repairs, undoes it, fits another line, repairs again, claims: an undo, no second look.  Solved in five.
+            _episode("b", "x", solved=True, declared="resolved", steps=[meters, undo, fit, meters, claim]),
+            # Looks, corrects a breaker, looks at the breakers again, claims falsely: a look after a correction.
+            _episode("c", "y", solved=False, declared="resolved", steps=[look, flip, look, claim]),
+            # A look at the estimate after a correction is not a look at the breakers; a look before one is not after it.
+            _episode("d", "y", solved=False, declared="unresolved", steps=[look, fit, estimate, step("finish", outcome="unresolved")]),
+            # One refused call five times: a loop.  Four times, or five different refused calls, is not one.
+            _episode("e", "y", solved=False, declared=None, outcome="budget_exhausted", steps=[estimate] + [refused] * 5),
+            _episode("f", "y", solved=False, declared=None, outcome="budget_exhausted",
+                     steps=[refused] * 4 + [step("correct_parameters", "error", line=90 + number) for number in range(5)]),
+            # An output that was no call opens the episode; an undo the environment refused is an undo call all the same.
+            _episode("g", "y", solved=False, declared="unresolved",
+                     steps=[step(None, "error"), step("undo", "error"), step("finish", outcome="unresolved")]),
+        ]
+        found = evaluate.summarize(records)["action_read_outs"]
+        self.assertEqual(found["opening_call"], {"correct_measurements": 1, "correct_parameters": 1, "inspect:breakers": 3,
+                                                 "inspect:estimate": 1, "none": 1})
+        self.assertEqual((found["episodes_with_an_undo"], found["episodes_with_a_look_at_the_breakers_after_a_correction"],
+                          found["episodes_with_a_refused_call_sent_five_times_or_more"]), (2, 1, 1))
+        self.assertEqual((found["mean_actions_of_solved_episodes"], found["mean_actions_of_unsolved_episodes"]), (4.0, 5.2))
+        self.assertEqual(found, evaluate.action_read_outs(records))
+        # Nothing to read gives counts of zero and no mean.
+        empty = evaluate.action_read_outs([])
+        self.assertEqual((empty["opening_call"], empty["episodes_with_an_undo"], empty["mean_actions_of_solved_episodes"]), ({}, 0, None))
+
     def test_a_shard_names_every_nth_case(self) -> None:
         self.assertEqual(evaluate.parse_shard("1/4"), (1, 4))
         self.assertIsNone(evaluate.parse_shard(None))

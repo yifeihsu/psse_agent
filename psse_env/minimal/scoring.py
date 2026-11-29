@@ -36,6 +36,7 @@ has no term for following a workflow, because there is none.
 from __future__ import annotations
 
 import copy
+import json
 from dataclasses import asdict, dataclass, fields
 from typing import Any, Mapping, Sequence
 
@@ -256,6 +257,30 @@ def estimator_passes(estimate: Mapping[str, Any]) -> bool:
     return bool(passes)
 
 
+def repeated_tool_errors(history: Sequence[Mapping[str, Any]]) -> int:
+    """How many refused calls repeat a call that was already refused on the same version.
+
+    Read from each event's action, the version it was sent on and its status, and nothing else.  The tools compute
+    the same thing on the same state, so a call refused on a version is refused there again: the first refusal is
+    information, the ones after it are not.  The same call refused on another version is a new question and is not
+    counted.  An output that was no call at all (nothing to compare) is not counted either.
+    """
+    refused: set[tuple[Any, str]] = set()
+    repeats = 0
+    for event in history:
+        if (event.get("result") or {}).get("status") == "ok":
+            continue
+        action = event.get("action") or {}
+        if not action.get("tool"):
+            continue
+        key = (event.get("version"),
+               json.dumps({"tool": action.get("tool"), "arguments": action.get("arguments") or {}}, sort_keys=True, default=str))
+        if key in refused:
+            repeats += 1
+        refused.add(key)
+    return repeats
+
+
 def score_episode(root: Mapping[str, Any], *, final: Mapping[str, Any], modifications: Sequence[Mapping[str, Any]],
                   declared: str | None, estimate: Mapping[str, Any], history: Sequence[Mapping[str, Any]] = (),
                   cost: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -276,6 +301,7 @@ def score_episode(root: Mapping[str, Any], *, final: Mapping[str, Any], modifica
         "strict": strict,
         "actions": len(history),
         "tool_errors": errors,
+        "repeated_tool_errors": repeated_tool_errors(history),
         "corrections_in_effect": len(modifications),
         "cost": dict(cost or {}),
     }
@@ -310,6 +336,17 @@ class RewardWeights:
     tool_error: float = 0.02
     #: Per second of numerical tool time; off until efficiency is the question.
     tool_second: float = 0.0
+    #: Per refused call that repeats one already refused on the same version (``repeated_tool_errors``), on top of
+    #: its action cost and ``tool_error``.  Off unless a run sets it.
+    repeat_tool_error: float = 0.0
+
+    def __post_init__(self) -> None:
+        # Every weight is a size: a cost entered with a sign would pay for what it is meant to charge, and whatever
+        # reads a return as an outcome (a repaired and declared case earns more than an unclaimed repair) would be off.
+        for item in fields(self):
+            value = getattr(self, item.name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.0 <= float(value) < float("inf"):
+                raise ValueError(f"reward weight {item.name} must be finite and nonnegative, got {value!r}")
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any] | None) -> "RewardWeights":
@@ -331,13 +368,15 @@ def episode_reward(score: Mapping[str, Any], weights: RewardWeights | None = Non
     actions = weights.action_cost * int(score.get("actions") or 0)
     errors = weights.tool_error * int(score.get("tool_errors") or 0)
     seconds = weights.tool_second * float((score.get("cost") or {}).get("tool_seconds") or 0.0)
-    total = outcome - false_claim - damage - actions - errors - seconds
+    # A score written before the count existed has none; its reward is then what it was.
+    repeats = weights.repeat_tool_error * int(score.get("repeated_tool_errors") or 0)
+    total = outcome - false_claim - damage - actions - errors - repeats - seconds
     return {"total": float(total), "outcome": float(outcome), "false_resolved": float(false_claim), "damage": float(damage),
-            "action_cost": float(actions), "tool_error_cost": float(errors), "tool_time_cost": float(seconds),
-            "weights": asdict(weights)}
+            "action_cost": float(actions), "tool_error_cost": float(errors), "repeat_tool_error_cost": float(repeats),
+            "tool_time_cost": float(seconds), "weights": asdict(weights)}
 
 
 __all__ = [
     "RewardWeights", "SCORING_CONTRACT", "audit_scenario", "correction_ledger", "episode_reward", "estimator_passes",
-    "physical_comparison", "score_env", "score_episode", "strict_audit", "truth_targets",
+    "physical_comparison", "repeated_tool_errors", "score_env", "score_episode", "strict_audit", "truth_targets",
 ]

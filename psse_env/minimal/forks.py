@@ -35,6 +35,14 @@ digest of the rendered observation); a branch whose state has drifted is marked 
 ``argument_samples`` adds branches whose forced call is written by a second, sampling policy (every tool but
 ``finish``, the policy's own included): they try other objects of one tool, which a forced tool with the policy's
 own decoding does not.  A sampled call that repeats one already tried at the state is not run again.
+
+The branches that did worse (RL plan of 2026-11-28, section 4.1).  ``better_branches`` reads the branches that
+returned more than the own episode; a row exists only where the own episode lost.  The other branches are
+measured all the same: a forced ``undo``, a forced fit or the honest declaration on a case the own episode
+repaired and claimed says what that call costs there.  ``worse_branches`` names every carried-out branch whose
+return lies at least ``harm_gap`` below the own episode's; the update lowers the probability the model gives such a
+call, in proportion to that probability and to the gap (``psse_env.rl.update``), so a call the model never makes is
+left alone.  Nothing is chosen by hand here either: every state, every tool, and the returns alone.
 """
 from __future__ import annotations
 
@@ -55,6 +63,7 @@ from psse_env.minimal.actions import (
     FINISH,
     INSPECT,
     OUTCOMES,
+    OUTCOME_RESOLVED,
     OUTCOME_UNRESOLVED,
     VIEW_BREAKERS,
     VIEW_ESTIMATE,
@@ -86,6 +95,9 @@ STATUS_NO_CALL = "no_call"
 STATUSES = (STATUS_RAN, STATUS_DRIFTED, STATUS_INVALID, STATUS_DUPLICATE, STATUS_NO_CALL)
 #: ``sample_index`` of the seed a case's argument-sampling policy is built with: beside the sampled episodes.
 FORK_SAMPLE = 2000
+#: ``sample_index`` of a worse-branch row is this plus the branch's position in its case's record, so a row names
+#: its branch: beside the fork rows (``FORK_SAMPLE``), never a sampled episode's.
+WORSE_BRANCH_SAMPLE = 3000
 _GAIN_TOLERANCE = 1e-9
 
 
@@ -115,6 +127,12 @@ class ForkSettings:
     #: Skip forking states preceded by more than this many consecutive refused calls in the own episode, avoiding
     #: 16-state runaway refusal loops (``None``: fork every state).
     max_consecutive_refused_states: int | None = None
+    #: A carried-out branch whose return lies at least this far below the own episode's is a worse-branch row of
+    #: the update (:func:`worse_branches`); ``None``: no such rows.  0.25 is the reward's smallest outcome term (one
+    #: damaged object), so a branch then counts as worse when an outcome differs, not when it took more actions.
+    harm_gap: float | None = None
+    #: Weight of a worse-branch row, times how far its branch's return lies below the own episode's.
+    harm_weight: float = 1.0
 
     @classmethod
     def from_mapping(cls, payload: Mapping[str, Any] | None) -> "ForkSettings":
@@ -145,6 +163,19 @@ class ForkSettings:
         cap = self.max_consecutive_refused_states
         if cap is not None and (isinstance(cap, bool) or not isinstance(cap, int) or cap < 0):
             raise ValueError("forks.max_consecutive_refused_states must be a nonnegative integer when set")
+        gap = self.harm_gap
+        if gap is not None and (isinstance(gap, bool) or not isinstance(gap, (int, float)) or not 0.0 < float(gap) < float("inf")):
+            raise ValueError("forks.harm_gap must be finite and positive when set (null: no worse-branch rows)")
+        weight = self.harm_weight
+        if isinstance(weight, bool) or not isinstance(weight, (int, float)) or not 0.0 <= float(weight) < float("inf"):
+            raise ValueError("forks.harm_weight must be finite and nonnegative")
+        if gap is not None and not float(weight) > 0.0:
+            raise ValueError("forks.harm_weight must be positive when forks.harm_gap is set")
+
+    @property
+    def worse_rows(self) -> bool:
+        """Whether the update takes rows from the branches that did worse."""
+        return bool(self.enabled) and self.harm_gap is not None
 
 
 # ------------------------------------------------------------------ states
@@ -423,6 +454,38 @@ def states_above_the_own_return(record: Mapping[str, Any]) -> list[int]:
                    and float(branch["return"]) > own + _GAIN_TOLERANCE})
 
 
+def call_label(item: Mapping[str, Any]) -> str:
+    """A branch's forced call for a count: the tool, and for ``finish`` the outcome it declares."""
+    action = item.get("action")
+    if item.get("tool") == FINISH and isinstance(action, Mapping):
+        return f"{FINISH}:{(action.get('arguments') or {}).get('outcome')}"
+    return str(item.get("tool"))
+
+
+def worse_branches(record: Mapping[str, Any], harm_gap: float) -> list[dict[str, Any]]:
+    """Every branch whose forced call cost the episode at least ``harm_gap``, in the order the branches were run.
+
+    A branch counts when it ran with a call the environment carried out, is not a look at tables already shown,
+    and returned at least ``harm_gap`` less than the own episode did.  The own return is what the policy's own
+    action at that state went on to earn, so ``gap`` is how much worse the forced call did than the own one,
+    whatever was reached later.  A state may have several such branches, and a kept better branch beside them.
+    ``branch`` is the branch's position in the record.
+    """
+    own = float(record["own"]["return"])
+    found: list[dict[str, Any]] = []
+    for position, branch in enumerate(record.get("branches") or []):
+        if branch.get("status") != STATUS_RAN or not branch.get("executed") or branch.get("noop"):
+            continue
+        gap = own - float(branch["return"])
+        if gap < float(harm_gap) - _GAIN_TOLERANCE:
+            continue
+        found.append({
+            "state": int(branch["state"]), "branch": position, "tool": branch["tool"], "action": copy.deepcopy(branch["action"]),
+            "arguments": branch.get("arguments"), "return": float(branch["return"]), "gap": gap,
+            "solved": bool(branch["solved"]), "actions": int(branch["actions"])})
+    return found
+
+
 def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagnosisEnv], policy: Any,
               weights: RewardWeights | None = None, settings: ForkSettings | None = None, argument_policy: Any | None = None,
               canonical: Callable[[Mapping[str, Any], Mapping[str, Any], Sequence[int]], bool] | None = None) -> dict[str, Any]:
@@ -431,7 +494,8 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
     Returns ``{"record": ..., "observations": {state: observation}}``: the record of the own episode and of every
     branch, with ``better`` (:func:`better_branches`), and the observation of every state with a carried-out
     branch above the own return, which is what a training row of that state is rendered from (every state
-    ``better_branches`` can keep, so the update may read the record with another ``min_gain``).
+    ``better_branches`` can keep, so the update may read the record with another ``min_gain``).  With
+    ``settings.harm_gap`` the observation of every state with a branch of :func:`worse_branches` is kept too.
 
     ``canonical(observation, action, forced_ids)`` is asked, for a forced call whose tokens the policy recorded,
     whether the tokens the harness gave are how that call's own rendering starts; the answer is kept on the
@@ -523,7 +587,10 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
     if skipped_refusal_states:
         record["states_skipped_after_repeated_refusals"] = skipped_refusal_states
     record["better"] = better_branches(record, settings.min_gain)
-    observations = {str(index): states[index]["observation"] for index in states_above_the_own_return(record)}
+    kept = set(states_above_the_own_return(record))
+    if settings.harm_gap is not None:
+        kept.update(item["state"] for item in worse_branches(record, settings.harm_gap))
+    observations = {str(index): states[index]["observation"] for index in sorted(kept)}
     return {"record": record, "observations": observations}
 
 
@@ -615,10 +682,28 @@ def summarize(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     margins: list[float] = []
     margin_of_repairs = 0.0
     seconds = 0.0
+    worse: Counter = Counter()
+    worse_by_call: Counter = Counter()
+    worse_gaps: list[float] = []
+    harm_gaps: set[float] = set()
     for record in records:
         own = record["own"]
         branches = record.get("branches") or []
         cell = by_class[str(record.get("class"))]
+        harm_gap = (record.get("settings") or {}).get("harm_gap")
+        if harm_gap is not None:
+            # Read with the gap the case was forked under: the states whose observations its file holds.
+            harm_gaps.add(float(harm_gap))
+            found = worse_branches(record, float(harm_gap))
+            claimed_repair = bool(own["solved"]) and own.get("declared") == OUTCOME_RESOLVED
+            worse["cases"] += 1
+            worse["cases_with_a_worse_branch"] += int(bool(found))
+            worse["states_with_a_worse_branch"] += len({item["state"] for item in found})
+            worse["branches"] += len(found)
+            worse["branches_on_own_episodes_solved_and_declared"] += len(found) if claimed_repair else 0
+            worse["branches_whose_call_the_harness_gave"] += sum(1 for item in found if item["arguments"] == ARGUMENTS_GIVEN)
+            worse_by_call.update(call_label(item) for item in found)
+            worse_gaps.extend(float(item["gap"]) for item in found)
         totals["cases"] += 1
         cell["cases"] += 1
         totals["own_episode_repaired"] += int(bool(own["solved"]))
@@ -686,12 +771,23 @@ def summarize(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "gain": spread(gains),
         "by_class": {name: dict(sorted(cell.items())) for name, cell in sorted(by_class.items())},
         "seconds": round(seconds, 1),
+        # The branches the update lowers (``worse_branches``), for the cases forked with a ``harm_gap``.
+        **({"worse_branches": {
+            "harm_gap": sorted(harm_gaps)[0] if len(harm_gaps) == 1 else sorted(harm_gaps),
+            **{name: int(worse[name]) for name in (
+                "cases", "cases_with_a_worse_branch", "states_with_a_worse_branch", "branches",
+                "branches_on_own_episodes_solved_and_declared", "branches_whose_call_the_harness_gave")},
+            "by_call": dict(sorted(worse_by_call.items())),
+            "gap": {"total": round(sum(worse_gaps), 6), "min": min(worse_gaps) if worse_gaps else None,
+                    "median": sorted(worse_gaps)[len(worse_gaps) // 2] if worse_gaps else None,
+                    "max": max(worse_gaps) if worse_gaps else None},
+        }} if harm_gaps else {}),
     }
 
 
 __all__ = [
     "ARGUMENTS_GIVEN", "ARGUMENTS_GREEDY", "ARGUMENTS_SAMPLED", "FORK_CONTRACT", "FORK_SAMPLE", "ForkPolicy", "ForkSettings",
     "ForkStore", "STATUSES", "STATUS_DRIFTED", "STATUS_DUPLICATE", "STATUS_INVALID", "STATUS_NO_CALL", "STATUS_RAN",
-    "better_branches", "class_of", "fork_case", "fork_roots", "is_noop_inspect", "offered_tools", "run_branch", "signature",
-    "state_digest", "states_above_the_own_return", "summarize",
+    "WORSE_BRANCH_SAMPLE", "better_branches", "call_label", "class_of", "fork_case", "fork_roots", "is_noop_inspect",
+    "offered_tools", "run_branch", "signature", "state_digest", "states_above_the_own_return", "summarize", "worse_branches",
 ]

@@ -52,6 +52,21 @@ is nowhere written: the forks are everywhere, and the truth enters through the r
 the harness's, so nothing after it is trained, and such a row has no sampling record, no advantage and no part
 in the KL term, like a truth-built example's.  ``evaluate_every`` evaluates every N-th iteration's adapter only.
 
+``forks.harm_gap`` (2026-11-28, the RL plan's stage C1) reads the branches that did worse.  A fork row exists only
+where the greedy episode lost to a branch, so the rows say "do something else here" and never "what you did here
+was right".  Every forced call whose branch returned at least ``harm_gap`` less than the greedy episode becomes a
+worse-branch row: the update lowers the probability the model gives that call on that state's prompt, in
+proportion to that probability and with weight ``forks.harm_weight`` times the difference of the returns
+(``psse_env.rl.update``), so a call the model never makes is left alone.  A state can have a fork row and such rows
+at once.  The forks keep the observation of every such state, so an iteration is forked under the config its
+update reads the forks with.
+
+``focus.stop_share`` (the same plan) stops a run that has turned.  When a rollout closes, the sampled episodes of
+the iteration's repaired cases that end solved and declared are counted; below that share the driver writes
+``stop_rule.json`` beside the rollout summary and the update refuses while the file is there.  The run's last
+adapter is then the one that rollout sampled; ``--evaluate-stopped`` evaluates it on the development suite where it
+has no evaluation.  Every rollout summary of a focused run holds the count, whether or not a share is set.
+
 Settings that carry what the earlier RL arms measured (``rl_config_example.json`` beside this file sets them;
 docs/minimal_env_20261115.md, section 12, has the reasons):
 
@@ -65,6 +80,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import shutil
 import sys
@@ -81,7 +97,17 @@ if str(REPO_ROOT) not in sys.path:
 from psse_env.minimal.env import DEFAULT_MAX_ACTIONS, DEFAULT_TABLE_VERSIONS, MinimalDiagnosisEnv  # noqa: E402
 from psse_env.minimal import rollout as minimal_rollout  # noqa: E402
 from psse_env.minimal.episode import OUTCOME_PROMPT_LIMIT, run_episode  # noqa: E402
-from psse_env.minimal.forks import FORK_SAMPLE, ForkSettings, ForkStore, better_branches, fork_roots  # noqa: E402
+from psse_env.minimal.forks import (  # noqa: E402
+    ARGUMENTS_GIVEN,
+    FORK_SAMPLE,
+    WORSE_BRANCH_SAMPLE,
+    ForkSettings,
+    ForkStore,
+    better_branches,
+    call_label,
+    fork_roots,
+    worse_branches,
+)
 from psse_env.minimal.forks import summarize as summarize_forks  # noqa: E402
 from psse_env.minimal.rollout import rollout_roots  # noqa: E402
 from psse_env.minimal.scoring import RewardWeights  # noqa: E402
@@ -133,6 +159,13 @@ EXAMPLE_SAMPLE = 1000
 PHASES = ("baseline", "rollout", "update", "evaluate")
 ITERATION_PHASES = ("rollout", "update", "evaluate")
 SHARDED_PHASES = ("baseline", "rollout", "evaluate")
+#: Written beside an iteration's rollout summary when the stop rule holds (``focus.stop_share``): the reading it
+#: stopped on.  While the file is there the iteration's update refuses, as it does after a failed integrity check.
+STOP_FILE = "stop_rule.json"
+
+
+class StopRuleError(RuntimeError):
+    """The run's own samples say it has turned: it does not go on until someone has looked."""
 
 
 @dataclass(frozen=True)
@@ -149,6 +182,11 @@ class FocusSettings:
     #: Weight of a truth-built example's rows, times the example's reward above the mean of its case's samples;
     #: 0 adds no example.
     demonstration_weight: float = 1.0
+    #: The stop rule (RL plan of 2026-11-28, section 4.2).  When a rollout closes, the sampled episodes of the
+    #: iteration's repaired cases that end solved and declared are counted; below this share of them the run does
+    #: not go on (:data:`STOP_FILE`).  Those are the cases the starting adapter already repairs, so the count says
+    #: whether the adapter being sampled still does.  ``None``: the count is written and nothing stops.
+    stop_share: float | None = None
 
     @classmethod
     def from_mapping(cls, payload: Mapping[str, Any] | None) -> "FocusSettings":
@@ -176,14 +214,19 @@ class FocusSettings:
         weight = self.demonstration_weight
         if isinstance(weight, bool) or not isinstance(weight, (int, float)) or not 0.0 <= float(weight) < float("inf"):
             raise ValueError("focus.demonstration_weight must be finite and nonnegative")
+        share = self.stop_share
+        if share is not None and (isinstance(share, bool) or not isinstance(share, (int, float)) or not 0.0 < float(share) <= 1.0):
+            raise ValueError("focus.stop_share must lie in (0, 1] when set (null: no stop rule)")
         if not self.enabled:
-            if self.evaluation or self.failed_per_iteration or self.solved_per_iteration:
+            if self.evaluation or self.failed_per_iteration or self.solved_per_iteration or share is not None:
                 raise ValueError("focus needs truth_sequences: the cases it draws from are the ones that file names")
             return
         if not self.evaluation:
             raise ValueError("focus needs evaluation: the starting adapter's greedy pass over the cases of truth_sequences")
         if self.failed_per_iteration < 1:
             raise ValueError("focus.failed_per_iteration must be at least 1")
+        if share is not None and self.solved_per_iteration < 1:
+            raise ValueError("focus.stop_share reads the sampled episodes of the repaired cases: set focus.solved_per_iteration")
 
 
 @dataclass
@@ -308,10 +351,14 @@ class MinimalRLConfig:
         every = self.evaluate_every
         if isinstance(every, bool) or not isinstance(every, int) or every < 1:
             raise ValueError("evaluate_every must be a positive integer (1: every iteration)")
-        ForkSettings.from_mapping(self.forks)
+        forks = ForkSettings.from_mapping(self.forks)
         group_advantages([0.0, 1.0], method=self.advantage_method, scale=self.advantage_scale)
         RewardWeights.from_mapping(self.reward)
         UpdateSettings(**self.update).validate()
+        if forks.worse_rows and UpdateSettings(**self.update).supervised_normalization != "groups":
+            # A worse-branch row weighs what a call lost on one case against what a fork row's call gained on another.
+            raise ValueError("forks.harm_gap needs update.supervised_normalization 'groups': the rows that lower a call and the "
+                             "rows that raise one are weighed case by case")
         RootSampling.from_mapping(self.root_sampling).validate(self.roots_per_iteration)
         RowSettings.from_mapping(self.rows)
         focus = FocusSettings.from_mapping(self.focus)
@@ -768,12 +815,21 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
         strata = Counter(root_stratum(root, sampling.key) for root in drawn)
         result["root_sampling"] = {"mode": sampling.mode, "key": sampling.key, "strata": dict(sorted(strata.items()))}
     if focused is not None:
-        result["focus"] = focus_summary(store, focused["available"], focused["failed"], focused["solved"])
+        result["focus"] = focus_summary(store, focused["available"], focused["failed"], focused["solved"],
+                                        fork_store if forks.enabled else None)
         if focus.examples:
             result["truth_built_examples"] = truth_built_examples(config, drawn, focused["sequences"], store, out, weights)
+        if focus.stop_share is not None:
+            result["stop_rule"] = stop_rule_reading(float(focus.stop_share), result["focus"]["repaired_by_the_starting_adapter"])
     if forks.enabled:
         result["forks"] = fork_summary(fork_store, drawn)
     _write_json(out / "rollout_summary.json", result)
+    if (result.get("stop_rule") or {}).get("stop"):
+        # The phase closes as any rollout does; the file is what keeps the update from running.
+        _write_json(out / STOP_FILE, {
+            "iteration": manifest.iteration, "adapter": manifest.current_adapter, **result["stop_rule"],
+            "note": "fewer sampled episodes of the repaired cases end solved and declared than focus.stop_share asks: the run "
+                    "stops on the adapter it sampled. Remove this file only on the user's word; the update then runs."})
     return result
 
 
@@ -784,22 +840,53 @@ def fork_summary(store: ForkStore, drawn: Sequence[Mapping[str, Any]]) -> dict[s
 
 
 def focus_summary(store: TrajectoryStore, available: Mapping[str, Any], drawn_failed: Sequence[Mapping[str, Any]],
-                  drawn_solved: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """What a focused iteration's samples did on the cases the starting adapter left unrepaired and on those it repaired."""
+                  drawn_solved: Sequence[Mapping[str, Any]], fork_store: ForkStore | None = None) -> dict[str, Any]:
+    """What a focused iteration's samples did on the cases the starting adapter left unrepaired and on those it repaired.
+
+    Beside the repairs: the sampled episodes that end solved and declared (what the stop rule reads on the
+    repaired cases), those with an ``undo`` call, and their mean actions.  With ``fork_store`` (a run that forks),
+    the greedy episode of the same cases: how many end solved and declared.
+    """
 
     def read(roots: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-        solved = [[bool(trajectory.evaluation["score"]["solved"]) for trajectory in store.read_group(scenario_root(root))]
-                  for root in roots]
-        return {"cases": len(roots), "episodes": sum(len(group) for group in solved),
-                "episodes_repaired": sum(sum(group) for group in solved),
-                "cases_with_a_repaired_sample": sum(1 for group in solved if any(group)),
-                "cases_with_every_sample_repaired": sum(1 for group in solved if group and all(group)),
-                "cases_with_a_repaired_and_an_unrepaired_sample": sum(1 for group in solved if any(group) and not all(group)),
-                "cases_with_no_sample_repaired": sum(1 for group in solved if not any(group))}
+        groups = [store.read_group(scenario_root(root)) for root in roots]
+        solved = [[bool(trajectory.evaluation["score"]["solved"]) for trajectory in group] for group in groups]
+        episodes = [trajectory for group in groups for trajectory in group]
+        found = {"cases": len(roots), "episodes": len(episodes),
+                 "episodes_repaired": sum(sum(group) for group in solved),
+                 "cases_with_a_repaired_sample": sum(1 for group in solved if any(group)),
+                 "cases_with_every_sample_repaired": sum(1 for group in solved if group and all(group)),
+                 "cases_with_a_repaired_and_an_unrepaired_sample": sum(1 for group in solved if any(group) and not all(group)),
+                 "cases_with_no_sample_repaired": sum(1 for group in solved if not any(group)),
+                 "episodes_solved_and_declared": sum(1 for trajectory in episodes if trajectory.evaluation["score"]["success"]),
+                 "episodes_with_an_undo": sum(
+                     1 for trajectory in episodes
+                     if any((entry.get("action") or {}).get("tool") == "undo" for entry in trajectory.evaluation.get("trace") or [])),
+                 "mean_actions": (sum(int(trajectory.evaluation["score"].get("actions") or 0) for trajectory in episodes) / len(episodes)
+                                  if episodes else None)}
+        if fork_store is not None:
+            own = [fork_store.read(scenario_root(root))["record"]["own"] for root in roots if fork_store.has(scenario_root(root))]
+            found["greedy_episodes"] = len(own)
+            found["greedy_episodes_solved_and_declared"] = sum(1 for item in own if item["solved"] and item.get("declared") == "resolved")
+        return found
 
     return {"available": dict(available),
             "left_unrepaired_by_the_starting_adapter": read(drawn_failed),
             "repaired_by_the_starting_adapter": read(drawn_solved)}
+
+
+def stop_rule_reading(share: float, repaired: Mapping[str, Any]) -> dict[str, Any]:
+    """The stop rule on one iteration's samples: ``repaired`` is :func:`focus_summary`'s reading of the repaired cases.
+
+    The run stops when fewer than ``share`` of their sampled episodes end solved and declared.  ``needed`` is the
+    smallest count that is not below the share (77 of 96 at 0.8).  An iteration that drew no repaired case has
+    nothing to read and does not stop.
+    """
+    episodes = int(repaired.get("episodes") or 0)
+    kept = int(repaired.get("episodes_solved_and_declared") or 0)
+    needed = int(math.ceil(float(share) * episodes - 1e-9))
+    return {"stop_share": float(share), "episodes_of_the_repaired_cases": episodes, "solved_and_declared": kept,
+            "needed": needed, "stop": bool(episodes) and kept < needed}
 
 
 # ------------------------------------------------------------------ update
@@ -975,6 +1062,111 @@ def fork_rows(payloads: Sequence[Mapping[str, Any]], *, weight: float, render_pr
     return rows, report
 
 
+def stored_worse_branches(out: Path, settings: ForkSettings) -> list[dict[str, Any]]:
+    """The forked cases of an iteration with a call to lower: each case's stored payload with ``worse``, the branches
+    ``psse_env.minimal.forks.worse_branches`` names of its stored record under ``settings.harm_gap``."""
+    found: list[dict[str, Any]] = []
+    for _case, payload in ForkStore(out / "forks").iter():
+        worse = worse_branches(payload["record"], float(settings.harm_gap))
+        if worse:
+            found.append({**payload, "worse": worse})
+    return found
+
+
+def worse_branch_rows(payloads: Sequence[Mapping[str, Any]], *, weight: float, render_prompt: Callable[..., str],
+                      prompt_token_ids: Callable[..., Any], render_target: Callable[..., Sequence[int]], max_length: int,
+                      required_side_inputs: Sequence[str], settings: RowSettings) -> tuple[list[TrainingRow], dict[str, Any]]:
+    """The rows of an iteration's forks that lower a call: one per branch that did worse than the greedy episode.
+
+    A row is the branch's forced call on the prompt the model read at that state, rendered as the supervised pass
+    taught it, with weight ``weight`` times how far the branch's return lies below the greedy episode's
+    (``psse_env.minimal.forks.worse_branches``).  The update lowers the probability the model gives that call
+    there, in proportion to that probability (``TrainingRow.worse_branch``): a call the model never makes gets no
+    gradient.  A prompt over the policy's input limit gives no row, and a call that does not render gives none and
+    is counted, as for a fork row.
+
+    A state whose observation the iteration's forks did not keep is refused.  It means the cases were forked without
+    ``forks.harm_gap`` or with a larger one; leaving those rows out without a word would be a run without its term.
+    """
+    rows: list[TrainingRow] = []
+    report: dict[str, Any] = {"cases": len(payloads), "candidates": 0, "rows": 0, "tokens": 0, "unrenderable": 0,
+                              "prompt_over_the_input_limit": 0, "prompt_truncated_rows": 0, "prompt_truncated_rows_rejected": 0,
+                              "weight": float(weight), "row_weights": None, "rows_by_call": {}, "states_with_a_row": 0,
+                              "rows_on_episodes_solved_and_declared": 0, "rows_whose_call_the_harness_gave": 0,
+                              "weight_of_rows": 0.0, "weight_of_rows_on_episodes_solved_and_declared": 0.0}
+    weights: list[float] = []
+    states: set[tuple[str, int]] = set()
+    for payload in payloads:
+        case = str(payload["case"])
+        own = payload["record"]["own"]
+        claimed_repair = bool(own["solved"]) and own.get("declared") == "resolved"
+        observations = payload.get("observations") or {}
+        missing = sorted({int(item["state"]) for item in payload["worse"] if str(item["state"]) not in observations})
+        if missing:
+            raise ValueError(
+                f"the forks of {case} hold no observation of state(s) {missing}, where a branch did worse than the greedy "
+                "episode: the case was forked without forks.harm_gap or with a larger one. Fork the iteration again under "
+                "this config (remove its forks folder) before the update.")
+        prompts: dict[int, tuple[dict[str, Any], Any, int]] = {}
+        for item in payload["worse"]:
+            report["candidates"] += 1
+            state = int(item["state"])
+            if state not in prompts:
+                observation = model_view(observations[str(state)])
+                prompt_ids, original = prompt_token_ids(render_prompt(observation))
+                prompts[state] = (observation, prompt_ids, int(original))
+            observation, prompt_ids, original = prompts[state]
+            if original != len(prompt_ids):
+                report["prompt_over_the_input_limit"] += 1
+                continue
+            try:
+                target_ids = [int(value) for value in render_target(observation, item["action"])]
+            except ValueError:
+                target_ids = []
+            if not target_ids:
+                report["unrenderable"] += 1
+                continue
+            term = float(weight) * float(item["gap"])
+            row = build_step_row(root=case, sample_index=WORSE_BRANCH_SAMPLE + int(item["branch"]), step=state + 1, advantage=0.0,
+                                 prompt_ids=prompt_ids, completion_ids=target_ids, max_length=max_length,
+                                 required_side_inputs=required_side_inputs, lifecycle_term=term, supervised=True,
+                                 worse_branch=True)
+            if row.prompt_truncated:
+                report["prompt_truncated_rows"] += 1
+                if settings.reject_truncated_prompts:
+                    report["prompt_truncated_rows_rejected"] += 1
+                    continue
+            row.trajectory_tokens = row.completion_tokens
+            rows.append(row)
+            weights.append(term)
+            states.add((case, state))
+            label = call_label(item)
+            report["rows_by_call"][label] = int(report["rows_by_call"].get(label, 0)) + 1
+            report["rows_on_episodes_solved_and_declared"] += int(claimed_repair)
+            report["rows_whose_call_the_harness_gave"] += int(item.get("arguments") == ARGUMENTS_GIVEN)
+            report["weight_of_rows"] += term
+            report["weight_of_rows_on_episodes_solved_and_declared"] += term if claimed_repair else 0.0
+    report["rows"] = len(rows)
+    report["tokens"] = sum(row.completion_tokens for row in rows)
+    report["states_with_a_row"] = len(states)
+    report["rows_by_call"] = dict(sorted(report["rows_by_call"].items()))
+    if weights:
+        report["row_weights"] = {"min": min(weights), "mean": sum(weights) / len(weights), "max": max(weights)}
+    return rows, report
+
+
+def _count_worse_rows(rows_report: dict[str, Any], report: Mapping[str, Any]) -> None:
+    """The worse-branch rows in the counts the row builder keeps, apart from the rows whose likelihood is raised."""
+    rows_report["rows"] = int(rows_report.get("rows") or 0) + int(report["rows"])
+    rows_report["completion_tokens"] = int(rows_report.get("completion_tokens") or 0) + int(report["tokens"])
+    rows_report["worse_branch_rows"] = int(rows_report.get("worse_branch_rows") or 0) + int(report["rows"])
+    rows_report["worse_branch_tokens"] = int(rows_report.get("worse_branch_tokens") or 0) + int(report["tokens"])
+    rows_report["prompt_truncated_rows"] = int(rows_report.get("prompt_truncated_rows") or 0) + int(report["prompt_truncated_rows"])
+    rows_report["prompt_truncated_rows_rejected"] = (int(rows_report.get("prompt_truncated_rows_rejected") or 0)
+                                                     + int(report["prompt_truncated_rows_rejected"]))
+    rows_report["worse_branches"] = dict(report)
+
+
 def _count_fork_rows(rows_report: dict[str, Any], report: Mapping[str, Any]) -> None:
     """The forks' rows in the counts the row builder keeps; a call that did not render is reported, not a stop."""
     rows_report["rows"] = int(rows_report.get("rows") or 0) + int(report["rows"])
@@ -1003,6 +1195,10 @@ def _count_example_rows(rows_report: dict[str, Any], report: Mapping[str, Any]) 
 
 def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Callable[[Mapping[str, Any]], None] | None = None) -> dict[str, Any]:
     out = iteration_dir(config, manifest.iteration)
+    stopped = out / STOP_FILE
+    if stopped.is_file():
+        raise StopRuleError(f"iteration {manifest.iteration}'s rollout met the stop rule ({stopped}): the run's last adapter is "
+                            f"{manifest.current_adapter}. Read the file; the update runs only once it is removed")
     marker = out / MARKER_FILE
     if marker.is_file():
         raise IntegrityError(f"iteration {manifest.iteration}'s update failed its integrity checks ({marker}); read "
@@ -1025,10 +1221,12 @@ def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Calla
     examples = stored_examples(out, groups) if focus.examples else []
     forks = config.fork_settings()
     forked = stored_forks(out, forks) if forks.enabled else []
-    if not informative_paired and not examples and not forked:
+    lowered = stored_worse_branches(out, forks) if forks.worse_rows else []
+    if not informative_paired and not examples and not forked and not lowered:
         report["update"] = None
         report["note"] = ("no case whose paired samples scored differently" + (" and no truth-built example" if focus.examples else "")
                           + (" and no forced branch above the greedy episode" if forks.enabled else "")
+                          + (f" or at least {float(forks.harm_gap)} below it" if forks.worse_rows else "")
                           + ": the adapter is carried over unchanged")
         _carry_adapter_over(manifest.current_adapter, next_adapter)
         report["adapter_out"] = str(next_adapter)
@@ -1050,7 +1248,7 @@ def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Calla
         rows, rows_report = build_rows(groups, render_prompt=render, prompt_token_ids=prompt_ids,
                                        max_length=int(config.max_length), required_side_inputs=side_inputs,
                                        settings=row_settings)
-        render_target = target_function(config, manifest.current_adapter, processor) if examples or forked else None
+        render_target = target_function(config, manifest.current_adapter, processor) if examples or forked or lowered else None
         if examples:
             taught, taught_report = example_rows(
                 examples, weight=float(focus.demonstration_weight), render_prompt=render, prompt_token_ids=prompt_ids,
@@ -1065,6 +1263,13 @@ def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Calla
                 required_side_inputs=side_inputs, settings=row_settings)
             rows.extend(taught)
             _count_fork_rows(rows_report, taught_report)
+        if lowered:
+            taught, taught_report = worse_branch_rows(
+                lowered, weight=float(forks.harm_weight), render_prompt=render, prompt_token_ids=prompt_ids,
+                render_target=render_target, max_length=int(config.max_length),
+                required_side_inputs=side_inputs, settings=row_settings)
+            rows.extend(taught)
+            _count_worse_rows(rows_report, taught_report)
         report["rows"] = rows_report
         report["resumed_from_checkpoint"] = str(resume_dir) if resume_dir is not None else None
         if not rows:
@@ -1118,15 +1323,31 @@ def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Calla
 
 
 def paired_change(records: Sequence[Mapping[str, Any]], earlier: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Case by case against an earlier evaluation of the same suite: what is repaired now and was not, and the reverse."""
+    """Case by case against an earlier evaluation of the same suite: what is repaired now and was not, and the reverse.
+
+    ``actions_on_cases_solved_in_both`` compares the length of the episodes where both evaluations repair the case:
+    the mean actions before and now, and how many of those episodes grew longer or shorter.  A policy that solves
+    harder cases takes more actions on average, so the mean over all cases does not say whether it also takes more
+    on the cases it solved before; this does.
+    """
     before = {str(record["scenario_id"]): bool(record["score"]["solved"]) for record in earlier}
     now = {str(record["scenario_id"]): bool(record["score"]["solved"]) for record in records}
     shared = sorted(set(before) & set(now))
+    actions_before = {str(record["scenario_id"]): int(record["score"].get("actions") or 0) for record in earlier}
+    actions_now = {str(record["scenario_id"]): int(record["score"].get("actions") or 0) for record in records}
+    both = [case for case in shared if before[case] and now[case]]
     return {
         "cases_in_both": len(shared), "cases_in_one_only": len(set(before) ^ set(now)),
         "solved_before": sum(1 for case in shared if before[case]), "solved_now": sum(1 for case in shared if now[case]),
         "gained": [case for case in shared if now[case] and not before[case]],
         "lost": [case for case in shared if before[case] and not now[case]],
+        "actions_on_cases_solved_in_both": {
+            "cases": len(both),
+            "mean_before": (sum(actions_before[case] for case in both) / len(both)) if both else None,
+            "mean_now": (sum(actions_now[case] for case in both) / len(both)) if both else None,
+            "longer_now": sum(1 for case in both if actions_now[case] > actions_before[case]),
+            "shorter_now": sum(1 for case in both if actions_now[case] < actions_before[case]),
+        },
     }
 
 
@@ -1251,6 +1472,47 @@ def phase_evaluate(config: MinimalRLConfig, manifest: Manifest, *, shard: tuple[
                              head={"iteration": manifest.iteration}, progress=progress)
 
 
+def stop_rule_state(config: MinimalRLConfig, manifest: Manifest) -> dict[str, Any] | None:
+    """What the stop rule wrote for the iteration the run is at, or ``None`` when the run is not stopped by it."""
+    path = iteration_dir(config, manifest.iteration) / STOP_FILE
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def evaluate_stopped(config: MinimalRLConfig, *, shard: tuple[int, int] | None = None,
+                     progress: Callable[[Mapping[str, Any]], None] | None = None) -> dict[str, Any]:
+    """The development evaluation of the adapter a stopped run sampled last, where it has none.
+
+    The stop rule ends a run when a rollout closes, so the run's last adapter is the one that rollout sampled: the
+    adapter of the iteration before.  A run that evaluates every N-th iteration may not have evaluated it.  This
+    makes that evaluation in the iteration's own folder, as its evaluate phase would have: a shard evaluates its
+    slice, and the unsharded call finishes, writes ``evaluation.json`` and puts the result in the manifest's
+    history.  Nothing is run for a starting adapter (the baseline is its evaluation), for an adapter that already
+    has its evaluation, or for one its update left unchanged.
+    """
+    manifest = load_manifest(config)
+    if stop_rule_state(config, manifest) is None:
+        raise RuntimeError(f"the run is not stopped by the stop rule: iteration {manifest.iteration} has no {STOP_FILE}")
+    if not config.development_suite:
+        raise ValueError("the evaluation of a stopped run's adapter needs a development suite")
+    if manifest.iteration == 0:
+        return {"skipped": "the rollout that stopped the run sampled the starting adapter: the baseline is its evaluation"}
+    last = int(manifest.iteration) - 1
+    out = iteration_dir(config, last)
+    update_path = out / "update_report.json"
+    if update_path.is_file() and json.loads(update_path.read_text(encoding="utf-8")).get("update") is None:
+        return {"iteration": last, "skipped": "the update phase left the adapter unchanged"}
+    if _stored_records(out, development_roots(config)) is not None:
+        return {"iteration": last, "skipped": "the adapter has its development evaluation"}
+    result = greedy_evaluation(config, adapter=str(manifest.current_adapter), out=out, shard=shard,
+                               head={"iteration": last, "after_the_stop_rule": True}, progress=progress)
+    if shard is None:
+        for entry in manifest.history:
+            if entry.get("iteration") == last:
+                entry["evaluation"] = result
+        manifest.save(Path(config.output_dir) / "manifest.json")
+    return result
+
+
 # ------------------------------------------------------------------ the loop
 
 
@@ -1306,7 +1568,10 @@ def run_iterations(config: MinimalRLConfig, iterations: int, *, progress: Callab
 
 
 def status(config: MinimalRLConfig) -> dict[str, Any]:
-    return asdict(load_manifest(config))
+    """The run's manifest, with ``stop_rule`` (what the rule wrote) when the run is stopped by it."""
+    manifest = load_manifest(config)
+    stopped = stop_rule_state(config, manifest)
+    return {**asdict(manifest), **({"stop_rule": stopped} if stopped is not None else {})}
 
 
 def check(config: MinimalRLConfig) -> dict[str, Any]:
@@ -1328,7 +1593,8 @@ def check(config: MinimalRLConfig) -> dict[str, Any]:
                    "repaired_by_the_starting_adapter": len(cases["solved"]),
                    "drawn_for_the_first_iteration": {"left_unrepaired": len(drawn_failed), "repaired": len(drawn_solved)},
                    "truth_built_examples": focus.examples, "demonstration_weight": float(focus.demonstration_weight),
-                   "evaluation": str(focus.evaluation), "truth_sequences": str(focus.truth_sequences)}
+                   "evaluation": str(focus.evaluation), "truth_sequences": str(focus.truth_sequences),
+                   **({"stop_share": float(focus.stop_share)} if focus.stop_share is not None else {})}
     else:
         drawn = select_iteration_roots(config, training, 0)
     development = development_roots(config) if config.development_suite else []
@@ -1375,6 +1641,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--check", action="store_true",
                         help="load the suites, draw the first iteration's cases and look for the adapter; run nothing")
+    parser.add_argument("--evaluate-stopped", action="store_true",
+                        help="a run the stop rule ended: evaluate the adapter it sampled last on the development suite, where "
+                             "that adapter has no evaluation (takes --shard like an evaluation phase)")
     args = parser.parse_args(argv)
     config = MinimalRLConfig.load(args.config)
     if args.status:
@@ -1384,6 +1653,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         found = check(config)
         print(json.dumps(found, indent=2, default=str))
         return 0 if found["ok"] else 2
+    if args.evaluate_stopped:
+        if args.phase:
+            raise SystemExit("--evaluate-stopped is not a phase of the run: give it without --phase")
+        shard = parse_shard(args.shard)
+        result = evaluate_stopped(config, shard=shard, progress=_print_progress)
+        print(json.dumps({"evaluate_stopped": True, "shard": None if shard is None else f"{shard[0]}/{shard[1]}", "result": result},
+                         default=str), flush=True)
+        return 0
     if args.phase:
         run_phase(config, args.phase, progress=_print_progress, shard=parse_shard(args.shard))
         return 0
