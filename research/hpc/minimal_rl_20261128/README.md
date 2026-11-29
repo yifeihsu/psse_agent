@@ -1,14 +1,15 @@
 # Minimal RL Streamlined Stage C Cell (`minimal_rl_20261128`)
 
-**Status: PREPARED, NOT DEPLOYED (2026-11-29).** The configs and the code they need are the build of branch
-`claude/minimal-rl-wave1-20261128` (c450174), which the user chose as the base of stage C1 on 2026-11-29 ("Other
-session's build"). Branch `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job
-scripts, two smokes, the tests, and one path corrected in two configs (section 2). Nothing is on the cluster. The
-deploy, every smoke and every run each need the user's word.
+**Status: DEPLOYED 2026-11-29 at f193920, on the user's word ("Yes, deploy"); NOTHING SUBMITTED** (section 10).
+The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
+user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
+`claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
+tests, one path corrected in two configs and one line moved back in the generation code (section 2). Every smoke
+and every run each need the user's word.
 
 The plan and its reasons are in `docs/minimal_rl_accuracy_efficiency_workplan_20261128.md`. Stage B is
-`research/hpc/minimal_rl_20261122` (`mrp-forks`): 208 of the 247 solvable development cases after 17 optimizer steps
-and 213 after 41 (the supervised model: 198); its third evaluation (65 steps) was not in when this was written.
+`research/hpc/minimal_rl_20261122` (`mrp-forks`), now complete: 208 of the 247 solvable development cases after 17
+optimizer steps, 213 after 41 and 208 after 65 (the supervised model: 198; section 10).
 
 ## 1. Arms Prepared
 
@@ -83,8 +84,8 @@ Each step on the user's word. The commands run from this branch's checkout.
 2. The first smoke: `submit_cell.sh c1-smoke`. Read it with `status_cell.sh` (section 5).
 3. The runs from the supervised model: `submit_cell.sh c1-sft 9` and, if wanted, `submit_cell.sh control 9`. Nine
    iterations are 65 optimizer steps with evaluations after the third, sixth and ninth, as in stages A and B.
-4. For the runs from stage B, once stage B's third evaluation is read and the iteration to start from is settled
-   (section 9): `submit_cell.sh train-pass`, then `submit_cell.sh deterrence-smoke`, then
+4. For the runs from stage B, once the iteration to start from is settled (section 9; stage B's third
+   evaluation is read, section 10): `submit_cell.sh train-pass`, then `submit_cell.sh deterrence-smoke`, then
    `submit_cell.sh c1-stageb 9` and, if wanted, `submit_cell.sh c1-deterrence 9`. The three are refused until the
    training pass has finished.
 
@@ -122,7 +123,7 @@ Estimates from the card time stages A and B took (GPU samples of their jobs); no
 | Stage B, measured: iterations 0 to 7, the last update unfinished | 67.8 (rollout with forks 3.5 to 6.8 an iteration, update 1.8 to 5.2, an evaluation 1.5 to 1.7) |
 | `control_noforks`, nine iterations | about 35 to 65: stage B's updates and evaluations with stage A's rollouts |
 | `c1_from_sft`, `c1_from_stageb`, `c1_deterrence`: nine iterations each | about 55 to 75: stage B (about 8.5 an iteration) less the forks not made (stage B's forks took 2.0 to 3.5 an iteration) |
-| The training pass of stage B's adapter (2,093 cases) | about 10 to 12 at the rate of stage B's development evaluations (300 cases in 1.5 to 1.7); the workplan's estimate is 6 to 9 |
+| The training pass of stage B's adapter (2,093 cases) | about 10 on cards that hold two workers, about 20 on smaller ones: the supervised model's pass took 17.2 hours of episode time (29.6 s a case, read 2026-11-29), and stage B's adapter takes about a sixth more actions an episode; the workplan's estimate is 6 to 9 |
 | Each smoke | about 1 to 2 |
 
 The workplan counts the skip of cases no branch can beat as about 60% of the fork time. On stage B's stored fork
@@ -135,14 +136,16 @@ once when the target is reached.
 ## 7. How a result is read
 
 - Solved of the 247 development cases a truth-built sequence repairs, with the cases gained and lost against the
-  run's baseline. The supervised model solves 198; stage B solved 213 after 41 steps (24 gained, 9 lost).
+  run's baseline. The supervised model solves 198; stage B solved 213 after 41 steps (24 gained, 9 lost) and
+  208 after 65 (24 gained, 14 lost).
 - The runs from stage B are compared with stage B's 213 by the driver. Their comparison with the supervised
   model's 198 is not printed; it is made from the stored episodes.
 - `c1_from_sft` against stage B changes seven settings and the draw at once. The control uses stage B's seed, so
   the control against stage B is the forks alone.
 - **The line to watch in every iteration**: `focus, cases repaired by the starting adapter: ... episodes repaired
-  X of 96`. In stage B it read 91, 81 and 63 of 96 in iterations 5, 6 and 7 (sampled by the adapters after 33,
-  41 and 49 steps), before the third evaluation was made. This cell has no rule that stops a run on it.
+  X of 96`. In stage B it read 91, 81, 63 and 75 of 96 in iterations 5 to 8 (sampled by the adapters after 33,
+  41, 49 and 57 steps); the evaluation after 65 steps then came out five below the one after 41. This cell has
+  no rule that stops a run on it.
 - Mean actions an episode and the solver calls of an evaluation (`status_cell.sh` prints both).
 
 ## 8. Local checks
@@ -180,9 +183,9 @@ Not checked:
 
 - **Nothing of this build has run on the real model.** The dual clip, the cap, the KL term on supervised rows, the
   group multiplicity, the skip, the repeat cost and the deterrence rows have run with stand-ins and tiny models.
-- **The cluster could not be reached while the cell was prepared** (2026-11-29, no SSH master). Not checked
-  there: that stage B's `iteration_005` holds its adapter, `evaluation.json` and 300 episodes (the layout is read
-  from the driver's code); and stage B's third evaluation. The deploy prints the first.
+- The cluster could not be reached while the cell was prepared. Both points left open then were read at the
+  deploy (section 10): stage B's `iteration_005` holds its adapter, `evaluation.json` and 300 episodes, and
+  stage B's third evaluation is in.
 - The candidate decoding in `psse_env/dagger/research_policy_factory.py` (`generate_candidates`) is off in every
   config (`state_beam_size` 0, `tool_beam_size` 1) and was not reviewed for this cell. The split of
   `generate_text` it brought was (section 2).
@@ -190,12 +193,58 @@ Not checked:
 
 Open, all the user's:
 
-1. **Which iteration of stage B the two runs start from.** `iteration_005` (41 steps, 213) is named now. Another
-   iteration is one line in `cell.env`, `status_cell.sh` and `deploy_from_windows.sh` and the adapter path in the
-   two configs and their smoke; `test_cell.py` holds them to one another. It is settled before the training pass,
-   which is of that adapter.
+1. **Which iteration of stage B the two runs start from.** `iteration_005` (41 steps, 213) is named now, and
+   with the third evaluation in (208 after 65 steps) it is still stage B's best evaluated adapter, the one the
+   workplan asks for. Another iteration is one line in `cell.env`, `status_cell.sh` and `deploy_from_windows.sh`
+   and the adapter path in the two configs and their smoke; `test_cell.py` holds them to one another. It is
+   settled before the training pass, which is of that adapter.
 2. Whether the control runs (about 35 to 65 card-hours).
 3. Whether `c1_from_sft` keeps its new seed or takes stage B's (20261122), which would leave the settings as the
    only difference from stage B.
 4. Whether the deterrence arm runs, after its smoke shows how many rows it has.
 5. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
+
+## 10. Cluster record
+
+**Deployed 2026-11-29, 22:43 to 22:55 UTC, on the user's word ("Yes, deploy")**, with
+`deploy_from_windows.sh f1939205c1bd464c6d676367eef1d2bf9e2ee436`. The cell's source was cloned from stage B's (at
+600049b) and moved to f193920 by a bundle of 187,714 bytes. Every check of the deploy passed: the supervised
+adapter, its development evaluation and its training pass are there; the two files the configs name in stage B's
+source are the files this cell's source holds; stage B's `iteration_005` holds its adapter, `evaluation.json` and
+300 episodes; both suites have the planned checksums. **Nothing was submitted**, and no job of this user was
+queued. (This record was committed after the deploy: the cluster's source holds the README as of f193920.)
+
+Read after it, without writing anything there: the source is at f193920 with nothing changed; no script and no
+config holds a carriage return, and every script passes `bash -n`; the nine sources this cell runs that changed
+since stage B's commit parse under the job environment's Python (3.12.13; this machine runs 3.13);
+`status_cell.sh` runs. An ssh call took about 30 s that evening, so the deploy took 11 minutes.
+
+**What that settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
+`episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
+spelling (`precision`, `prompt_limits`), which is what `adopt_evaluation.py` reads. `research/minimal_env/evaluate.py`
+and `repair_breakdown.py` are unchanged since stage B's commit, so the copied episodes summarize to the totals
+stage B recorded.
+
+**Stage B is complete (read 2026-11-29, 22:42 UTC): nine iterations, 65 optimizer steps, three evaluations.**
+
+| Adapter | Optimizer steps | Solved of 247 | Strict | Gained / lost against the supervised model | False resolved | Episodes with a damaged healthy object | Tool errors | Mean actions |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| Supervised model | 0 | 198 | 198 | | 72 | 27 | | 4.45 |
+| `iteration_002` | 17 | 208 | 205 | 18 / 8 | 61 | 32 | 109 | 4.97 |
+| `iteration_005` | 41 | 213 | 211 | 24 / 9 | 51 | 23 | 121 | 5.22 |
+| `iteration_008` | 65 | 208 | 206 | 24 / 14 | 30 | 16 | 126 | 6.45 |
+
+- By group after 65 steps: 41 of the 63 cases only a truth-built sequence repairs (45 after 41 steps) and 167 of
+  the 184 the rule expert solves (168).
+- The sampled episodes of the cases the starting adapter repairs, repaired of 96: 91, 81, 63, 75 in iterations 5
+  to 8. All sampled episodes solved, of 256: 164, 146, 134, 145. Mean actions of a sampled episode: 5.82, 6.56,
+  7.64, 7.48.
+- The update's KL to the supervised model a step: 0.10 to 0.18, 0.15 to 0.24, 0.27 to 0.34, 0.31 to 0.40 in
+  iterations 5 to 8, on 831, 1,051, 1,353 and 1,347 rows.
+- Episode time, for section 6: the supervised model's training pass took 17.2 hours for 2,093 cases (29.6 s a
+  case); stage B's development evaluation of `iteration_005` took 3.21 hours for 300 cases (38.5 s a case). Two
+  workers share a card of 70 GB or more.
+
+Reading: the evaluation after 65 steps is five below the one after 41. It loses five more of the cases the
+supervised model solved (14 against 9) and gains the same number (24); it makes 21 fewer false claims and takes
+1.2 more actions an episode. `iteration_005` stays stage B's best evaluated adapter.
