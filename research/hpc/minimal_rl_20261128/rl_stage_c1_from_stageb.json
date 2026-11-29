@@ -63,7 +63,7 @@
   },
   "update_checkpoint_rows": 32,
   "baseline_evaluation": true,
-  "baseline_from": "/scratch/yx3882/minimal_rl_20261122/out/forks/iteration_005/evaluation",
+  "baseline_from": "/scratch/yx3882/minimal_rl_20261128/out/eval_dev300_stageb",
   "evaluate_every_iteration": true,
   "stop_on_integrity_failure": true,
   "evaluate_every": 3,

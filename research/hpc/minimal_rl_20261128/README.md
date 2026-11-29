@@ -1,8 +1,16 @@
 # Minimal RL Streamlined Stage C Cell (`minimal_rl_20261128`)
 
-Prepared locally on branch `claude/minimal-rl-wave1-20261128` after the 2026-11-28 peer review of the initial accuracy-and-efficiency workplan. **Nothing here is deployed or submitted until `mrp-forks` (`minimal_rl_20261122`) completes Iteration 8 (65 steps) and the user approves deployment.**
+**Status: PREPARED, NOT DEPLOYED (2026-11-29).** The configs and the code they need are the build of branch
+`claude/minimal-rl-wave1-20261128` (c450174), which the user chose as the base of stage C1 on 2026-11-29 ("Other
+session's build"). Branch `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job
+scripts, two smokes, the tests, and one path corrected in two configs (section 2). Nothing is on the cluster. The
+deploy, every smoke and every run each need the user's word.
 
-## Arms Prepared
+The plan and its reasons are in `docs/minimal_rl_accuracy_efficiency_workplan_20261128.md`. Stage B is
+`research/hpc/minimal_rl_20261122` (`mrp-forks`): 208 of the 247 solvable development cases after 17 optimizer steps
+and 213 after 41 (the supervised model: 198); its third evaluation (65 steps) was not in when this was written.
+
+## 1. Arms Prepared
 
 1. **`rl_control_noforks.json`** — Exact Stage B config (`lr=2e-5`, `clip_ratio=0.2`, `20/12` draw, `merge_shared_steps=true`) with `forks.enabled: false`, isolating how much of Stage B's gain (`198 -> 213` at step 41) comes from stabilized GRPO alone versus one-step lookahead forks.
 2. **`rl_stage_c1_from_sft.json`** — Cold-starts from Supervised SFT (`198/247`), adding:
@@ -12,3 +20,168 @@ Prepared locally on branch `claude/minimal-rl-wave1-20261128` after the 2026-11-
 3. **`rl_stage_c1_from_stageb.json`** — Parallel warm-start arm from `mrp-forks` best evaluated adapter (`iteration_005` `213/247` or `iteration_008` once complete), paired with a greedy pass over `train_truth_sequences.json` (`out/train_pass_stageb`) to refresh the 502-case failed pool and `kl_reference_adapter` anchored to SFT (`pass_base`).
 4. **`rl_stage_c1_deterrence.json`** — Optional probability-gated deterrence arm (`deterrence_weight: 0.5`, `deterrence_harm_margin: 0.25`, `deterrence_min_prob: 0.05`), penalizing harmful branches via sequence unlikelihood **only** where the current policy itself assigns joint call probability $\ge 5\%$.
 5. **`rl_stage_c2_efficiency.json`** — Subsequent efficiency arm warm-started from `Stage C1` best adapter, turning on deterministic solver-count costs (`action_cost: 0.02`, `substation_solve_cost: 0.003`, `parameter_fit_cost: 0.005`, `wls_solve_cost: 0.002`) with `forks.min_gain: 0.02` and scalar return floor `forks.min_target_return: 0.55` (excluding failed/unresolved shortcuts purely by scalar reward, evaluated against the measured oracle references of `3.75` actions and `1,692` substation solves on `dev300`).
+
+The fifth arm has a config and **no job**: it starts from a stage C1 result that does not exist yet, and its
+`forks.min_gain` of 0.02 is below the 0.1 the user set on 2026-11-23.
+
+## 2. What was added to make the cell runnable (2026-11-29)
+
+| File | What it does |
+| --- | --- |
+| `cell.env` | Paths and the job environment. Everything another cell made is read in place. |
+| `stage_rl.sbatch` | One run of the driver, phase by phase from its manifest, as stage B's stage does. `RL_RUN` names the run. |
+| `stage_train_pass.sbatch` | What the two runs from stage B read: stage B's adapter, greedy, on the 2,093 training cases a truth-built sequence repairs; and stage B's own evaluation of that adapter as their baseline. |
+| `submit_cell.sh`, `status_cell.sh`, `deploy_from_windows.sh` | Submission (chains of 12-hour links), a read-only status, and the deploy, which submits nothing. |
+| `rl_stage_c1_from_sft_smoke.json`, `rl_stage_c1_deterrence_smoke.json` | Two small iterations of the first arm and of the deterrence arm. They differ from their runs in size alone. |
+| `research/minimal_env/adopt_evaluation.py` | Writes an evaluation the driver made inside a run in the form a run's `baseline_from` reads. |
+| `test_cell.py` | 28 tests of the files above (section 8). `test_cell_20261128.py` is the build's own and is unchanged. |
+
+**One path was corrected in two configs.** `rl_stage_c1_from_stageb.json` and `rl_stage_c1_deterrence.json` named
+`.../out/forks/iteration_005/evaluation` as `baseline_from`. The driver reads a baseline only from a folder in the
+form of `research.minimal_env.evaluate` (`evaluation.json` beside `episodes/`, with that module's settings). An
+iteration's folder is not in that form, and the folder named holds no `evaluation.json`, so each run would have
+evaluated stage B's adapter a second time (about 1.5 card-hours each) and compared its results with that second
+evaluation, not with the one that gave 213. Now the closing job of the training pass copies stage B's 300
+episodes, checks that they give the totals stage B recorded, and writes `out/eval_dev300_stageb`; both configs
+name that folder. Nothing is evaluated twice. No other setting of any config was changed.
+
+**What the configs still read from stage B's source.** Every config names the truth-built sequences and the
+development reference under `/scratch/yx3882/minimal_rl_20261122/source`, as stage B's own config does. Both
+files are in this cell's source too; every stage compares the two copies before it starts and stops if they
+differ.
+
+## 3. What each run changes
+
+`test_cell.py` asserts these differences leaf by leaf.
+
+| Run (`RL_RUN`) | Against | Differs in |
+| --- | --- | --- |
+| `control_noforks` | stage B | forks off. Same seed, so the same cases are drawn. |
+| `c1_from_sft` | stage B | dual clip 3.0; the cap `log 0.75` on a taught call; the KL term on supervised rows; group multiplicity of the preservation rows; `repeat_tool_error` 0.05; `own_tool_samples` 2 to 0; no forks of a case no branch can beat; **and the seed** (20261128), so other cases are drawn than stage B drew. |
+| `c1_from_stageb` | `c1_from_sft` | starts from stage B's adapter after 41 steps; draws by that adapter's own pass over the training cases; baseline is stage B's evaluation of it (213); KL reference stays the supervised model; learning rate 2e-5 to 1.5e-5. |
+| `c1_deterrence` | `c1_from_stageb` | deterrence rows (weight 0.5, branches at least 0.25 below a greedy return of at least 0.5, call probability at least 0.05, one a state); every case is forked. |
+
+Every run keeps stage B's draw of 20 unrepaired and 12 repaired cases by 8 samples, eight optimizer steps a batch
+(one in the first update, whose optimizer is new), the carried optimizer, the clip of 0.2 against the sampler, an
+evaluation every third iteration, and `forks.min_gain` 0.1.
+
+## 4. The order of work
+
+Each step on the user's word. The commands run from this branch's checkout.
+
+1. Start the WSL SSH master (`scripts/start_torch_ssh_master.ps1`), then deploy:
+   `bash research/hpc/minimal_rl_20261128/deploy_from_windows.sh <commit40>`. It submits nothing and prints
+   whether each folder the cell reads in place is there.
+2. The first smoke: `submit_cell.sh c1-smoke`. Read it with `status_cell.sh` (section 5).
+3. The runs from the supervised model: `submit_cell.sh c1-sft 9` and, if wanted, `submit_cell.sh control 9`. Nine
+   iterations are 65 optimizer steps with evaluations after the third, sixth and ninth, as in stages A and B.
+4. For the runs from stage B, once stage B's third evaluation is read and the iteration to start from is settled
+   (section 9): `submit_cell.sh train-pass`, then `submit_cell.sh deterrence-smoke`, then
+   `submit_cell.sh c1-stageb 9` and, if wanted, `submit_cell.sh c1-deterrence 9`. The three are refused until the
+   training pass has finished.
+
+Every run has its own folder, and the runs may run at the same time.
+
+## 5. What each smoke is read for
+
+A smoke is read for what only the model can show, not for a score.
+
+**`c1-smoke`** (two iterations on 3 unrepaired and 1 repaired case by 2 samples, 8 development cases):
+
+- The first update takes one step and the second four with the optimizer carried.
+- The fork rows render (`not rendered 0`), the update trains them under the cap and with the KL term (a
+  supervised loss above zero, a finite `kl`), and the integrity checks pass.
+- `cases no branch can beat, not forked` counts the cases whose greedy episode already ends solved and declared.
+- `tokens the dual clip took out of the gradient by step`: expected zero or few on a four-step batch.
+- Peak card memory with two workers, and the hours an update takes: the KL term on supervised rows adds a
+  reference pass a row.
+
+**`deterrence-smoke`** (two iterations on 2 unrepaired and 4 repaired cases by 2 samples, from stage B's adapter):
+
+- The run loads stage B's adapter as the start and the supervised adapter as the KL reference (`KL reference`).
+- `deterrence rows in the update: R of C harmful branches; below the probability 0.05: B`. **How many branches
+  pass the gate is not known**: no audit of the workplan counted it. If R is zero, the arm is the arm from stage B
+  without the skip.
+- `deterrence_selected.json` is beside the update report, and the integrity checks pass.
+
+## 6. Cost
+
+Estimates from the card time stages A and B took (GPU samples of their jobs); none of these runs has run.
+
+| | Card-hours |
+| --- | --- |
+| Stage A, measured: nine iterations | 67.5 (rollout 1.2 to 2.0 an iteration, update 3.7 to 7.8, an evaluation 1.1 to 1.4) |
+| Stage B, measured: iterations 0 to 7, the last update unfinished | 67.8 (rollout with forks 3.5 to 6.8 an iteration, update 1.8 to 5.2, an evaluation 1.5 to 1.7) |
+| `control_noforks`, nine iterations | about 35 to 65: stage B's updates and evaluations with stage A's rollouts |
+| `c1_from_sft`, `c1_from_stageb`, `c1_deterrence`: nine iterations each | about 55 to 75: stage B (about 8.5 an iteration) less the forks not made (stage B's forks took 2.0 to 3.5 an iteration) |
+| The training pass of stage B's adapter (2,093 cases) | about 10 to 12 at the rate of stage B's development evaluations (300 cases in 1.5 to 1.7); the workplan's estimate is 6 to 9 |
+| Each smoke | about 1 to 2 |
+
+The workplan counts the skip of cases no branch can beat as about 60% of the fork time. On stage B's stored fork
+records the states that skip covers took 28% to 63% of the branch time, by iteration (measured 2026-11-28).
+
+`submit_cell.sh` counts 8 hours an iteration for the control and 10 for the other runs when it sets the links of a
+chain (11 hours of each 12-hour link, plus one spare): 8 links for `control 9`, 10 for the others. A link leaves at
+once when the target is reached.
+
+## 7. How a result is read
+
+- Solved of the 247 development cases a truth-built sequence repairs, with the cases gained and lost against the
+  run's baseline. The supervised model solves 198; stage B solved 213 after 41 steps (24 gained, 9 lost).
+- The runs from stage B are compared with stage B's 213 by the driver. Their comparison with the supervised
+  model's 198 is not printed; it is made from the stored episodes.
+- `c1_from_sft` against stage B changes seven settings and the draw at once. The control uses stage B's seed, so
+  the control against stage B is the forks alone.
+- **The line to watch in every iteration**: `focus, cases repaired by the starting adapter: ... episodes repaired
+  X of 96`. In stage B it read 91, 81 and 63 of 96 in iterations 5, 6 and 7 (sampled by the adapters after 33,
+  41 and 49 steps), before the third evaluation was made. This cell has no rule that stops a run on it.
+- Mean actions an episode and the solver calls of an evaluation (`status_cell.sh` prints both).
+
+## 8. Local checks
+
+- `research/hpc/minimal_rl_20261128/test_cell.py` (28 tests): the scripts parse; other cells' folders are only
+  read; the configs differ as section 3 says; the smokes differ from their runs in size alone; the stages run on
+  stand-ins for the driver, the evaluation and the adoption (the order of phases, what each run waits for, a
+  failed update, the training pass and its closing job); the submit script runs on stand-ins for `sbatch` and
+  `squeue` (what each command submits, the links of a chain, what is refused until the training pass is there);
+  the status reader reads a run of the real driver with forks, deterrence rows and the dual clip.
+- In the same file, a dry run of every run's own settings: the reward, the rows, the forks and the update of each
+  of the four run configs, as they are, through the real driver for three iterations. Replaced are the paths, the
+  size of the draw (one unrepaired and one repaired case, two steps a batch) and the model: a tiny one with no
+  reference adapter, so the KL weight is zero and the bound on the first step's distance from the sampler is off.
+  Every update passes its integrity checks; the first takes one step and the later ones carry the optimizer; the
+  skip leaves out the cases whose greedy episode ends solved and declared; the deterrence gate is asked of every
+  harmful branch.
+- In the same file, a preemption: the real driver's update with deterrence rows, the dual clip and the cap is cut
+  on the second row of its second step and started again. It trains the rows picked before the cut and ends at
+  the adapter of the update that was not cut.
+- `research/minimal_env/test_adopt_evaluation.py` (5 tests): an iteration's evaluation becomes the baseline of a
+  run that starts from its adapter, with no policy built; the iteration's own folder and the folder of its
+  episodes do not; a skipped evaluation, a missing episode, other totals and unrecorded settings are refused.
+- In those tests the environment and the scoring are the real ones, on freshly generated cases. The model is a
+  stand-in that decides from the observation alone.
+
+## 9. Not checked, and what is open
+
+Not checked:
+
+- **Nothing of this build has run on the real model.** The dual clip, the cap, the KL term on supervised rows, the
+  group multiplicity, the skip, the repeat cost and the deterrence rows have run with stand-ins and tiny models.
+- **The cluster could not be reached while the cell was prepared** (2026-11-29, no SSH master). Not checked
+  there: that stage B's `iteration_005` holds its adapter, `evaluation.json` and 300 episodes (the layout is read
+  from the driver's code); and stage B's third evaluation. The deploy prints the first.
+- The candidate decoding in `psse_env/dagger/research_policy_factory.py` is off in every config
+  (`state_beam_size` 0, `tool_beam_size` 1) and was not reviewed for this cell.
+- Every cost in section 6.
+
+Open, all the user's:
+
+1. **Which iteration of stage B the two runs start from.** `iteration_005` (41 steps, 213) is named now. Another
+   iteration is one line in `cell.env`, `status_cell.sh` and `deploy_from_windows.sh` and the adapter path in the
+   two configs and their smoke; `test_cell.py` holds them to one another. It is settled before the training pass,
+   which is of that adapter.
+2. Whether the control runs (about 35 to 65 card-hours).
+3. Whether `c1_from_sft` keeps its new seed or takes stage B's (20261122), which would leave the settings as the
+   only difference from stage B.
+4. Whether the deterrence arm runs, after its smoke shows how many rows it has.
+5. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
