@@ -1,8 +1,11 @@
 # RL plan for the minimal environment, 2026-11-28: stage C, reduced
 
-**Status (2026-11-29, 07:30 UTC): sections 4.1 to 4.4 are built and tested locally (section 12, on the user's
-"Yes, build it"). No cell is prepared, nothing is deployed or submitted, and every cluster action in this plan
-needs the user's word. Decisions D2 to D7 (section 8) are open.** The plan was written on the user's "Yes, write
+**Status (2026-11-29, later the same day): the user chose the other session's build as the base of stage C1
+("Other session's build"; section 14). The cell is prepared on that build, on branch
+`claude/minimal-rl-c1-cell-20261129`. This plan's build (section 12) stays on this branch, off by default, and is
+not what the cell runs.** Before that (07:30 UTC): sections 4.1 to 4.4 were built and tested locally (section 12,
+on the user's "Yes, build it"); nothing is deployed or submitted, and every cluster action needs the user's word.
+The plan was written on the user's "Yes, write
 it", after my review of `docs/minimal_rl_accuracy_efficiency_workplan_20261128.md` (another session's workplan
 for stage C; that file stays in the worktree as it is). The review's verdict was "not as written": the workplan's
 baseline is right, but its step potential, its contrastive loss with harm pairs, its eight-fold preservation
@@ -578,3 +581,25 @@ Reading (mine):
    it (the sampled calls of the own tool, off in arm S). In both builds what is selected for training is read from
    returns and execution status alone; this build reads the scorer's flag in the stop rule and in report counts,
    where V2 would read a return threshold. One base has to be chosen; that is the user's decision.
+
+## 14. The base the user chose (2026-11-29)
+
+Asked which build the cell of stage C1 should be prepared on (this plan's, the other session's, or a merge), the
+user answered "Other session's build".
+
+- **The cell is prepared on that build.** Branch `claude/minimal-rl-c1-cell-20261129` (worktree
+  `.claude/worktrees/c1-cell-20261129`) is the other session's branch at c450174 plus what a cell needs to run:
+  the job scripts, two smokes, a tool that takes stage B's own evaluation of its adapter as a run's baseline, the
+  tests, and one path corrected in two configs. Its record is `research/hpc/minimal_rl_20261128/README.md` on that
+  branch. Nothing is deployed.
+- **This plan's build is not the base.** It stays on this branch (be4c4c8), off by default. Nothing of it was
+  ported: the worse-branch term, the stop rule and the read-outs of section 12 are not in the cell. What the cell
+  keeps of this plan's readings is a line of its status reader and README: the sampled episodes of the cases the
+  starting adapter repairs (section 2.1's series, as "episodes repaired"), named as the line to watch in every
+  iteration.
+- **D2 to D7 no longer decide stage C1.** What is open there is in section 9 of the cell's README: the iteration
+  of stage B the two runs from it start from, whether the control runs, the seed of the first arm, whether the
+  deterrence arm runs, and the fifth arm's `min_gain` of 0.02.
+- **The two branches still do not merge** (reading 5 of section 13). Before the other session's build can go into
+  this branch, be4c4c8's changes to the update, the rows, the forks, the scoring and the driver have to be taken
+  out or reconciled with it. Not done; the user's decision.
