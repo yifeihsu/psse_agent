@@ -332,6 +332,9 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual((found["training_cases"], found["cases_drawn_for_the_first_iteration"], found["episodes_per_iteration"],
                               found["development_cases"]), (1, 1, 2, 1))
             self.assertEqual((found["kl_reference"], found["run_is_at"]), (str(adapter), {"iteration": 0, "phase": "rollout"}))
+            # A config that names another reference: the check names the one the update reads, not the start.
+            named = rl_train.check(_config(folder, **{**settings, "kl_reference_adapter": str(root / "reference_lora")}))
+            self.assertEqual((named["initial_adapter"], named["kl_reference"]), (str(adapter), str(root / "reference_lora")))
             self.assertFalse((root / "run").exists())  # nothing was written
             # What a run would trip over: no weights, a case in both suites, a case the reference does not know.
             (adapter / "adapter_model.safetensors").unlink()

@@ -1539,7 +1539,9 @@ def check(config: MinimalRLConfig) -> dict[str, Any]:
         "ok": not problems, "problems": problems,
         "training_cases": len(training), "cases_drawn_for_the_first_iteration": len(drawn),
         "episodes_per_iteration": len(drawn) * int(config.samples_per_root), "development_cases": len(development),
-        "initial_adapter": str(adapter), "kl_reference": config.initial_adapter if config.update_settings(0).beta_kl > 0.0 else None,
+        "initial_adapter": str(adapter),
+        # The reference the update reads: ``kl_reference_adapter`` when the config names one, else the start.
+        "kl_reference": (config.kl_reference_adapter or config.initial_adapter) if config.update_settings(0).beta_kl > 0.0 else None,
         "environment": environment_record(config), "prompt_limits": apply_prompt_limits(config),
         "run_is_at": {"iteration": manifest.iteration, "phase": manifest.phase},
         "evaluate_every": int(config.evaluate_every),
