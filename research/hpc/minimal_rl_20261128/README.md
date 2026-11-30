@@ -443,8 +443,8 @@ adapter and the sampling seeds are those of stage B's first iteration.
 which is `mrc-c1_deterrence_smoke`, job 25154254, from the source at 64c23b8: two small iterations of the
 deterrence arm in one job with a four-hour limit. It is the first run of the cell to start from stage B's
 adapter, with the supervised adapter as the KL reference, and the first to read the pool the training pass made.
-Section 5 says what it is read for. The two runs from stage B (`c1-stageb`, `c1-deterrence`) wait for its
-reading and for the user's word.
+Section 5 says what it is read for. It started within a minute, on gr101. The two runs from stage B
+(`c1-stageb`, `c1-deterrence`) wait for its reading and for the user's word.
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
