@@ -2,9 +2,10 @@
 
 **Status: RUNNING since 2026-11-30, 02:53 UTC, on the user's word: the first-arm run `mrc-c1_from_sft` to nine
 iterations (ten links, jobs 25135796 to 25135805). The training pass of stage B's adapter (`mrc-train-pass`,
-jobs 25135862 to 25135866) is COMPLETE since 2026-11-30, 05:05 UTC: the runs from stage B have what they read,
-and none of them is submitted. The source on the cluster is at 64c23b8 (redeployed 2026-11-30 with stage B's
-seed in the first arm). The control is left unsubmitted for now** (section 10). The first smoke
+jobs 25135862 to 25135866) is COMPLETE since 2026-11-30, 05:05 UTC: the runs from stage B have what they read.
+The deterrence smoke (`mrc-c1_deterrence_smoke`, job 25154254) is SUBMITTED since 2026-11-30, 06:00 UTC, on the
+user's word; the two runs from stage B are not submitted. The source on the cluster is at 64c23b8 (redeployed
+2026-11-30 with stage B's seed in the first arm). The control is left unsubmitted for now** (section 10). The first smoke
 (job 25123218) ran to its end on 2026-11-30 and shows every point section 5 lists for it.
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
@@ -437,6 +438,13 @@ adapter and the sampling seeds are those of stage B's first iteration.
   unrepaired case. One forced step repairs 14 of the 20 unrepaired greedy episodes. By tool: `finish` 11, `undo`
   6, `inspect` 5, `correct_parameters` 3, `correct_topology` 3. Margins run from 0.11 to 1.51 with a median of
   0.98. Every forced prefix is canonical (387 of 387).
+
+**Submitted 2026-11-30, 06:00 UTC, on the user's word ("Yes, submit it")**: `submit_cell.sh deterrence-smoke`,
+which is `mrc-c1_deterrence_smoke`, job 25154254, from the source at 64c23b8: two small iterations of the
+deterrence arm in one job with a four-hour limit. It is the first run of the cell to start from stage B's
+adapter, with the supervised adapter as the KL reference, and the first to read the pool the training pass made.
+Section 5 says what it is read for. The two runs from stage B (`c1-stageb`, `c1-deterrence`) wait for its
+reading and for the user's word.
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
