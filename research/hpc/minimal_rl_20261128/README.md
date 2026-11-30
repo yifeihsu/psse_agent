@@ -1,12 +1,13 @@
 # Minimal RL Streamlined Stage C Cell (`minimal_rl_20261128`)
 
-**Status: RUNNING since 2026-11-30, 02:53 UTC, on the user's word: the first-arm run `mrc-c1_from_sft` to nine
-iterations (ten links, jobs 25135796 to 25135805). The training pass of stage B's adapter (`mrc-train-pass`,
-jobs 25135862 to 25135866) is COMPLETE since 2026-11-30, 05:05 UTC: the runs from stage B have what they read.
-The deterrence smoke (`mrc-c1_deterrence_smoke`, job 25154254) is SUBMITTED since 2026-11-30, 06:00 UTC, on the
-user's word; the two runs from stage B are not submitted. The source on the cluster is at 64c23b8 (redeployed
-2026-11-30 with stage B's seed in the first arm). The control is left unsubmitted for now** (section 10). The first smoke
-(job 25123218) ran to its end on 2026-11-30 and shows every point section 5 lists for it.
+**Status: THREE RUNS RUNNING, each to nine iterations in a chain of ten links, on the user's word: the first-arm
+run `mrc-c1_from_sft` since 2026-11-30, 02:53 UTC (jobs 25135796 to 25135805), and since 08:38 UTC the two runs
+from stage B's adapter, `mrc-c1_from_stageb` (jobs 25169978 to 25169987) and `mrc-c1_deterrence` (jobs 25170072
+to 25170087). The training pass of stage B's adapter (`mrc-train-pass`, jobs 25135862 to 25135866) is COMPLETE
+since 05:05 UTC, and the deterrence smoke (`mrc-c1_deterrence_smoke`, job 25154254) since 08:31 UTC. The source
+on the cluster is at 64c23b8 (redeployed 2026-11-30 with stage B's seed in the first arm). The control is left
+unsubmitted for now** (section 10). Both smokes (jobs 25123218 and 25154254) ran to their end and show every point
+section 5 lists for them.
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -139,7 +140,7 @@ Estimates from the card time stages A and B took (GPU samples of their jobs), ex
 | `c1_from_sft`, `c1_from_stageb`, `c1_deterrence`: nine iterations each | about 55 to 75: stage B (about 8.5 an iteration) less the forks not made (stage B's forks took 2.0 to 3.5 an iteration) |
 | The training pass of stage B's adapter (2,093 cases), measured (jobs 25135862 to 25135866) | 8.1 on four H200s with two workers each: 13.9 s of card time a case. The estimate was about 10 on such cards (the supervised model's pass took 17.2 hours of episode time, 29.6 s a case, and stage B's adapter takes about a sixth more actions an episode); the workplan's was 6 to 9 |
 | The first smoke, measured (job 25123218) | 1.6: 30 minutes before a preemption and 67 after |
-| The deterrence smoke | about 1 to 2 |
+| The deterrence smoke, measured (job 25154254) | 2.5 in one stint on an RTX PRO 6000 Blackwell (the estimate was 1 to 2) |
 
 The workplan counts the skip of cases no branch can beat as about 60% of the fork time. On stage B's stored fork
 records the states that skip covers took 28% to 63% of the branch time, by iteration (measured 2026-11-28).
@@ -147,6 +148,12 @@ records the states that skip covers took 28% to 63% of the branch time, by itera
 The first smoke ran at stage B's speed, so the estimates stand: 13.3 and 15.0 s a branch (stage B: 14.6 to 18.6
 by iteration) and 14.5 and 16.1 s a row of an update (stage B's four updates that no preemption cut: 14.9 to
 17.5). A forked state had 4.6 branches (stage B: 5.9 to 7.0), and one of the four drawn cases was not forked.
+
+**The deterrence arm forks every case**, and its smoke shows the count: about six branches a state, 186 and 198
+branches for six cases (17 to 18 s a branch on the Blackwell card). At a run's 32 cases that is about 1,000
+branches an iteration, stage B's count (1,004 in its first iteration), against the 558 of the first arm's first
+iteration, which skips the cases no branch can beat. That is about one card-hour an iteration more than such an
+arm, 7 to 10 over nine iterations, which puts `c1_deterrence` at the top of its row above or somewhat over it.
 
 `submit_cell.sh` counts 8 hours an iteration for the control and 10 for the other runs when it sets the links of a
 chain (11 hours of each 12-hour link, plus one spare): 8 links for `control 9`, 10 for the others. A link leaves at
@@ -205,11 +212,16 @@ once when the target is reached.
 
 Not checked:
 
-- **On the real model, only the first smoke has run** (section 10): the first arm's settings at the size of four
-  cases and five optimizer steps. Still run with stand-ins and tiny models alone: the dual clip taking a token
-  out (it took none), the cap binding on a taught call (the report keeps no count of it), the deterrence rows,
-  the start from stage B with another adapter as the KL reference, and a batch of full size (eight steps of four
-  groups each).
+- **On the real model, the two smokes have run and the first arm's first update** (section 10). Still run with
+  stand-ins and tiny models alone: the dual clip taking a token out (it took none in any of the eleven steps so
+  far), the cap binding on a taught call (the report keeps no count of it), and a batch of full size (eight
+  steps of four groups each; the first arm's second update is the first). The deterrence smoke showed the
+  deterrence rows and the start from stage B with another adapter as the KL reference.
+- **The opening record of a run's log named the starting adapter as `kl_reference`, whatever
+  `kl_reference_adapter` says** (the record of the input checks, `research/minimal_env/rl_train.py`). In the
+  logs of the runs from stage B that line is wrong: the update reads the config's reference, and its report
+  names it (section 10, the deterrence smoke). The record is corrected on this branch after 64c23b8; the source
+  on the cluster does not move under a queued chain, so the logs of this cell keep the old line.
 - The cluster could not be reached while the cell was prepared. Both points left open then were read at the
   deploy (section 10): stage B's `iteration_005` holds its adapter, `evaluation.json` and 300 episodes, and
   stage B's third evaluation is in.
@@ -226,12 +238,13 @@ Settled by the user on 2026-11-30:
    the pass and for the adopted evaluation: the pass skips a case whose episode file is there, whichever adapter
    wrote it (section 10, the reviewer's comment).
 3. **The control is left unsubmitted for now** (about 35 to 65 card-hours).
+4. **Both runs from stage B run, the deterrence arm too** ("Submit the jobs once the smoke finished."): its
+   smoke showed deterrence rows in both updates (section 10).
 
 Open, all the user's:
 
 1. Whether the control runs later.
-2. Whether the deterrence arm runs, after its smoke shows how many rows it has.
-3. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
+2. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
 
 ## 10. Cluster record
 
@@ -489,6 +502,110 @@ the same 32 cases from the same adapter under the same seeds, so the two stand s
 
 The deterrence smoke at that read (06:37 UTC, 36 minutes in, on gr101 with two workers): it started from stage
 B's adapter, solved 6 of its 8 development cases before any update, and is in its first rollout.
+
+**The deterrence smoke, read 2026-11-30, 08:33 UTC: complete, and every point of section 5 holds.** Job 25154254
+took 2.5 card-hours in one stint on an RTX PRO 6000 Blackwell of 96 GB (gr101, 06:00 to 08:31 UTC) with two
+workers. No preemption, no traceback, and the job left with its completion marker.
+
+| | Iteration 0 | Iteration 1 |
+| --- | --- | --- |
+| Sampled episodes | 12 in 6 groups | 12 in 6 groups |
+| Sampled episodes repaired: of the 2 cases the starting adapter leaves unrepaired; of the 4 it repairs | 0 of 4; 7 of 8 | 2 of 4; 5 of 8 |
+| Groups whose samples differ in reward | 5 | 6 |
+| Cases forked (this arm skips none) | 6 of 6 | 6 of 6 |
+| Forked states, branches | 31, 186 | 34, 198 |
+| Unrepaired greedy episodes that one forced step repairs | 2 of 2 | 1 of 1 |
+| Fork rows in the update, of the branches kept | 5 of 5 (`finish` 3, `inspect` 1, `undo` 1) | 4 of 4 (`finish` 3, `undo` 1) |
+| Harmful branches (at least 0.25 below a greedy return of at least 0.5), all in 4 of the 6 cases | 48 | 33 |
+| By tool | `finish` 38, `correct_topology` 3, `correct_parameters` 3, `inspect` 2, `correct_measurements` 1, `undo` 1 | `finish` 30, `correct_parameters` 1, `correct_measurements` 1, `undo` 1 |
+| How far below the greedy return: least, median, most | 0.50, 1.46, 1.75 | 0.48, 0.99, 1.76 |
+| Left out, below the probability 0.05 | 41 | 27 |
+| **Deterrence rows in the update** | **7** (`finish` 5, `correct_parameters` 2) | **6** (`finish` 5, `undo` 1) |
+| The model's probability of a deterred call | 0.055 to 0.386 | 0.069 to 0.144 |
+| Rows: sampled with an advantage, preservation, fork, deterrence | 44, 6, 5, 7 | 73, 0, 4, 6 |
+| Optimizer steps (rows a step) | 1 (62), new optimizer | 4 (29, 28, 17, 9), optimizer carried from step 1 to 5 |
+| Policy loss by step | 0.0011 | 0.169, 0.125, 0.0008, 0.066 |
+| Supervised loss by step (the fork and the deterrence rows) | 0.163 | 0.198, 0.084, 0.0088, 0.0025 |
+| KL to the supervised model by step | 0.275 | 0.277, 0.439, 0.411, 0.275 |
+| Gradient norm by step | 1.84 | 2.83, 1.79, 0.90, 1.19 |
+| Tokens the dual clip took out of the gradient | 0 | 0 in each step |
+| First step against the sampled log-probabilities: mean distance (limit 0.2), largest, tokens beyond the clip range | 0.0013, 0.12, 0 of 919 | 0.0020, 0.23, 1 of 437 |
+| Integrity checks | ok, no failure, no warning | ok, no failure, no warning |
+| Update | 14.6 minutes, 14.1 s a row | 21.8 minutes, 15.7 s a row |
+| Forks, the workers' summed time | 0.93 h, 18.1 s a branch | 0.94 h, 17.1 s a branch |
+| The 8 development cases, solved (before any update: 6) | 6, none gained or lost | 6, none gained or lost |
+
+Against section 5:
+
+- **The start is stage B's adapter and the KL reference is the supervised adapter.** The baseline, the first
+  rollout and the first update name `minimal_rl_20261122/out/forks/iteration_005/adapter`, and both update
+  reports name `minimal_sft_20261115/out/pass_base/training/lora` as the KL reference. The model shows it too:
+  the KL of the very first step is 0.275, where a run whose reference is its own start has exactly zero (the
+  first smoke, the first arm). **One line of the log says otherwise**: the opening record of the input checks
+  prints the starting adapter as `kl_reference`. That record took `initial_adapter` whatever
+  `kl_reference_adapter` says; the update takes the config's reference (section 9).
+- **Deterrence rows: 7 of 48 harmful branches in the first update and 6 of 33 in the second** pass the gate (15%
+  and 18%). No candidate lacked its stored observation, failed to render or was over the input limit. Every
+  branch at or above the probability 0.05 became a row, so no state had two of them.
+- **`deterrence_selected.json` is beside each update report**, written before the first optimizer step (5.0 and
+  3.9 minutes into the update phase, after the pass that reads each candidate's probability), and holds the 7
+  and the 6 branches with their probabilities. **The integrity checks pass** in both updates: every row once (62
+  of 62, 83 of 83), finite losses and gradient norms, no provenance mismatch.
+- One step, then four with the optimizer carried, as in the first smoke. The dual clip took no token out: the
+  largest distance from the sampler was 0.50 in the logarithm, and it acts from log 3 = 1.10.
+
+What the 13 deterrence rows are:
+
+- **9 are `finish` with `unresolved`**, 8 of them at the last state of a greedy episode that ends repaired and
+  declared resolved. There the call costs 0.5, and the model gives it a probability of 0.055 to 0.144. This is
+  the weakness stage B's adapter showed on the training pass: 66 repaired cases declared unresolved, against 1
+  under the supervised model.
+- The other four end 1.3 to 1.5 below the greedy return: `finish` with `resolved` one step before the greedy
+  episode's end (probability 0.39), two `correct_parameters` calls (0.056 and 0.197) and one `undo` to version 0
+  (0.072).
+
+What the smoke shows beyond section 5:
+
+- **In the runs from stage B the KL term pulls from the first step.** The reference is the supervised model and
+  the start is 41 optimizer steps away from it, so the term is 0.275 before the adapter has moved (stage B's
+  next update from that adapter recorded 0.15 to 0.24 a step, on its own rows). In the first arm the term is
+  zero at the start.
+- **The size of the arm at a run's draw**, from the smoke's rates (two iterations of six cases, so a rough
+  count). The harmful branches come from the cases whose greedy episode ends repaired and declared: 12 and 8 a
+  case here, and 1.75 and 1.5 rows a case. A run draws 12 cases the adapter repairs, which gives about 100 to
+  145 harmful branches and about 18 to 21 deterrence rows an iteration, beside about 28 fork rows and 350
+  sampled rows.
+- **Memory**: 66,990 MiB at the peak with two workers. The cost of forking every case is in section 6.
+
+What the smoke does not show:
+
+- **A score.** Six of eight before and after both updates says nothing about the arm.
+- **Whether deterring `finish` with `unresolved` on repaired states also changes what the model declares on
+  unrepaired ones.** The run's evaluations show it: the false claims (51 at the baseline of 213) beside the
+  cases repaired and declared.
+
+**Submitted 2026-11-30, 08:38 UTC, on the user's word ("Submit the jobs once the smoke finished.")**, from the
+source at 64c23b8, after the reading above (clean, with deterrence rows in both updates) and with the first-arm
+run going on:
+
+| Command | Jobs |
+| --- | --- |
+| `submit_cell.sh c1-stageb 9` | `mrc-c1_from_stageb`, from iteration 0 to 9: ten links, jobs 25169978 to 25169987, each after the one before it |
+| `submit_cell.sh c1-deterrence 9` | `mrc-c1_deterrence`, from iteration 0 to 9: ten links, jobs 25170072, 25170074, 25170076 to 25170080, 25170084, 25170086 and 25170087, each after the one before it |
+
+Read at 08:46 UTC: both first links started within three minutes of their submission, each on an RTX PRO 6000
+Blackwell with two workers (gr102 at 08:39:47, gr101 at 08:41:07). The input checks passed in both. Each drew 32
+cases for its first iteration (256 episodes) from the pool the training pass made (346 unrepaired and 1,747
+repaired cases). **Each took stage B's evaluation as its baseline in about 20 seconds, with nothing evaluated a
+second time**: 213 of the 247 development cases a truth-built sequence repairs, from `out/eval_dev300_stageb`
+(section 2). The first rollouts began at 08:45 UTC.
+
+**The first-arm run at that read: two preemptions since its first update, no failure.** The job was cut at
+06:42 UTC on gh112, 3.6 minutes into iteration 1's rollout, and at 08:26 UTC on gh102 (an H200), 1 hour 37
+minutes into it. Slurm requeued it both times, and it went on at 06:47 and at 08:32 UTC, the second time on an
+RTX PRO 6000 Blackwell (gr104). The rollout goes on from what is written: the 32 groups are sampled, and the
+forks continue (10 forked cases written at 08:33 UTC). No traceback. Its second update, the first batch of eight
+steps, is still to come.
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
