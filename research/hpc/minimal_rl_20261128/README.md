@@ -12,9 +12,11 @@ section 5 lists for them.
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
 Stage B had 208 at 17 steps and 213 at its best (41 steps); one pass does not separate this run from either
-(section 10). Its three updates passed their integrity checks. The two runs from stage B have taken their first
-optimizer step, on 1,067 and 1,082 rows and through every integrity check (read 19:47 UTC), and are sampling their
-second iteration.
+(section 10). Its three updates passed their integrity checks, and its fourth rollout (closed 21:01 UTC) repairs
+154 of 256 sampled episodes and 89 of 96 on the line to watch, where stage B's read 154 and 90. The two runs from
+stage B have taken their first optimizer step, on 1,067 and 1,082 rows and through every integrity check (read
+19:47 UTC), and are in their second iteration. The first two links to reach their 12 hours (20:32 and 20:40 UTC)
+were followed by the next link 7 minutes and 38 seconds later, and both runs went on from their saved files.
 
 
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
@@ -183,8 +185,11 @@ on the user's word. The first arm is inside its row: 15.0 card-hours for three i
 
 **A link that reaches its 12 hours is followed by a new job, which waits in the queue like any other.** In stage
 B's chain the one link that reached its limit (job 24672336, 2026-11-29, 15:03 UTC) was followed 4 hours 51
-minutes later. The first such ends of this cell are at 20:32 UTC (`c1_from_sft`, job 25135796) and 20:40 UTC
-(`c1_deterrence`, job 25170072) on 2026-11-30.
+minutes later. This cell's first two were followed 7 minutes 10 seconds and 38 seconds later (2026-11-30:
+`c1_from_sft`, job 25135796 at 20:32 UTC, and `c1_deterrence`, job 25170072 at 20:40 UTC). Beyond the wait, a
+handover costs the work in hand at the limit and six to seven minutes of start-up: 24.8 minutes passed between
+the last fork case the old link wrote and the first the new one wrote, and 16.4 minutes between two sampled
+groups (section 10).
 
 ## 7. How a result is read
 
@@ -978,6 +983,83 @@ rollout from its case files, an update from its checkpoint. It is a new job and 
 A link that starts while the one before it is still closing would leave at once (the stage's check counts the
 running and the completing jobs of its name); no log of this cell or of stage B shows that. Nine links wait
 behind each running job, no traceback, and the preemptions stand at 2, 1 and 0. The control is not submitted.
+
+**The first two link ends, read 2026-11-30, 21:06 UTC: the next link of each chain started within minutes and
+went on from the saved files.** Neither new link left at once, and no log has a traceback.
+
+| | `c1_from_sft` | `c1_deterrence` |
+| --- | --- | --- |
+| The link that reached its 12 hours | job 25135796 on gr104, at 20:32:05 UTC (its third stint, after two preemptions) | job 25170072 on gr101, at 20:40:37 UTC |
+| Where the run was | iteration 3, forks: 22 of 32 cases written | iteration 1, sampling: 22 of 32 groups written |
+| The next link | job 25135797 on gr106, a card of the same type, from 20:39:15 UTC | job 25170074 on gr101, from 20:41:15 UTC |
+| Wait in the queue | 7 minutes 10 seconds | 38 seconds |
+| From the job's start to the card at work | about 7 minutes | about 6 minutes |
+| The old link's last file and the new link's first | 20:29:20 and 20:54:09 UTC: 24.8 minutes | 20:37:08 and 20:53:31 UTC: 16.4 minutes (3.6 between groups at the median) |
+| What the new link did | found the 32 sampled groups (the rollout call took 14 s and sampled none), finished the forks at 21:00:32 UTC and began the update at 21:01:52 UTC | went on sampling: 28 groups at 21:13 UTC |
+
+- **The risk named above did not occur**: neither new link found a job of its name still running or closing.
+- **What a handover costs beyond the wait**: the work in hand when the limit came (the fork cases or the groups
+  the two workers were in) and the start-up, about ten minutes together in both runs.
+- Eight, nine and eight links now wait behind the running jobs of `c1_from_sft`, `c1_from_stageb` and
+  `c1_deterrence`, each on its dependency.
+
+**The first arm's fourth rollout is closed (21:01 UTC), and it reads as stage B's did on the same cases.** The
+adapter after 17 optimizer steps sampled it, and the run's own summary gives the numbers read from the group files
+above. The run's four rollouts, with stage B's same iterations in brackets (one draw of 32 cases in both):
+
+| | Iteration 0 | Iteration 1 | Iteration 2 | Iteration 3 |
+| --- | ---: | ---: | ---: | ---: |
+| Sampled episodes repaired, of 256 | 102 (99) | 96 (96) | 140 (140) | 154 (154) |
+| Repaired and declared resolved | 102 (99) | 96 (96) | 139 (136) | 151 (144) |
+| False resolved | 85 (90) | 109 (113) | 61 (56) | 37 (37) |
+| Declared unresolved | 56 (52) | 48 (41) | 52 (61) | 68 (75) |
+| Out of budget | 13 (15) | 3 (6) | 4 (3) | 0 (0) |
+| Episodes with a damaged healthy object | 48 (50) | 58 (63) | 44 (46) | 50 (43) |
+| Tool errors | 296 (314) | 159 (189) | 141 (142) | 127 (153) |
+| Mean actions | 5.41 (5.45) | 4.84 (4.98) | 5.25 (5.18) | 5.59 (5.68) |
+| Groups with reward spread, of 32 | 21 (21) | 26 (25) | 27 (28) | 31 (31) |
+| The line to watch: repaired of 96 on the cases the supervised model repairs | 90 (90) | 87 (85) | 85 (91) | 89 (90) |
+| Repaired of 160 on the cases it leaves unrepaired | 12 (9) | 9 (11) | 55 (49) | 65 (64) |
+| Greedy episodes repaired, of 32 | 12 (12) | 11 (12) | 19 (17) | 23 (22) |
+| Unrepaired greedy episodes that one forced step repairs | 14 of 20 (14 of 20) | 18 of 21 (17 of 20) | 10 of 13 (12 of 15) | 5 of 9 (7 of 10) |
+| Cases not forked, as no branch can beat them (stage B forks every case) | 12 | 11 | 19 | 23 |
+| Branches run | 558 (852) | 582 (823) | 396 (905) | 282 (1,046) |
+| Forks, the workers' summed time in hours | 2.03 (4.32) | 2.41 (4.02) | 2.34 (4.83) | 1.72 (5.75) |
+| Branches kept to teach | 28 (27) | 33 (29) | 17 (23) | 9 (14) |
+| Kept branches that repair an unrepaired case | 15 (14) | 18 (17) | 11 (12) | 5 (7) |
+| Rows of the update | 436 (429) | 458 (467) | 506 (530) | not begun (775) |
+
+- **The line to watch is back at 89 of 96** after 85, with a repaired sample in each of the 12 cases. Stage B's
+  four rollouts read 90, 85, 91 and 90, so neither run shows a fall here yet; stage B's came in iterations 6 to 8
+  (81, 63, 75).
+- **False claims fall as stage B's did** (85, 109, 61, 37 of 256), and the handoffs rise (56 to 68; stage B 52
+  to 75). This run hands off 3 of its 154 repaired episodes as unresolved, stage B 10 of its 154.
+- **Episodes get longer**: 5.59 actions after 4.84 and 5.25 (stage B's same rollout: 5.68, and 5.82 to 7.64 in
+  iterations 5 to 8). This is the second number to watch.
+- **The forks shrink as the adapter repairs more.** 23 of the 32 greedy episodes are repaired and not forked, so
+  the run makes 282 branches in 1.72 hours of the workers' time, 27% of stage B's branches and 30% of its time.
+  It keeps 9 branches (stage B 14): `finish` 4, `correct_parameters` 2, `undo` 2, `inspect` 1; five of them repair
+  an unrepaired case.
+- **The update of this iteration will be larger than the three before it**: 31 of the 32 groups have reward spread
+  and the 256 episodes hold 1,431 stored steps. Stage B's update of the same iteration held 775 rows.
+
+**The first arm's new link was preempted 31 minutes after its start (21:10:04 UTC), eight minutes into the fourth
+update** (the cluster lets a job be preempted after its first 30 minutes). The job is requeued under its id
+(25135797) and waits for a card. The update had written no checkpoint, so it begins again at its first row; the
+32 groups, the fork records and the advantages are on disk. This is the run's third preemption, and the two
+before it were followed 4 and 5 minutes later.
+
+**Where the three runs stand (21:13 UTC).**
+
+| Run | At | Its link |
+| --- | --- | --- |
+| `c1_from_sft` (job 25135797) | iteration 3: the update is to begin again; 17 optimizer steps taken | preempted at 21:10 UTC on gr106, requeued, waiting for a card |
+| `c1_from_stageb` (job 25169978, gr103) | iteration 1: forks, 4 of 32 cases; sampled by 20:46 UTC | reaches its 12 hours at 00:50 UTC on 2026-12-01 |
+| `c1_deterrence` (job 25170074, gr101) | iteration 1: sampling, 28 of 32 groups | reaches its 12 hours at 08:41 UTC on 2026-12-01 |
+
+The first arm's next evaluation follows iteration 5 (41 optimizer steps; stage B there: 213 of 247), and the two
+runs from stage B evaluate first after their iteration 2. No traceback in any log; the preemptions stand at 3, 1
+and 0. The control is not submitted.
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
