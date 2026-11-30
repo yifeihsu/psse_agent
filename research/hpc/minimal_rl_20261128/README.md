@@ -16,7 +16,11 @@ Stage B had 208 at 17 steps and 213 at its best (41 steps); one pass does not se
 154 of 256 sampled episodes and 89 of 96 on the line to watch, where stage B's read 154 and 90. The two runs from
 stage B have taken their first optimizer step, on 1,067 and 1,082 rows and through every integrity check (read
 19:47 UTC), and are in their second iteration. The first two links to reach their 12 hours (20:32 and 20:40 UTC)
-were followed by the next link 7 minutes and 38 seconds later, and both runs went on from their saved files.
+were followed by the next link 7 minutes and 38 seconds later, and both runs went on from their saved files. All
+three links were then preempted between 21:10 and 21:20 UTC and are running again. The second rollout of the two
+runs from stage B, the first after their one optimizer step, reads 79 and 80 of 96 on the line to watch after 87
+(closed 22:50 UTC); the adapter's greedy episodes still repair all twelve of those cases, and the missing
+episodes sit in two of them (section 10).
 
 
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
@@ -205,7 +209,9 @@ groups (section 10).
 - **The line to watch in every iteration**: `focus, cases repaired by the starting adapter: ... episodes repaired
   X of 96`. In stage B it read 91, 81, 63 and 75 of 96 in iterations 5 to 8 (sampled by the adapters after 33,
   41, 49 and 57 steps); the evaluation after 65 steps then came out five below the one after 41. This cell has
-  no rule that stops a run on it.
+  no rule that stops a run on it. Its scale is each run's own: the first arm's twelve cases are ones the
+  supervised model repairs, and its line starts at 90; those of the two runs from stage B are ones stage B's
+  adapter repairs, and theirs starts at 87 (79 and 80 after their first step; section 10).
 - Mean actions an episode and the solver calls of an evaluation (`status_cell.sh` prints both).
 
 ## 8. Local checks
@@ -1065,6 +1071,103 @@ above. The run's four rollouts, with stage B's same iterations in brackets (one 
 The first arm's next evaluation follows iteration 5 (41 optimizer steps; stage B there: 213 of 247), and the two
 runs from stage B evaluate first after their iteration 2. No traceback in any log; the preemptions stand at 3, 2
 and 0. The control is not submitted.
+
+**A third preemption followed at 21:20 UTC, and all three links are back on a card (read 2026-11-30, 22:55
+UTC).**
+
+- **`c1_deterrence`** (job 25170074) was preempted at 21:19:58 UTC on gr101, 38 minutes 43 seconds after its
+  start, in the sampling of iteration 1 with 31 of 32 groups written. It started again at 21:23:38 UTC on gr103,
+  3 minutes 40 seconds later, wrote the last group by 21:32:46 UTC and began the forks at 21:40 UTC. It is the
+  run's first preemption.
+- **`c1_from_stageb`** (job 25169978) started again at 21:35:48 UTC on gh132, an H200, 19 minutes 51 seconds
+  after its preemption; the three runs' other five preemptions were each followed within about five minutes. It
+  went on from the 4 fork cases written and wrote the other 28 from 21:40 to 22:49 UTC.
+- The three preemptions came within ten minutes of each other (21:10:04, 21:15:57 and 21:19:58 UTC, on gr106,
+  gr103 and gr101). Two of the three links had started 31 and 39 minutes before, just past the 30 minutes in
+  which the cluster does not preempt a job. The counts stand at 3, 2 and 1, and no log has a traceback.
+
+**The second rollout of `c1_from_stageb` closed at 22:50 UTC with the line to watch at 79 of 96, after 87;
+`c1_deterrence` reads 80 on the same twelve cases, and the greedy episodes still repair all twelve (read
+2026-11-30, 22:55 to 23:06 UTC).** It is the first rollout after each run's one-step first update. The two runs
+draw the same 32 cases with the same episode seeds. `c1_deterrence` is in its forks, so its column is tallied from
+its group files; the same tally gives the other run's summary to the last number. The read was prompted by this
+session's watch on the line, whose floor of 80 came from the first arm; nothing was changed on the cluster.
+
+| | Iteration 0, both runs (the starting adapter samples) | `c1_from_stageb`, iteration 1 | `c1_deterrence`, iteration 1 |
+| --- | ---: | ---: | ---: |
+| Sampled episodes repaired, of 256 | 125 | 115 | 113 |
+| Repaired and declared resolved | 105 | 98 | 95 |
+| False resolved | 38 | 62 | 71 |
+| Declared unresolved (of them repaired) | 108 (20) | 96 (17) | 89 (17) |
+| Out of budget | 5 | 0 | 1 |
+| Episodes with a damaged healthy object | 85 | 72 | 76 |
+| Tool errors | 189 | 97 | 101 |
+| Mean actions | 6.48 | 6.42 | 6.43 |
+| Episodes with an `undo` (its calls) | 150 (180) | 160 (203) | 164 (200) |
+| **The line to watch: repaired of 96 on the cases stage B's adapter repairs** | **87** | **79** | **80** |
+| Of those 96: false resolved; with a damaged healthy object | 4; 4 | 6; 13 | 6; 14 |
+| Of those 96: declared unresolved (of them repaired) | 19 (14) | 22 (11) | 20 (10) |
+| Of those 96: mean actions; episodes with an `undo` | 5.40; 49 | 5.67; 42 | 5.79; 45 |
+| Repaired of 160 on the cases it leaves unrepaired | 38 | 36 | 33 |
+| Of those 160: false resolved; tool errors; mean actions | 34; 176; 7.13 | 56; 84; 6.87 | 65; 85; 6.82 |
+| Greedy episodes repaired: of the 12; of the 20 | 12; 0 | 12; 3 | forks under way, 12 of 32 cases written |
+| Unrepaired greedy episodes that one forced step repairs | 15 of 20 | 14 of 17 | |
+| Cases not forked; branches run; the workers' summed time | 11; 863; 5.44 h (`c1_deterrence`: none; 1,139; 6.74 h) | 14; 641; 2.71 h | |
+| Branches kept to teach (those that repair an unrepaired case) | 32 (17) | 27 (15) | |
+
+- **The greedy episodes are intact.** After its one step the adapter's greedy episode repairs all 12 of these
+  cases, 11 of them declared resolved, and 3 of the 20 cases stage B's adapter leaves unrepaired. An evaluation
+  runs greedy episodes; a sampled episode is a draw around one.
+- **The missing episodes sit in two cases.** `r0_334005ed9ecc` and `r0_6c91f43e190d` are repaired in 3 of 8
+  samples each (in `c1_deterrence` 3 and 5), and the other ten cases give 73 of 80 (72 of 80). The first
+  rollout, sampled by the starting adapter itself, has the same shape with one such case: 4 of 8 in
+  `r0_add2ac227aaf` and 83 of 88 in the other eleven.
+- **What the ten unrepaired episodes of those two cases do** (`c1_from_stageb`):
+  - `r0_334005ed9ecc` has one wrong meter and nothing else. All five repair the meter, and all five also change a
+    healthy line (line 11) and keep the change; four of them take the meter correction back, correct the line and
+    correct the meter again. Three then declare resolved. The greedy episode corrects the meter, takes it back,
+    corrects it again and hands off as unresolved, in the starting adapter's pass and after the step alike.
+  - `r0_6c91f43e190d` has two wrong lines (1 and 13). Three episodes begin with a correction of line 6 or 7,
+    which fails, and never correct the two; one corrects line 1 and then opens a breaker; one corrects both lines
+    and takes the second back. All five declare unresolved. The greedy episode corrects the two lines and
+    finishes, in four actions.
+  - So one of the ten takes back a right correction and leaves it out, the mark of stage B's late iterations,
+    and five keep a wrong line correction.
+- **The other marks of stage B's slide are absent.** Stage B's rollouts after this adapter lengthened to 7.64
+  and 7.48 actions, with 242 and 257 tool errors and 9 and 7 episodes out of budget (its iterations 7 and 8).
+  Here an episode takes 6.42 and 6.43 actions after 6.48, with 97 and 101 tool errors after 189 and 0 and 1
+  episodes out of budget after 5. On the twelve cases, 42 and 45 of the 96 episodes hold an `undo`, after 49.
+- **False claims rise instead**: 62 and 71 of 256 after 38, nearly all of the rise on the cases the adapter
+  leaves unrepaired (56 and 65 of 160 after 34). The same rise followed the one-step first update of the first
+  arm and of stage B, on their shared draw (109 after 85, and 113 after 90), and two updates later it was gone
+  (37 in both). Their line to watch dipped at that rollout too, to 87 and 85 from 90.
+- **The two runs agree.** 200 of the 256 episodes hold the same sampled tokens in both (all 256 in iteration 0);
+  106 are repaired in both, 9 only in `c1_from_stageb` and 7 only in `c1_deterrence`. What separates the two
+  adapters is one optimizer step with 15 deterrence rows among its 1,082.
+- **What this read does not settle.** The twelve cases are another draw than the first rollout's, and the
+  starting adapter never sampled them, so the fall of eight is not split between the draw and the step. The next
+  readings are the rollout of iteration 2, after eight more optimizer steps, and the evaluation after it against
+  stage B's 213 of 247.
+- **The session's watch** now reads these two runs against a floor of 75 (twelve below their start, five below
+  this rollout) and the first arm against 80, as before.
+
+**Where the three runs stand (22:55 UTC).**
+
+| Run | At | Its link reaches its 12 hours |
+| --- | --- | --- |
+| `c1_from_sft` (job 25135797, gr103) | iteration 3: the update, three of its eight steps done (282 of 750 rows); 20 optimizer steps taken | at 09:15 UTC on 2026-12-01 |
+| `c1_from_stageb` (job 25169978, gh132, an H200) | iteration 1: the update, begun at 22:52 UTC; one optimizer step taken | at 09:36 UTC |
+| `c1_deterrence` (job 25170074, gr103) | iteration 1: forks, 12 of 32 cases written since 21:40 UTC; one optimizer step taken | at 09:24 UTC |
+
+- **The first arm's fourth update holds 750 rows** (stage B's same update: 775) and runs at 17 to 18 s a row,
+  against 15.2 and 15.8 s in its last two updates on a card of this type. Its first three steps read a KL to the
+  supervised model of 0.08, 0.12 and 0.08 and cut 7 of their 282 rows to the row bound. At this pace it ends
+  about 01:00 UTC on 2026-12-01.
+- **When the next evaluations may come, if no link waits long** (each is a sum of estimates): the first arm's,
+  after iteration 5, about 16:00 to 17:00 UTC on 2026-12-01; the first of `c1_from_stageb`, after iteration 2,
+  between about 11:30 UTC if it keeps the H200 and 15:00 UTC if not; the first of `c1_deterrence` about
+  19:00 UTC, as it forks every case.
+- Eight, nine and eight links wait behind the three running jobs. The control is not submitted.
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
