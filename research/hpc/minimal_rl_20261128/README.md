@@ -12,8 +12,9 @@ section 5 lists for them.
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
 Stage B had 208 at 17 steps and 213 at its best (41 steps); one pass does not separate this run from either
-(section 10). Its three updates passed their integrity checks. The two runs from stage B are in their first
-update, one optimizer step on 1,067 and 1,082 rows.
+(section 10). Its three updates passed their integrity checks. The two runs from stage B have taken their first
+optimizer step, on 1,067 and 1,082 rows and through every integrity check (read 19:47 UTC), and are sampling their
+second iteration.
 
 
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
@@ -150,7 +151,7 @@ Estimates from the card time stages A and B took (GPU samples of their jobs), ex
 | The first smoke, measured (job 25123218) | 1.6: 30 minutes before a preemption and 67 after |
 | The deterrence smoke, measured (job 25154254) | 2.5 in one stint on an RTX PRO 6000 Blackwell (the estimate was 1 to 2) |
 | `c1_from_sft`, measured: iterations 0 to 2, the third with an evaluation | 3.7 on an H200 (rollout with forks 2.2, update 1.5), 4.8 in three stints (rollout with forks 2.8 on two H200s and a Blackwell card, two preemptions; update 2.0 on the Blackwell card) and 6.5 in one stint on the Blackwell card (rollout with forks 2.7, update 2.3, evaluation 1.6). An update row took 11.5 s on the H200 and 15.2 and 15.8 s on the Blackwell card |
-| `c1_from_stageb` and `c1_deterrence`, measured: the first iteration up to its update, which is not finished | 4.9 and 5.3 for the rollout with forks on Blackwell cards (sampling about 2 in both; `c1_from_stageb` with one preemption). The update is one step on 1,067 and 1,082 rows at 17 s a row, about 5 more: about 10 an iteration before any evaluation |
+| `c1_from_stageb` and `c1_deterrence`, measured: iteration 0, which has no evaluation | 10.2 and 10.6 on Blackwell cards: rollout with forks 4.8 and 5.3 (sampling about 2 in both; `c1_from_stageb` with one preemption), update 5.2 and 5.3 (one step on 1,067 and 1,082 rows, 17.0 s a row) |
 
 The workplan counts the skip of cases no branch can beat as about 60% of the fork time. On stage B's stored fork
 records the states that skip covers took 28% to 63% of the branch time, by iteration (measured 2026-11-28).
@@ -169,14 +170,21 @@ arm, 7 to 10 over nine iterations, which puts `c1_deterrence` at the top of its 
 chain (11 hours of each 12-hour link, plus one spare): 8 links for `control 9`, 10 for the others. A link leaves at
 once when the target is reached.
 
-**The two runs from stage B cost more than the row above says** (read 2026-11-30, 18:14 UTC; section 10). Stage
-B's adapter takes 6.48 actions an episode in sampling, and every one of the 32 groups has reward spread, so an
-update holds about 1,070 rows where the first arm's hold 436 to 506. At about 10 card-hours an iteration and
-three evaluations, nine iterations come to about 95 to 100, not 55 to 75, if the later iterations cost what the
-first does. Stage B's own iterations 6 to 8, sampled from this adapter on, took 11.7 to 14.8 hours each from the
-first sample to the update's report (waits after a preemption included). The ten links hold 120 hours, so these
-two chains may end before their ninth iteration; a run goes on from its manifest with the same command, on the
-user's word. The first arm is inside its row: 15.0 card-hours for three iterations.
+**The two runs from stage B cost more than the estimate in the fourth row says** (read 2026-11-30, 18:14 and
+19:47 UTC; section 10). Stage B's adapter takes 6.48 actions an episode in sampling, and every one of the 32
+groups has reward spread, so an update holds about 1,070 rows where the first arm's hold 436 to 506. The size is
+the adapter's: stage B's own update from this adapter (its iteration 6) held 1,051 rows and took 5.1 hours. At
+10.2 and 10.6 card-hours for the first iteration and three evaluations, nine iterations come to about 95 to
+100, not 55 to 75, if the later iterations cost what the first does. Stage B's own iterations 6 to 8, sampled
+from this adapter on, took 11.7 to 14.8 hours each from the first sample to the update's report (waits after a
+preemption included). The ten links hold 120 hours of running (a preempted link starts its 12 hours again), so
+these two chains may end before their ninth iteration; a run goes on from its manifest with the same command,
+on the user's word. The first arm is inside its row: 15.0 card-hours for three iterations.
+
+**A link that reaches its 12 hours is followed by a new job, which waits in the queue like any other.** In stage
+B's chain the one link that reached its limit (job 24672336, 2026-11-29, 15:03 UTC) was followed 4 hours 51
+minutes later. The first such ends of this cell are at 20:32 UTC (`c1_from_sft`, job 25135796) and 20:40 UTC
+(`c1_deterrence`, job 25170072) on 2026-11-30.
 
 ## 7. How a result is read
 
@@ -235,9 +243,10 @@ Not checked:
   second is the first batch of full size (eight steps of four groups each), and in it the dual clip took tokens
   out for the first time (8, in three of the eight steps; none in the eleven steps before, none in the third
   update's eight). The deterrence smoke showed the deterrence rows and the start from stage B with another
-  adapter as the KL reference. Still run with stand-ins and tiny models alone: the cap binding on a taught call
-  (the report keeps no count of it), and a full batch with deterrence rows (the first update of `c1_deterrence`
-  is one step, with 15 deterrence rows among its 1,082; its second is the first of eight steps).
+  adapter as the KL reference. The first updates of the two runs from stage B have run too: one step each, with
+  15 deterrence rows among the 1,082 of `c1_deterrence`. Still run with stand-ins and tiny models alone: the cap
+  binding on a taught call (the report keeps no count of it), and a batch of eight steps with deterrence rows
+  (the second update of `c1_deterrence` is the first).
 - **An update's later steps clip against log-probabilities another card may have written** (section 10, the
   first arm's second update). The first step of an update clips against its own forward pass; steps two to eight
   clip against what the sampler recorded. Where a preemption moved the run to another card between the sampling
@@ -698,6 +707,8 @@ and 26 tokens beyond the clip range of log 1.2 = 0.18. The update's check on it 
 | `c1_from_sft`, iteration 0 | H200; the same card | 0.0005 | 0.008 | 7 of 22,118 |
 | `c1_from_sft`, iteration 1 | H200; Blackwell | 0.0048 | 0.094 | 26 of 2,314 |
 | `c1_from_sft`, iteration 2 (read 18:14 UTC) | Blackwell; the same card | 0.0008 | 0.008 | 1 of 2,574 |
+| `c1_from_stageb`, iteration 0 (read 19:47 UTC) | Blackwell (gr102); another Blackwell card (gr103) | 0.0020 | 0.011 | 28 of 24,829 |
+| `c1_deterrence`, iteration 0 (read 19:47 UTC) | Blackwell; the same card | 0.0020 | 0.011 | 28 of 24,829 |
 | First smoke, iteration 0 | A100; Blackwell | 0.0064 | 0.060 | 9 of 723 |
 | First smoke, iteration 1 | Blackwell; the same card | 0.0001 | 0.002 | 0 of 151 |
 | Deterrence smoke, iterations 0 and 1 | Blackwell; the same card | 0.0013, 0.0020 | 0.007, 0.010 | 0 of 919, 1 of 437 |
@@ -884,6 +895,89 @@ rows.** Nothing is wrong in either: no traceback, 96% and 97% mean utilization, 
 its next evaluation follows iteration 5 (41 optimizer steps; stage B there: 213 of 247). `c1_from_stageb`
 (gr103) and `c1_deterrence` (gr101) are in the update of iteration 0. Nine links wait behind each running job.
 The control is not submitted.
+
+**The first updates of the two runs from stage B, read 2026-11-30, 19:47 UTC: one optimizer step each, on 1,067
+and 1,082 rows, and every integrity check passed.** The reports were written at 18:50 and 19:17 UTC, and neither
+update was cut. The third column is stage B's own iteration 6, the one it sampled with the same adapter
+(`iteration_005`), on another draw and with eight steps:
+
+| | `c1_from_stageb`, iteration 0 | `c1_deterrence`, iteration 0 | Stage B, iteration 6 |
+| --- | ---: | ---: | ---: |
+| Sampled episodes repaired, of 256 | 125 | 125 | 146 |
+| False resolved; declared unresolved; out of budget | 38; 108; 5 | 38; 108; 5 | 30; 102; 2 |
+| Mean actions | 6.48 | 6.48 | 6.56 |
+| Of the 96 on cases the pool counts as repaired | 87 | 87 | 81 |
+| Of the 160 on cases it counts as unrepaired (cases with a repaired sample, of 20) | 38 (13) | 38 (13) | 65 (18) |
+| Greedy episodes repaired, of 32; unrepaired ones that one forced step repairs | 12; 15 of 20 | 12; 15 of 20 | 20; 9 of 12 |
+| Cases not forked, as no branch can beat them | 11 | none: the arm forks every case | no such skip |
+| Forked states; branches run | 206; 863 | 206; 1,139 | 204; 1,192 |
+| Forks, the workers' summed time | 5.44 h | 6.74 h | 7.07 h |
+| Branches kept to teach (those that repair an unrepaired case) | 32 (17) | 32 (17) | 19 (9) |
+| By tool: `finish`, `undo`, `inspect`, `correct_parameters`, `correct_topology`, `correct_measurements` | 17, 9, 2, 2, 2, 0 | 17, 9, 2, 2, 2, 0 | 7, 8, 1, 0, 3, 0 |
+| Harmful branches; below the probability 0.05; deterrence rows | not used | 93; 78; 15 | none |
+| Rows: sampled with an advantage, preservation, fork, deterrence | 1,035, 0, 32, 0 | 1,035, 0, 32, 15 | 1,032, 0, 19, 0 |
+| Optimizer steps | 1, the optimizer new | 1, the optimizer new | 8 (steps 41 to 49) |
+| Policy loss | 0.089 | 0.089 | 0.019 to 0.161 by step |
+| Supervised loss | 0.209 | 0.211 | 0 to 0.305 by step |
+| KL to the supervised model | 0.222 | 0.225 | 0.149 to 0.239 by step |
+| Gradient norm before clipping | 3.82 | 3.80 | 1.43 to 2.88 by step |
+| Rows cut to the row bound; the largest row norm before it | 8 of 1,067; 300 | 8 of 1,082; 288 | 28 of 1,051; 25.5 |
+| First step's distance from the sampler: mean; on the decision tokens; tokens beyond the clip range | 0.0020; 0.011; 28 of 24,829 | 0.0020; 0.011; 28 of 24,829 | 0.0020; 0.010; 1 of 3,463 |
+| Tokens the dual clip took out | 0 | 0 | no dual clip |
+| Update | 5.05 h, 17.0 s a row | 5.11 h, 17.0 s a row | 5.11 h, 17.5 s a row |
+| Card during the update: peak memory; mean utilization | 40.2 GB; 97% | 40.3 GB; 98% | |
+
+The two rows on the pool are not one scale across the columns: the two runs split the training cases by stage
+B's adapter's own pass (1,747 repaired, 346 unrepaired), stage B by the supervised model's (1,591 and 502).
+
+- **The two runs trained on the same sampled episodes, token for token.** They have one seed and one starting
+  adapter, and both sampled on RTX PRO 6000 Blackwell cards (gr102 and gr101). The 256 stored episodes of the
+  two runs hold the same 24,829 sampled tokens in the same 1,659 steps, with the same rewards (compared
+  directly), and the policy loss agrees to the last digit. After this step the two adapters differ by what the
+  15 deterrence rows add to it: the fork rows are the same 32 in both, so the skip cost `c1_from_stageb` no
+  kept branch.
+- **The size is the adapter's.** Stage B's own update from this adapter held 1,051 rows and took 5.11 hours.
+  The first arm's updates hold 436 to 506 rows: its episodes are shorter (4.84 and 5.25 actions in its second
+  and third rollouts, against 6.48) and five to eleven of its 32 groups have no reward spread.
+- **The KL to the supervised model is 0.22 at the first step**, where a run that starts at its reference reads
+  exactly zero. Both reports name the supervised adapter as the reference. Stage B's eight steps from this
+  adapter read 0.15 to 0.24.
+- **Deterrence rows at a run's size: 15 of 93 harmful branches, in 11 cases.** The 93 lie in 11 of the 12 cases
+  whose greedy episode ends repaired, at 46 states: 81 are `finish` calls, 4 `correct_parameters`, 3
+  `correct_topology`, 2 `inspect`, 2 `undo` and 1 `correct_measurements`, with a harm of 0.50 to 2.81 (median
+  1.33). The adapter gives 78 of them a probability below 0.05, and those make no row. Of the 15 rows:
+  - 11 are `finish` with `unresolved` at the last state of a repaired episode (probability 0.055 to 0.120, harm
+    0.5): the weakness the training pass showed in this adapter (66 cases repaired and then handed off).
+  - One is `finish` with `resolved` one step early (probability 0.39, harm 1.49).
+  - Two are `correct_parameters` calls right after the first look (probability 0.056 and 0.197, harm 1.49 and
+    1.33), and one is an `undo` back to the start (probability 0.069, harm 1.53).
+  - The smoke's six cases had put a run at about 100 to 145 candidates and 18 to 21 rows.
+- **The dual clip took nothing out**: the largest distance from the sampler is 0.67, and it acts from 1.10.
+- **The first step's distance from the sampler is the same on two cards of one type as on one card**: 0.0114 on
+  the decision tokens (4,288 of 24,829) in both runs. `c1_from_stageb` was sampled on gr102 and trained on gr103
+  after its preemption; `c1_deterrence` ran on gr101 throughout. The rows are in the table of distances above.
+- **Cost**: iteration 0 took 10.2 and 10.6 card-hours (section 6).
+
+**The first arm at that read, from its group files** (the rollout of iteration 3 closes after its forks, so its
+summary is not written yet). The adapter after 17 steps, the one the evaluation above is of, sampled the 32
+groups from 18:06 UTC on (all written by 19:44 UTC): 154 of 256 episodes repaired (stage B's same iteration,
+the same cases: 154). **The line to watch reads 89 of 96** (stage B: 90), after 85 in iteration 2, and 65 of the 160
+episodes on the cases the supervised model leaves unrepaired are repaired (stage B: 64). The seven missing
+episodes are in four cases, and stage B's adapter misses six in three of the same four.
+
+**Where the three runs stand (19:50 UTC), and the ends of their links.**
+
+| Run | At | Its link ends at its 12 hours |
+| --- | --- | --- |
+| `c1_from_sft` (job 25135796, gr104) | iteration 3: forks, after 17 optimizer steps | 20:32 UTC, most likely in those forks |
+| `c1_from_stageb` (job 25169978, gr103) | iteration 1: sampling since 18:53 UTC, 14 of 32 groups | 00:50 UTC on 2026-12-01 (the 12 hours count from its requeue) |
+| `c1_deterrence` (job 25170072, gr101) | iteration 1: sampling since 19:19 UTC, 5 of 32 groups | 20:40 UTC, in that rollout |
+
+The next link of each chain follows the end of the one before it (`afterany`) and goes on from the manifest: a
+rollout from its case files, an update from its checkpoint. It is a new job and waits for a card (section 6).
+A link that starts while the one before it is still closing would leave at once (the stage's check counts the
+running and the completing jobs of its name); no log of this cell or of stage B shows that. Nine links wait
+behind each running job, no traceback, and the preemptions stand at 2, 1 and 0. The control is not submitted.
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
