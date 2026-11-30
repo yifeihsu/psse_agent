@@ -1,9 +1,10 @@
 # Minimal RL Streamlined Stage C Cell (`minimal_rl_20261128`)
 
 **Status: RUNNING since 2026-11-30, 02:53 UTC, on the user's word: the first-arm run `mrc-c1_from_sft` to nine
-iterations (ten links, jobs 25135796 to 25135805) and the training pass of stage B's adapter (`mrc-train-pass`,
-jobs 25135862 to 25135865, closing job 25135866). The source on the cluster is at 64c23b8 (redeployed 2026-11-30
-with stage B's seed in the first arm). The control is left unsubmitted for now** (section 10). The first smoke
+iterations (ten links, jobs 25135796 to 25135805). The training pass of stage B's adapter (`mrc-train-pass`,
+jobs 25135862 to 25135866) is COMPLETE since 2026-11-30, 05:05 UTC: the runs from stage B have what they read,
+and none of them is submitted. The source on the cluster is at 64c23b8 (redeployed 2026-11-30 with stage B's
+seed in the first arm). The control is left unsubmitted for now** (section 10). The first smoke
 (job 25123218) ran to its end on 2026-11-30 and shows every point section 5 lists for it.
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
@@ -127,7 +128,7 @@ A smoke is read for what only the model can show, not for a score.
 
 ## 6. Cost
 
-Estimates from the card time stages A and B took (GPU samples of their jobs); none of these runs has run.
+Estimates from the card time stages A and B took (GPU samples of their jobs), except the rows marked measured.
 
 | | Card-hours |
 | --- | --- |
@@ -135,7 +136,7 @@ Estimates from the card time stages A and B took (GPU samples of their jobs); no
 | Stage B, measured: iterations 0 to 7, the last update unfinished | 67.8 (rollout with forks 3.5 to 6.8 an iteration, update 1.8 to 5.2, an evaluation 1.5 to 1.7) |
 | `control_noforks`, nine iterations | about 35 to 65: stage B's updates and evaluations with stage A's rollouts |
 | `c1_from_sft`, `c1_from_stageb`, `c1_deterrence`: nine iterations each | about 55 to 75: stage B (about 8.5 an iteration) less the forks not made (stage B's forks took 2.0 to 3.5 an iteration) |
-| The training pass of stage B's adapter (2,093 cases) | about 10 on cards that hold two workers, about 20 on smaller ones: the supervised model's pass took 17.2 hours of episode time (29.6 s a case, read 2026-11-29), and stage B's adapter takes about a sixth more actions an episode; the workplan's estimate is 6 to 9 |
+| The training pass of stage B's adapter (2,093 cases), measured (jobs 25135862 to 25135866) | 8.1 on four H200s with two workers each: 13.9 s of card time a case. The estimate was about 10 on such cards (the supervised model's pass took 17.2 hours of episode time, 29.6 s a case, and stage B's adapter takes about a sixth more actions an episode); the workplan's was 6 to 9 |
 | The first smoke, measured (job 25123218) | 1.6: 30 minutes before a preemption and 67 after |
 | The deterrence smoke | about 1 to 2 |
 
@@ -220,7 +221,9 @@ Settled by the user on 2026-11-30:
 
 1. **The first arm's seed is stage B's** (20261122; section 2).
 2. **The runs from stage B start from `iteration_005`** (41 steps, 213, stage B's best evaluated adapter): the
-   training pass of that adapter is submitted (section 10).
+   training pass of that adapter is complete (section 10). A later change of the iteration needs new folders for
+   the pass and for the adopted evaluation: the pass skips a case whose episode file is there, whichever adapter
+   wrote it (section 10, the reviewer's comment).
 3. **The control is left unsubmitted for now** (about 35 to 65 card-hours).
 
 Open, all the user's:
@@ -344,6 +347,96 @@ Read at 02:56 UTC: the first link of the run started within a minute, on an H200
 took the supervised model's evaluation as its baseline (198 of the 247 a truth-built sequence repairs) and began
 its first rollout at 02:56:21. All four parts of the pass were running three minutes after their submission
 (gh112 and gh115).
+
+**The training pass closed 2026-11-30, 05:05 UTC** (read at 05:06 UTC). No preemption and no traceback in any of
+its five jobs.
+
+- The four parts ran from 02:56 to between 04:55 and 05:01 UTC on H200s (gh112 and gh115), two shards at a time
+  each: 8.1 card-hours for the 2,093 cases (13.9 s of card time a case), at 91% to 96% mean utilization and
+  67.8 GB at the peak.
+- The closing job (25135866) took 2.5 minutes on an RTX PRO 6000 Blackwell (gr103). Its first step adopted stage
+  B's evaluation of the adapter: 300 episodes copied to `out/eval_dev300_stageb`, and the totals of the copy are
+  the totals stage B's driver wrote (compared again after the job: equal). That is 213 of the 247 development
+  cases a truth-built sequence repairs (168 of the 184 the rule expert solves, 45 of the 63 only the truth-built
+  sequence repairs), 211 strict, 51 false claims and 5.22 actions an episode. It then wrote the pass's summary.
+
+Stage B's adapter (`iteration_005`) against the supervised model on the 2,093 training cases with a truth-built
+sequence, both greedy under the same settings:
+
+| | Supervised model | Stage B's adapter |
+| --- | ---: | ---: |
+| Repaired | 1,591 | 1,747 |
+| Left unrepaired (the pool a run from the adapter draws 20 cases an iteration from) | 502 | 346 |
+| Gained / lost against the supervised model | | 248 / 92 |
+| Strict | 1,564 | 1,691 |
+| Repaired and declared resolved | 1,590 | 1,681 |
+| Repaired, then declared unresolved | 1 | 66 |
+| False resolved | 267 | 149 |
+| Declared unresolved on an unrepaired case | 217 | 175 |
+| Budget exhausted | 18 | 22 |
+| Episodes with a damaged healthy object (objects damaged) | 160 (302) | 171 (265) |
+| Tool errors (episodes with one) | 643 (279) | 667 (239) |
+| True errors repaired, of 4,450 | 3,877 | 4,092 |
+| Mean actions | 4.41 | 5.12 |
+
+Repaired cases by class:
+
+| Class | Cases | Supervised model | Stage B's adapter | Difference |
+| --- | ---: | ---: | ---: | ---: |
+| `cb2_dangling` | 120 | 53 | 106 | +53 |
+| `cb2_mixed` | 90 | 40 | 74 | +34 |
+| `meter_rx2` | 201 | 131 | 160 | +29 |
+| `cb2_split` | 90 | 44 | 70 | +26 |
+| `rx_cb_meter` | 254 | 194 | 212 | +18 |
+| `rx2_distant` | 201 | 158 | 167 | +9 |
+| `meter_on_rx` | 130 | 110 | 118 | +8 |
+| `rx_cb_shared_bus` | 114 | 81 | 88 | +7 |
+| `rx2_adjacent` | 177 | 142 | 143 | +1 |
+| `rx_cb_distant` | 273 | 211 | 212 | +1 |
+| `control_rx` | 93 | 90 | 88 | -2 |
+| `rx_cb_same_line` | 150 | 150 | 147 | -3 |
+| `control_cb` | 100 | 98 | 93 | -5 |
+| `control_meter` | 100 | 89 | 69 | -20 |
+
+- The three two-breaker classes hold 113 of the net gain of 156: 137 of their 300 cases were repaired before and
+  250 are now. The three single-error classes lose 27 (277 of 293 before, 250 now), 20 of them in
+  `control_meter`.
+- This is not a held-out score. Stage B's six updates up to this adapter were made on 192 of these cases (120
+  the supervised model leaves unrepaired and 72 it repairs). The held-out score is the development evaluation
+  above: 213 against 198.
+- What the runs from stage B read is there: a pool of 346 unrepaired and 1,747 repaired cases
+  (`out/train_pass_stageb`) and the baseline of 213 (`out/eval_dev300_stageb`). `submit_cell.sh` no longer
+  refuses `deterrence-smoke`, `c1-stageb` and `c1-deterrence`. None is submitted.
+
+**A reviewer's comment on the pass, passed on by the user on 2026-11-30.** Both of its points about the code
+are right:
+
+- The adoption is the closing job's first step, after the parts. It loads no model and could have run before
+  them. A refusal there would have lost nothing of the pass, since the closing job alone is rerun, and it did
+  not refuse.
+- `research.minimal_env.evaluate` skips a case whose episode file is there, and an episode file names no
+  adapter. A pass resumed in the same folder for another adapter would mix the two under the new adapter's name.
+  With the summary written the gap is closed for this folder: the driver refuses a pass of another adapter, and
+  the adoption refuses a folder adopted from another iteration. A change of the iteration still needs new
+  folder names (section 9). No guard was added.
+
+**The run's first rollout, read 2026-11-30, 05:06 UTC.** The rollout phase took 2.2 hours on the H200 with two
+workers (02:56 to 05:06 UTC, no preemption, 90% mean utilization, 67.2 GB at the peak), and the first update
+began. The run's `iteration_000/roots.json` is byte for byte stage B's (read at 05:08 UTC): the cases, the
+adapter and the sampling seeds are those of stage B's first iteration.
+
+- Sampled: 256 episodes in 32 groups, 102 repaired, 85 false claims, 56 declared unresolved, 13 out of budget,
+  5.41 actions an episode. The samples of 21 groups differ in reward.
+- Of the 20 cases the supervised model leaves unrepaired, 6 have a repaired sample (12 of 160 episodes). Of the
+  12 it repairs, **90 of 96 episodes are repaired** (the line to watch; stage B's iterations 5 to 8: 91, 81, 63
+  and 75).
+- Forks: 12 cases were not forked, as no branch can beat them. The others gave 171 states and 558 branches in
+  2.03 hours of the workers' summed time (13.1 s a branch). Stage B's first iteration forked the same cases from
+  170 states with 1,004 branches in 4.32 hours, so this run's forks took 47% of that time.
+- 28 states have a branch to teach (stage B's first update had 27 fork rows), and 15 of them repair an
+  unrepaired case. One forced step repairs 14 of the 20 unrepaired greedy episodes. By tool: `finish` 11, `undo`
+  6, `inspect` 5, `correct_parameters` 3, `correct_topology` 3. Margins run from 0.11 to 1.51 with a median of
+  0.98. Every forced prefix is canonical (387 of 387).
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
