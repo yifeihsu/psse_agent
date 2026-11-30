@@ -17,10 +17,10 @@ Stage B had 208 at 17 steps and 213 at its best (41 steps); one pass does not se
 stage B have taken their first optimizer step, on 1,067 and 1,082 rows and through every integrity check (read
 19:47 UTC), and are in their second iteration. The first two links to reach their 12 hours (20:32 and 20:40 UTC)
 were followed by the next link 7 minutes and 38 seconds later, and both runs went on from their saved files. All
-three links were then preempted between 21:10 and 21:20 UTC and are running again. The second rollout of the two
-runs from stage B, the first after their one optimizer step, reads 79 and 80 of 96 on the line to watch after 87
-(closed 22:50 UTC); the adapter's greedy episodes still repair all twelve of those cases, and the missing
-episodes sit in two of them (section 10).
+three links were then preempted between 21:10 and 21:20 UTC, `c1_from_stageb` once more at 23:09 UTC, and all are
+running again. The second rollout of the two runs from stage B, the first after their one optimizer step, reads
+79 and 80 of 96 on the line to watch after 87 (closed 22:50 UTC); the adapter's greedy episodes still repair all
+twelve of those cases, and the missing episodes sit in two of them (section 10).
 
 
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
@@ -1168,6 +1168,14 @@ session's watch on the line, whose floor of 80 came from the first arm; nothing 
   between about 11:30 UTC if it keeps the H200 and 15:00 UTC if not; the first of `c1_deterrence` about
   19:00 UTC, as it forks every case.
 - Eight, nine and eight links wait behind the three running jobs. The control is not submitted.
+
+**`c1_from_stageb` was preempted once more at 23:09 UTC and went on three minutes later (read 23:13 UTC).** The
+link (job 25169978) was cut at 23:09:09 UTC on gh132, 1 hour 33 minutes into its stint and 17 minutes into the
+update of iteration 1, which had saved its first 32 rows at 23:07 UTC. It started again at 23:12:16 UTC on gh112,
+another H200, 3 minutes 7 seconds later, and the update goes on from the saved rows: 1,006 rows in eight steps. It
+is the run's third preemption (the counts stand at 3, 3 and 1), and the link now reaches its 12 hours at 11:12 UTC
+on 2026-12-01. At that read the first arm's update had 378 of its 750 rows done (16 s a row over the last 17
+minutes) and `c1_deterrence` 14 of its 32 fork cases.
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
