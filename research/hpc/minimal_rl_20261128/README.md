@@ -7,9 +7,15 @@ to 25170087). The training pass of stage B's adapter (`mrc-train-pass`, jobs 251
 since 05:05 UTC, and the deterrence smoke (`mrc-c1_deterrence_smoke`, job 25154254) since 08:31 UTC. The source
 on the cluster is at 64c23b8 (redeployed 2026-11-30 with stage B's seed in the first arm). The control is left
 unsubmitted for now** (section 10). Both smokes (jobs 25123218 and 25154254) ran to their end and show every point
-section 5 lists for them. The first-arm run has taken 9 optimizer steps in two iterations, both updates through
-their integrity checks (read 2026-11-30, 11:39 UTC); its first evaluation follows iteration 2. No evaluation of
-this cell is in yet.
+section 5 lists for them.
+
+**The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
+solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
+Stage B had 208 at 17 steps and 213 at its best (41 steps); one pass does not separate this run from either
+(section 10). Its three updates passed their integrity checks. The two runs from stage B are in their first
+update, one optimizer step on 1,067 and 1,082 rows.
+
+
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -143,7 +149,8 @@ Estimates from the card time stages A and B took (GPU samples of their jobs), ex
 | The training pass of stage B's adapter (2,093 cases), measured (jobs 25135862 to 25135866) | 8.1 on four H200s with two workers each: 13.9 s of card time a case. The estimate was about 10 on such cards (the supervised model's pass took 17.2 hours of episode time, 29.6 s a case, and stage B's adapter takes about a sixth more actions an episode); the workplan's was 6 to 9 |
 | The first smoke, measured (job 25123218) | 1.6: 30 minutes before a preemption and 67 after |
 | The deterrence smoke, measured (job 25154254) | 2.5 in one stint on an RTX PRO 6000 Blackwell (the estimate was 1 to 2) |
-| `c1_from_sft`, measured: iterations 0 and 1, neither with an evaluation | 3.7 on an H200 (rollout with forks 2.2, update 1.5) and 4.8 in three stints (rollout with forks 2.8 on two H200s and a Blackwell card, two preemptions; update 2.0 on the Blackwell card). An update row took 11.5 s on the H200 and 15.2 s on the Blackwell card |
+| `c1_from_sft`, measured: iterations 0 to 2, the third with an evaluation | 3.7 on an H200 (rollout with forks 2.2, update 1.5), 4.8 in three stints (rollout with forks 2.8 on two H200s and a Blackwell card, two preemptions; update 2.0 on the Blackwell card) and 6.5 in one stint on the Blackwell card (rollout with forks 2.7, update 2.3, evaluation 1.6). An update row took 11.5 s on the H200 and 15.2 and 15.8 s on the Blackwell card |
+| `c1_from_stageb` and `c1_deterrence`, measured: the first iteration up to its update, which is not finished | 4.9 and 5.3 for the rollout with forks on Blackwell cards (sampling about 2 in both; `c1_from_stageb` with one preemption). The update is one step on 1,067 and 1,082 rows at 17 s a row, about 5 more: about 10 an iteration before any evaluation |
 
 The workplan counts the skip of cases no branch can beat as about 60% of the fork time. On stage B's stored fork
 records the states that skip covers took 28% to 63% of the branch time, by iteration (measured 2026-11-28).
@@ -161,6 +168,15 @@ arm, 7 to 10 over nine iterations, which puts `c1_deterrence` at the top of its 
 `submit_cell.sh` counts 8 hours an iteration for the control and 10 for the other runs when it sets the links of a
 chain (11 hours of each 12-hour link, plus one spare): 8 links for `control 9`, 10 for the others. A link leaves at
 once when the target is reached.
+
+**The two runs from stage B cost more than the row above says** (read 2026-11-30, 18:14 UTC; section 10). Stage
+B's adapter takes 6.48 actions an episode in sampling, and every one of the 32 groups has reward spread, so an
+update holds about 1,070 rows where the first arm's hold 436 to 506. At about 10 card-hours an iteration and
+three evaluations, nine iterations come to about 95 to 100, not 55 to 75, if the later iterations cost what the
+first does. Stage B's own iterations 6 to 8, sampled from this adapter on, took 11.7 to 14.8 hours each from the
+first sample to the update's report (waits after a preemption included). The ten links hold 120 hours, so these
+two chains may end before their ninth iteration; a run goes on from its manifest with the same command, on the
+user's word. The first arm is inside its row: 15.0 card-hours for three iterations.
 
 ## 7. How a result is read
 
@@ -215,18 +231,20 @@ once when the target is reached.
 
 Not checked:
 
-- **On the real model, the two smokes have run and the first arm's first two updates** (section 10). The second
-  is the first batch of full size (eight steps of four groups each), and in it the dual clip took tokens out for
-  the first time (8, in three of the eight steps; none in the eleven steps before). The deterrence smoke showed
-  the deterrence rows and the start from stage B with another adapter as the KL reference. Still run with
-  stand-ins and tiny models alone: the cap binding on a taught call (the report keeps no count of it), and a
-  full batch with deterrence rows (the first update of `c1_deterrence` is one step; its second is the first).
+- **On the real model, the two smokes have run and the first arm's first three updates** (section 10). The
+  second is the first batch of full size (eight steps of four groups each), and in it the dual clip took tokens
+  out for the first time (8, in three of the eight steps; none in the eleven steps before, none in the third
+  update's eight). The deterrence smoke showed the deterrence rows and the start from stage B with another
+  adapter as the KL reference. Still run with stand-ins and tiny models alone: the cap binding on a taught call
+  (the report keeps no count of it), and a full batch with deterrence rows (the first update of `c1_deterrence`
+  is one step, with 15 deterrence rows among its 1,082; its second is the first of eight steps).
 - **An update's later steps clip against log-probabilities another card may have written** (section 10, the
   first arm's second update). The first step of an update clips against its own forward pass; steps two to eight
   clip against what the sampler recorded. Where a preemption moved the run to another card between the sampling
   and the update, the two differ before the model has moved: by 0.094 on the tokens the model is unsure of in
   that update, with 26 of 2,314 tokens beyond the clip range. The update's check on it passes with room (0.0048
-  on average against a limit of 0.2), and nothing was changed for it.
+  on average against a limit of 0.2), and nothing was changed for it. The third update, sampled and trained on
+  one card, reads 0.008 again.
 - **The opening record of a run's log named the starting adapter as `kl_reference`, whatever
   `kl_reference_adapter` says** (the record of the input checks, `research/minimal_env/rl_train.py`). In the
   logs of the runs from stage B that line is wrong: the update reads the config's reference, and its report
@@ -679,6 +697,7 @@ and 26 tokens beyond the clip range of log 1.2 = 0.18. The update's check on it 
 | --- | --- | ---: | ---: | ---: |
 | `c1_from_sft`, iteration 0 | H200; the same card | 0.0005 | 0.008 | 7 of 22,118 |
 | `c1_from_sft`, iteration 1 | H200; Blackwell | 0.0048 | 0.094 | 26 of 2,314 |
+| `c1_from_sft`, iteration 2 (read 18:14 UTC) | Blackwell; the same card | 0.0008 | 0.008 | 1 of 2,574 |
 | First smoke, iteration 0 | A100; Blackwell | 0.0064 | 0.060 | 9 of 723 |
 | First smoke, iteration 1 | Blackwell; the same card | 0.0001 | 0.002 | 0 of 151 |
 | Deterrence smoke, iterations 0 and 1 | Blackwell; the same card | 0.0013, 0.0020 | 0.007, 0.010 | 0 of 919, 1 of 437 |
@@ -705,6 +724,166 @@ the update of iteration 2 takes it to 17 optimizer steps, and its first evaluati
 208 of 247). `c1_from_stageb` (gr102) and `c1_deterrence` (gr101) are in their first rollout with no preemption:
 each has its 32 groups sampled (by 10:56 UTC, two hours after the start) and is forking, 10 and 9 cases written
 with 396 and 360 branches. Their first updates, one step each, follow the forks.
+
+**The cell's first evaluation, read 2026-11-30, 18:14 UTC: after 17 optimizer steps `c1_from_sft` solves 215 of
+the 247 development cases a truth-built sequence repairs, 24 gained and 7 lost against the supervised model's
+198.** It is one greedy pass of the 300 development cases with the adapter of iteration 2 (16:35 to 18:05 UTC,
+1.5 hours with two workers on gr104). The baseline is the supervised model's stored evaluation, the one stage B
+compared with (the same actions in all 300 cases), so stage B's evaluations stand beside it case by case. The
+four columns on the right count all 300 cases, as in stage B's table below.
+
+| Adapter | Optimizer steps | Solved of 247 | Strict | Gained / lost against the supervised model (exact McNemar p) | False resolved | Episodes with a damaged healthy object | Tool errors | Mean actions |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| Supervised model | 0 | 198 | 198 | | 72 | 27 | 88 | 4.45 |
+| **`c1_from_sft`, `iteration_002`** | 17 | **215** | 211 | 24 / 7 (0.003) | 53 | 23 | 96 | 4.97 |
+| Stage B, `iteration_002` | 17 | 208 | 205 | 18 / 8 (0.08) | 61 | 32 | 109 | 4.97 |
+| Stage B, `iteration_005` | 41 | 213 | 211 | 24 / 9 (0.01) | 51 | 23 | 121 | 5.22 |
+| Stage B, `iteration_008` | 65 | 208 | 206 | 24 / 14 (0.14) | 30 | 16 | 126 | 6.45 |
+
+- **It is the highest evaluation so far, and one pass does not separate it from stage B.** On the 247 cases
+  this adapter solves 11 that stage B's adapter after 17 steps does not, and misses 4 that one solves (p 0.12).
+  Against stage B's best adapter (41 steps) the counts are 9 and 7 (p 0.80). 17 of its 24 gained cases are among
+  the 18 stage B gained in 17 steps, and 4 of its 7 lost among stage B's 8.
+- **By group**: 168 of the 184 cases the rule expert solves (supervised model 161; stage B 164 and 168 after 17
+  and 41 steps) and 47 of the 63 only a truth-built sequence repairs (37; 44 and 45). Of the gained cases 14 are
+  ones the rule expert solves and 10 are not; all seven lost are ones it solves. No adapter solves one of the 53
+  cases neither repairs.
+- **The gain is in the cases with two breaker errors**: 27 of 35 against 15 (stage B: 23, then 27), 13 of the 24
+  gained. In all 13 the episode looks at the substation a second time and corrects the topology again
+  (`inspect`, `correct_topology`, `inspect`, `correct_topology`, `finish` in ten, with a parameter correction
+  before the second look in three). The supervised model went on to a parameter correction after its first
+  topology correction in twelve of them and repeated `correct_topology` to the action limit in one. Three more
+  gained cases are `rx_cb_distant` ones that now add the parameter correction after the topology correction,
+  where the supervised model stopped and claimed resolved.
+
+| Class (its solvable cases) | Supervised model | `c1_from_sft`, 17 steps | Stage B, 17 steps | Stage B, 41 steps | Stage B, 65 steps |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `cb2_dangling` (14) | 6 | 12 | 11 | 12 | 12 |
+| `cb2_mixed` (11) | 4 | 6 | 4 | 7 | 8 |
+| `cb2_split` (10) | 5 | 9 | 8 | 8 | 7 |
+| `control_cb` (12) | 12 | 12 | 11 | 12 | 12 |
+| `control_meter` (12) | 11 | 10 | 9 | 8 | 10 |
+| `control_rx` (11) | 11 | 10 | 10 | 11 | 10 |
+| `meter_on_rx` (16) | 13 | 15 | 14 | 15 | 16 |
+| `meter_rx2` (20) | 15 | 17 | 17 | 18 | 16 |
+| `rx2_adjacent` (26) | 20 | 22 | 22 | 21 | 17 |
+| `rx2_distant` (24) | 21 | 21 | 20 | 21 | 19 |
+| `rx_cb_distant` (30) | 26 | 29 | 29 | 28 | 27 |
+| `rx_cb_meter` (29) | 25 | 23 | 24 | 24 | 25 |
+| `rx_cb_same_line` (18) | 18 | 18 | 18 | 17 | 18 |
+| `rx_cb_shared_bus` (14) | 11 | 11 | 11 | 11 | 11 |
+| All (247) | 198 | 215 | 208 | 213 | 208 |
+
+- **The seven lost**, each solved by the supervised model in five to seven actions:
+  - Two run to the action limit on `correct_topology`: `r0_c19207e4273d` (`rx_cb_meter`, 13 in a row after its
+    second look) and `r0_c83a69b4802b` (`cb2_mixed`, 15 in a row). The supervised model has one such episode,
+    among the gained (`r0_37d75bce0a1b`); both evaluations count 3 episodes out of budget.
+  - Two claim resolved with two of three errors repaired and one healthy object damaged: `r0_9f52b7579104` and
+    `r0_a7014fc5a4e1`, both `rx_cb_meter`.
+  - Three hand off unresolved with two to four healthy objects damaged. `r0_007c37519b53` (`control_meter`)
+    undoes its first meter correction and goes on to two parameter corrections. `r0_02d0e946f124`
+    (`rx2_distant`) and `r0_5ece9cbee024` (`control_rx`) open with a topology correction, in cases whose errors
+    are line parameters.
+  - Stage B's adapter after 17 steps loses four of the seven too: `r0_007c37519b53`, `r0_9f52b7579104`,
+    `r0_a7014fc5a4e1` and `r0_c83a69b4802b`.
+- **Claims**: every solved case is declared resolved (215 of 215; stage B after 65 steps 181 of 208). False
+  resolved 53 of 300 (supervised model 72; stage B 61 and 51), of which 13 on the 247 (27; 21 and 15). Declared
+  unresolved 29 (27), out of budget 3 (3).
+- **Partial credit, a read-out**: 538 of the 643 injected errors are repaired, 83.7% (supervised model 520,
+  80.9%; stage B after 17 steps 537): breakers 171 of 188 (159), lines 262 of 346 (256), meters 105 of 109
+  (105). Of the unsolved episodes 70 repair some errors (86) and 14 none (15). 42 healthy objects are damaged in
+  23 episodes (51 in 27; stage B after 17 steps 49 in 32).
+- **What an episode costs**: 4.97 actions on average (4.45; stage B 4.97) and, over the 300 cases, 3,213
+  substation solves, 965 WLS solves, 493 parameter fits and 139 measurement repairs (2,907, 899, 431 and 133).
+  `undo` is called 75 times in 72 episodes (27 in 27; stage B 67 in 67 after 17 steps and 307 in 153 after 65).
+- **The 32 solvable cases still unsolved**: 16 hand off unresolved, 13 claim resolved, 3 run out of budget; 16
+  are cases the rule expert solves. By class: `rx_cb_meter` 6, `cb2_mixed` 5, `rx2_adjacent` 4, `meter_rx2`,
+  `rx2_distant` and `rx_cb_shared_bus` 3 each, `cb2_dangling` and `control_meter` 2 each, and one each in
+  `cb2_split`, `control_rx`, `meter_on_rx` and `rx_cb_distant`. One of stage B's three evaluated adapters
+  solves 13 of them, the supervised model 7.
+
+**The run's third update (iteration 2), 14:14 to 16:31 UTC: eight steps on 506 rows, optimizer steps 9 to 17,
+every integrity check passed.** The iteration ran in one stint on gr104, 6.5 card-hours (rollout with forks 2.7,
+update 2.3, evaluation 1.6). `iteration_002/roots.json` is byte for byte stage B's again, each run sampling with
+its own adapter after nine steps:
+
+| | This run, iteration 2 | Stage B, iteration 2 |
+| --- | ---: | ---: |
+| Sampled episodes repaired, of 256 | 140 | 140 |
+| Of the 160 on cases the supervised model leaves unrepaired (cases with a repaired sample, of 20) | 55 (14) | 49 (15) |
+| Of the 96 on cases it repairs | 85 | 91 |
+| False resolved; declared unresolved; out of budget | 61; 52; 4 | 56; 61; 3 |
+| Mean actions | 5.25 | 5.18 |
+| Greedy episodes repaired, of 32; unrepaired ones that one forced step repairs | 19; 10 of 13 | 17; 12 of 15 |
+| Cases not forked, as no branch can beat them | 19 | no such skip |
+| Forked states; branches | 159; 396 | 153; 1,054 (905 ran) |
+| Forks, the workers' summed time | 2.34 h | 4.83 h |
+| Branches kept to teach (those that repair an unrepaired case) | 17 (11) | 23 (12) |
+| By tool: `finish`, `undo`, `inspect`, `correct_parameters`, `correct_topology`, `correct_measurements` | 6, 3, 2, 1, 3, 2 | 11, 3, 4, 2, 2, 1 |
+| Rows: sampled with an advantage, preservation, fork | 468, 21, 17 | 489, 18, 23 |
+| Optimizer steps (rows a step), the optimizer carried from step 9 to 17 | 8 (53, 66, 86, 55, 61, 56, 75, 54) | 8 (70, 46, 65, 71, 74, 94, 55, 55) |
+| Policy loss by step | -0.036, 0.383, 0.019, 0.017, 0.092, 0.062, 0.027, -0.001 | -0.002, -0.060, -0.024, 0.012, 0.327, 0.074, 0.469, 0.025 |
+| Supervised loss by step | 0.232, 0, 0.244, 0.134, 0.567, 0.255, 0.061, 0.083 | 0.352, 0.149, 0.108, 0.124, 0.085, 0.442, 0, 0.101 |
+| KL to the supervised model by step | 0.093, 0.031, 0.083, 0.035, 0.048, 0.057, 0.087, 0.111 | 0.102, 0.040, 0.101, 0.101, 1.234, 0.098, 0.193, 0.068 |
+| Gradient norm before clipping by step | 2.62, 1.20, 1.85, 1.86, 2.88, 2.11, 2.92, 0.95 | 2.66, 2.06, 2.62, 2.59, 1.55, 2.04, 1.90, 2.00 |
+| Rows cut to the row bound; the largest row norm before it | 30 of 506; 41.5 | 32 of 530; 1,386 |
+| Tokens beyond the clip range by step | 1, 22, 18, 25, 30, 27, 45, 38 (206 of 19,916, 1.0%) | 7, 11, 11, 36, 27, 56, 36, 34 (218 of 17,394, 1.3%) |
+| Tokens the dual clip took out by step | 0 in all eight | no dual clip |
+| Update | 2.22 h, 15.8 s a row, on the card that sampled | cut by a preemption after its fifth step, so no time to set beside it |
+
+- **The line to watch reads 85 of 96 (90 and 87 in iterations 0 and 1; stage B's same iteration 91), and one
+  case makes the difference.** `r0_5106950fad0a` is repaired in none of its eight samples; stage B's adapter
+  after the same nine steps repairs it in six (one meter correction and `finish` is enough there). Here six of
+  the eight samples make a meter correction, take it back with `undo` and go on to further corrections, two
+  open with a parameter correction, and all eight claim resolved. The run's greedy episode of the case is unrepaired too
+  (it hands off unresolved). The other three missing episodes are single samples of three cases, two of them
+  the very samples stage B's adapter misses.
+- **The KL to the supervised model stays low**: 0.03 to 0.11 a step, 0.07 on average (stage B's same update
+  0.04 to 1.23, 0.24 on average).
+- **The dual clip took nothing out.** A step's largest distance from the sampler reached 2.55, but no token of a
+  sample below its group's mean was given more than three times its sampled probability.
+- **The first step's distance from the sampler is back at the one-card level**: 0.0008 on average and 0.008 on
+  the decision tokens (250 of the step's 2,574), with one token beyond the clip range. The iteration was sampled
+  and trained on one card; iteration 1, sampled on an H200 and trained on this card, read 0.094 (the table
+  above).
+- **The forks cost 48% of stage B's** (396 branches in 2.34 hours of the workers' time against 905 run in 4.83)
+  for 17 kept branches against 23: 19 of the 32 cases are not forked. Stage B kept 11 `finish` branches, this
+  run 6.
+- **Memory**: the update peaked at 40.4 GB on the card, at 96% mean utilization.
+
+**The two runs from stage B at that read: both in their first update, one optimizer step on 1,067 and 1,082
+rows.** Nothing is wrong in either: no traceback, 96% and 97% mean utilization, 40 GB on the card.
+
+- **One draw, one rollout.** `iteration_000/roots.json` is equal in the two runs (32 cases) and the rollouts
+  have the same totals: of 256 episodes 125 repaired (105 of them declared resolved), 38 false resolved, 108
+  declared unresolved, 5 out of budget, 85 with a damaged healthy object, 6.48 actions on average. All 32
+  groups have reward spread.
+- **The line to watch starts at 87 of 96**, with a repaired sample in each of the 12 cases. On the 20 cases
+  stage B's adapter leaves unrepaired, 38 of 160 episodes are repaired, in 13 cases.
+- **Forks**: 12 of the 32 greedy episodes are repaired, and one forced step repairs 15 of the other 20.
+  `c1_from_stageb` does not fork 11 cases and runs 863 branches in 5.44 hours of the workers' time;
+  `c1_deterrence` forks all 32 and runs 1,139 in 6.74. Both keep the same 32 branches to teach, 17 of which
+  repair an unrepaired case: `finish` 17, `undo` 9, and two each of `inspect`, `correct_parameters` and
+  `correct_topology`, with margins of 0.11 to 1.74 (median 0.56). Here the skip saves 24% of the branches and
+  loses no kept branch.
+- **Deterrence**: the fork records of `c1_deterrence` hold 93 harmful branches, and 15 are selected for
+  deterrence rows (`deterrence_selected.json`, written nine minutes into the update phase): the 15 rows its
+  update holds above the other run's. The update's report will say what held the other 78 back.
+- **Why the update is long.** A run's first update is one step, as its optimizer is new. Stage B's adapter takes
+  6.48 actions an episode in sampling (the first arm's second and third rollouts: 4.84 and 5.25), every group
+  is informative, and the 256 episodes hold 1,659 stored steps. That makes 1,067 and 1,082 rows against the 436
+  of the first arm's first update, about five hours at 17 s a row on the Blackwell cards. The updates began at
+  13:42 and 14:01 UTC; 960 and 896 rows were done at 18:20 UTC, which puts their ends near 18:50 and 19:15 UTC.
+- **Time limits.** `c1_from_stageb` was preempted once (12:45 UTC on gr102, 17 forked cases written) and went
+  on at 12:50 UTC on gr103. The first link of `c1_deterrence` reaches its 12 hours at 20:40 UTC, the first
+  arm's present stint at 20:32 UTC and `c1_from_stageb`'s at 00:50 UTC; the next link of each chain follows
+  (`afterany`) and goes on from the manifest, a rollout from its case files and an update from its checkpoint.
+  Section 6 has what this size means for the cost of the two runs.
+
+**The three runs at that read (18:20 UTC).** `c1_from_sft` is in iteration 3's rollout on gr104 since 18:06 UTC;
+its next evaluation follows iteration 5 (41 optimizer steps; stage B there: 213 of 247). `c1_from_stageb`
+(gr103) and `c1_deterrence` (gr101) are in the update of iteration 0. Nine links wait behind each running job.
+The control is not submitted.
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
