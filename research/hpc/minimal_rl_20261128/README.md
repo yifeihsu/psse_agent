@@ -1043,22 +1043,27 @@ above. The run's four rollouts, with stage B's same iterations in brackets (one 
 - **The update of this iteration will be larger than the three before it**: 31 of the 32 groups have reward spread
   and the 256 episodes hold 1,431 stored steps. Stage B's update of the same iteration held 775 rows.
 
-**The first arm's new link was preempted 31 minutes after its start (21:10:04 UTC), eight minutes into the fourth
-update** (the cluster lets a job be preempted after its first 30 minutes). The job is requeued under its id
-(25135797) and waits for a card. The update had written no checkpoint, so it begins again at its first row; the
-32 groups, the fork records and the advantages are on disk. This is the run's third preemption, and the two
-before it were followed 4 and 5 minutes later.
+**Two preemptions followed, at 21:10 and 21:16 UTC, and both links were requeued under their job ids.**
 
-**Where the three runs stand (21:13 UTC).**
+- **`c1_from_sft`** (job 25135797) was preempted 31 minutes after its start, at 21:10:04 UTC on gr106, eight
+  minutes into the fourth update (the cluster lets a job be preempted after its first 30 minutes). The update
+  had written no checkpoint, so it begins again at its first row; the 32 groups, the fork records and the
+  advantages are on disk. The link started again at 21:15:10 UTC on gr103, 5 minutes 6 seconds later. It is the
+  run's third preemption; the two before it were followed 4 and 5 minutes later.
+- **`c1_from_stageb`** (job 25169978) was preempted at 21:15:57 UTC on gr103, 8 hours 26 minutes into its stint
+  and in the forks of iteration 1, with 4 of 32 cases written. At 21:18 UTC it waits for a card. It is the run's
+  second preemption, and the link's 12 hours start again when it does (the end at 00:50 UTC no longer holds).
+
+**Where the three runs stand (21:18 UTC).**
 
 | Run | At | Its link |
 | --- | --- | --- |
-| `c1_from_sft` (job 25135797) | iteration 3: the update is to begin again; 17 optimizer steps taken | preempted at 21:10 UTC on gr106, requeued, waiting for a card |
-| `c1_from_stageb` (job 25169978, gr103) | iteration 1: forks, 4 of 32 cases; sampled by 20:46 UTC | reaches its 12 hours at 00:50 UTC on 2026-12-01 |
-| `c1_deterrence` (job 25170074, gr101) | iteration 1: sampling, 28 of 32 groups | reaches its 12 hours at 08:41 UTC on 2026-12-01 |
+| `c1_from_sft` (job 25135797, gr103) | iteration 3: the update begins again; 17 optimizer steps taken | reaches its 12 hours at 09:15 UTC on 2026-12-01 |
+| `c1_from_stageb` (job 25169978) | iteration 1: forks, 4 of 32 cases written; sampled by 20:46 UTC | preempted at 21:16 UTC, requeued, waiting for a card |
+| `c1_deterrence` (job 25170074, gr101) | iteration 1: sampling, 31 of 32 groups | reaches its 12 hours at 08:41 UTC on 2026-12-01 |
 
 The first arm's next evaluation follows iteration 5 (41 optimizer steps; stage B there: 213 of 247), and the two
-runs from stage B evaluate first after their iteration 2. No traceback in any log; the preemptions stand at 3, 1
+runs from stage B evaluate first after their iteration 2. No traceback in any log; the preemptions stand at 3, 2
 and 0. The control is not submitted.
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
