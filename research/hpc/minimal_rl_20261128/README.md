@@ -1,7 +1,8 @@
 # Minimal RL Streamlined Stage C Cell (`minimal_rl_20261128`)
 
-**Status: DEPLOYED 2026-11-29 at f193920, on the user's word ("Yes, deploy"); the first smoke SUBMITTED the same
-evening ("Yes, submit it"): `mrc-c1_from_sft_smoke`, job 25123218, not read yet** (section 10).
+**Status: DEPLOYED 2026-11-29 at f193920, on the user's word ("Yes, deploy"). The first smoke
+(`mrc-c1_from_sft_smoke`, job 25123218, "Yes, submit it") ran to its end on 2026-11-30 and shows every point
+section 5 lists for it. No run is submitted** (section 10).
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -125,10 +126,15 @@ Estimates from the card time stages A and B took (GPU samples of their jobs); no
 | `control_noforks`, nine iterations | about 35 to 65: stage B's updates and evaluations with stage A's rollouts |
 | `c1_from_sft`, `c1_from_stageb`, `c1_deterrence`: nine iterations each | about 55 to 75: stage B (about 8.5 an iteration) less the forks not made (stage B's forks took 2.0 to 3.5 an iteration) |
 | The training pass of stage B's adapter (2,093 cases) | about 10 on cards that hold two workers, about 20 on smaller ones: the supervised model's pass took 17.2 hours of episode time (29.6 s a case, read 2026-11-29), and stage B's adapter takes about a sixth more actions an episode; the workplan's estimate is 6 to 9 |
-| Each smoke | about 1 to 2 |
+| The first smoke, measured (job 25123218) | 1.6: 30 minutes before a preemption and 67 after |
+| The deterrence smoke | about 1 to 2 |
 
 The workplan counts the skip of cases no branch can beat as about 60% of the fork time. On stage B's stored fork
 records the states that skip covers took 28% to 63% of the branch time, by iteration (measured 2026-11-28).
+
+The first smoke ran at stage B's speed, so the estimates stand: 13.3 and 15.0 s a branch (stage B: 14.6 to 18.6
+by iteration) and 14.5 and 16.1 s a row of an update (stage B's four updates that no preemption cut: 14.9 to
+17.5). A forked state had 4.6 branches (stage B: 5.9 to 7.0), and one of the four drawn cases was not forked.
 
 `submit_cell.sh` counts 8 hours an iteration for the control and 10 for the other runs when it sets the links of a
 chain (11 hours of each 12-hour link, plus one spare): 8 links for `control 9`, 10 for the others. A link leaves at
@@ -182,8 +188,11 @@ once when the target is reached.
 
 Not checked:
 
-- **Nothing of this build has run on the real model.** The dual clip, the cap, the KL term on supervised rows, the
-  group multiplicity, the skip, the repeat cost and the deterrence rows have run with stand-ins and tiny models.
+- **On the real model, only the first smoke has run** (section 10): the first arm's settings at the size of four
+  cases and five optimizer steps. Still run with stand-ins and tiny models alone: the dual clip taking a token
+  out (it took none), the cap binding on a taught call (the report keeps no count of it), the deterrence rows,
+  the start from stage B with another adapter as the KL reference, and a batch of full size (eight steps of four
+  groups each).
 - The cluster could not be reached while the cell was prepared. Both points left open then were read at the
   deploy (section 10): stage B's `iteration_005` holds its adapter, `evaluation.json` and 300 episodes, and
   stage B's third evaluation is in.
@@ -223,6 +232,69 @@ since stage B's commit parse under the job environment's Python (3.12.13; this m
 **Submitted 2026-11-29, 23:53 UTC, on the user's word ("Yes, submit it")**: `submit_cell.sh c1-smoke`, which is
 `mrc-c1_from_sft_smoke`, job 25123218, from the source at f193920: two small iterations of the first arm in one
 job with a four-hour limit. It started within two minutes, on ga020. Section 5 says what it is read for.
+
+**The first smoke, read 2026-11-30, 01:38 UTC: complete, and every point of section 5 holds.** Job 25123218 took
+1.6 card-hours in two stints with two workers each: 30 minutes on an A100 of 80 GB (ga020), cut by a preemption
+during the forks of the first iteration, and 67 minutes on an RTX PRO 6000 Blackwell of 96 GB (gr104). After the
+preemption the rollout phase sampled no group a second time and kept the fork case written before the cut. No log
+holds a traceback or a memory failure, and the job left with its completion marker.
+
+| | Iteration 0 | Iteration 1 |
+| --- | --- | --- |
+| Sampled episodes | 8 in 4 groups | 8 in 4 groups |
+| Sampled episodes repaired: of the 3 cases the starting adapter leaves unrepaired; of the 1 it repairs | 0 of 6; 2 of 2 | 0 of 6; 2 of 2 |
+| Groups whose samples differ in reward | 4 | 1 |
+| Cases forked; not forked, as no branch can beat them | 3; 1 | 3; 1 |
+| Forked states, branches | 22, 102 | 17, 78 |
+| Unrepaired greedy episodes that one forced step repairs | 3 of 3 | 3 of 3 |
+| Fork rows in the update, of the branches kept | 4 of 4, none unrendered | 4 of 4, none unrendered |
+| Rows: sampled with an advantage, preservation, fork | 40, 0, 4 | 8, 13, 4 |
+| Optimizer steps (rows a step) | 1 (44), new optimizer | 4 (9, 4, 7, 5), optimizer carried from step 1 to 5 |
+| Policy loss by step | 0.049 | 0.0013, 0, 0, 0 |
+| Supervised loss by step | 0.513 | 0.537, 0, 2.339, 0.148 |
+| KL to the supervised model by step | 0 | 0.0007, 0.0000001, 0.0003, 0.0088 |
+| Gradient norm by step | 2.52 | 1.67, 0.00001, 1.08, 0.98 |
+| Tokens the dual clip took out of the gradient | 0 | 0 in each step |
+| First step against the sampled log-probabilities: mean distance (limit 0.2), largest, tokens beyond the clip range | 0.0064, 0.44, 9 of 723 | 0.00009, 0.006, 0 of 151 |
+| Integrity checks | ok, no failure, no warning | ok, no failure, no warning |
+| Update | 11.8 minutes, 16.1 s a row | 6.0 minutes, 14.5 s a row |
+| Forks, the workers' summed time | 0.42 h, 15.0 s a branch | 0.29 h, 13.3 s a branch |
+| The 8 development cases, solved (before any update: 4) | 4, none gained or lost | 5, one gained, none lost |
+
+Against section 5:
+
+- **One step, then four with the optimizer carried.** Yes.
+- **The fork rows render and train, the KL is finite, the integrity checks pass.** Yes. The KL of the first step
+  is exactly zero because the model is its own reference there; it is above zero from the second update on.
+- **The zeros of the second update come from the smoke's size.** A step holds whole groups, and four groups went
+  into four steps. Three groups had no reward spread, so their rows are preservation rows: no advantage, the KL
+  term alone. The case that was not forked has no fork row either, so its step (the second) had a gradient norm
+  of 0.00001. A run puts 32 groups into eight steps.
+- **`cases no branch can beat, not forked`**: one in each iteration, the one drawn case whose greedy episode ends
+  solved and declared.
+- **The dual clip took no token out** in any of the five steps. The largest distance from the sampler was 0.44 in
+  the logarithm, and the dual clip acts from log 3 = 1.10. It has still not acted on the real model.
+- **Memory**: 66,361 MiB at the peak with two workers (the evaluations and the rollout with forks), the same on
+  both cards, which leaves about 15 GB of an 80 GB card. An update, one process, peaked at about 38 GB.
+- **Time**: section 6. The reference pass the KL term adds on fork rows does not show in the time a row at this
+  share of fork rows (4 of 44 and 4 of 25).
+
+What the smoke does not show:
+
+- **Whether the cap `log 0.75` ever binds.** The report keeps no count of taught calls at the cap. In the first
+  step of a batch it cannot bind: a taught call is another tool than the model's own first choice at that
+  state, so the model gives it at most 0.5. It can bind only in a later step of a batch, after earlier steps
+  have moved the model.
+- The dual clip acting, a batch of full size, the deterrence rows and the start from stage B (section 9).
+- **A score.** Eight development cases and five optimizer steps say nothing about the arm.
+
+One number to keep: the first update trained, on the Blackwell card, rows sampled on the A100 before the
+preemption. Its recomputed log-probabilities lay 0.0064 from the sampled ones on average (0.06 on the tokens the
+model is unsure of), against 0.00009 in the second update, sampled and trained on one card. Stage B's first
+steps lay between 0.0005 and 0.0051, and the limit is 0.2.
+
+Next in section 4's order, each on the user's word: the runs from the supervised model (step 3) and the training
+pass of stage B's adapter (step 4).
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
