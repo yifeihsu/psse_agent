@@ -11,7 +11,7 @@
   "max_actions": 16,
   "table_versions": 2,
   "samples_per_root": 8,
-  "seed": 20261128,
+  "seed": 20261122,
   "temperature": 1.0,
   "roots_per_iteration": null,
   "root_sampling": {},

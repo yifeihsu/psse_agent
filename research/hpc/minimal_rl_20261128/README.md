@@ -46,7 +46,15 @@ iteration's folder is not in that form, and the folder named holds no `evaluatio
 evaluated stage B's adapter a second time (about 1.5 card-hours each) and compared its results with that second
 evaluation, not with the one that gave 213. Now the closing job of the training pass copies stage B's 300
 episodes, checks that they give the totals stage B recorded, and writes `out/eval_dev300_stageb`; both configs
-name that folder. Nothing is evaluated twice. No other setting of any config was changed.
+name that folder. Nothing is evaluated twice. No other setting of any config was changed then.
+
+**The first arm has stage B's seed (the user's word, 2026-11-30).** `rl_stage_c1_from_sft.json` and its smoke had
+the build's seed, 20261128; they now have 20261122. A config has one seed: the driver draws each iteration's cases
+with it and seeds the sampled episodes, the preservation draw and the update from it. The arm reads the split
+stage B read (the supervised model's pass over the training cases), and the code of the draw has not changed since
+stage B's commit, so the arm draws stage B's cases in every iteration; `test_cell.py` draws nine iterations under
+both configs. The arms from stage B keep 20261128: they draw from the pass of stage B's adapter, another split,
+where no seed gives stage B's cases.
 
 **One line of the build's code was moved back.** The build split `generate_text` in
 `psse_env/dagger/research_policy_factory.py` into a shared helper, for its candidate decoding. Every rollout,
@@ -68,8 +76,8 @@ differ.
 | Run (`RL_RUN`) | Against | Differs in |
 | --- | --- | --- |
 | `control_noforks` | stage B | forks off. Same seed, so the same cases are drawn. |
-| `c1_from_sft` | stage B | dual clip 3.0; the cap `log 0.75` on a taught call; the KL term on supervised rows; group multiplicity of the preservation rows; `repeat_tool_error` 0.05; `own_tool_samples` 2 to 0; no forks of a case no branch can beat; **and the seed** (20261128), so other cases are drawn than stage B drew. |
-| `c1_from_stageb` | `c1_from_sft` | starts from stage B's adapter after 41 steps; draws by that adapter's own pass over the training cases; baseline is stage B's evaluation of it (213); KL reference stays the supervised model; learning rate 2e-5 to 1.5e-5. |
+| `c1_from_sft` | stage B | dual clip 3.0; the cap `log 0.75` on a taught call; the KL term on supervised rows; group multiplicity of the preservation rows; `repeat_tool_error` 0.05; `own_tool_samples` 2 to 0; no forks of a case no branch can beat. Same seed (since 2026-11-30), so the same cases are drawn. |
+| `c1_from_stageb` | `c1_from_sft` | starts from stage B's adapter after 41 steps; draws by that adapter's own pass over the training cases, with the build's seed (20261128); baseline is stage B's evaluation of it (213); KL reference stays the supervised model; learning rate 2e-5 to 1.5e-5. |
 | `c1_deterrence` | `c1_from_stageb` | deterrence rows (weight 0.5, branches at least 0.25 below a greedy return of at least 0.5, call probability at least 0.05, one a state); every case is forked. |
 
 Every run keeps stage B's draw of 20 unrepaired and 12 repaired cases by 8 samples, eight optimizer steps a batch
@@ -147,8 +155,10 @@ once when the target is reached.
   208 after 65 (24 gained, 14 lost).
 - The runs from stage B are compared with stage B's 213 by the driver. Their comparison with the supervised
   model's 198 is not printed; it is made from the stored episodes.
-- `c1_from_sft` against stage B changes seven settings and the draw at once. The control uses stage B's seed, so
-  the control against stage B is the forks alone.
+- `c1_from_sft` against stage B changes seven settings at once and nothing else. It has stage B's seed, so it
+  draws stage B's cases in every iteration, and its first rollout samples them from the same adapter with stage
+  B's seeds; the two runs part at the first forks and the first update. The control has the same seed, so the
+  control against stage B is the forks alone.
 - **The line to watch in every iteration**: `focus, cases repaired by the starting adapter: ... episodes repaired
   X of 96`. In stage B it read 91, 81, 63 and 75 of 96 in iterations 5 to 8 (sampled by the adapters after 33,
   41, 49 and 57 steps); the evaluation after 65 steps then came out five below the one after 41. This cell has
@@ -157,12 +167,15 @@ once when the target is reached.
 
 ## 8. Local checks
 
-- `research/hpc/minimal_rl_20261128/test_cell.py` (28 tests): the scripts parse; other cells' folders are only
-  read; the configs differ as section 3 says; the smokes differ from their runs in size alone; the stages run on
+- `research/hpc/minimal_rl_20261128/test_cell.py` (29 tests): the scripts parse; other cells' folders are only
+  read; the configs differ as section 3 says; the first arm draws stage B's cases in each of nine iterations (on
+  a split of the size the supervised model's pass left) and drew others under its former seed; the smokes differ
+  from their runs in size alone; the stages run on
   stand-ins for the driver, the evaluation and the adoption (the order of phases, what each run waits for, a
   failed update, the training pass and its closing job); the submit script runs on stand-ins for `sbatch` and
   `squeue` (what each command submits, the links of a chain, what is refused until the training pass is there);
-  the status reader reads a run of the real driver with forks, deterrence rows and the dual clip.
+  the status reader reads a run of the real driver with forks, deterrence rows and the dual clip, and shows the
+  dual clip's count from the update's clip check (section 10 has why).
 - In the same file, a dry run of every run's own settings: the reward, the rows, the forks and the update of each
   of the four run configs, as they are, through the real driver for three iterations. Replaced are the paths, the
   size of the draw (one unrepaired and one repaired case, two steps a batch) and the model: a tiny one with no
@@ -201,18 +214,18 @@ Not checked:
   `generate_text` it brought was (section 2).
 - Every cost in section 6.
 
+Settled by the user on 2026-11-30:
+
+1. **The first arm's seed is stage B's** (20261122; section 2).
+2. **The runs from stage B start from `iteration_005`** (41 steps, 213, stage B's best evaluated adapter): the
+   training pass of that adapter is submitted (section 10).
+3. **The control is left unsubmitted for now** (about 35 to 65 card-hours).
+
 Open, all the user's:
 
-1. **Which iteration of stage B the two runs start from.** `iteration_005` (41 steps, 213) is named now, and
-   with the third evaluation in (208 after 65 steps) it is still stage B's best evaluated adapter, the one the
-   workplan asks for. Another iteration is one line in `cell.env`, `status_cell.sh` and `deploy_from_windows.sh`
-   and the adapter path in the two configs and their smoke; `test_cell.py` holds them to one another. It is
-   settled before the training pass, which is of that adapter.
-2. Whether the control runs (about 35 to 65 card-hours).
-3. Whether `c1_from_sft` keeps its new seed or takes stage B's (20261122), which would leave the settings as the
-   only difference from stage B.
-4. Whether the deterrence arm runs, after its smoke shows how many rows it has.
-5. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
+1. Whether the control runs later.
+2. Whether the deterrence arm runs, after its smoke shows how many rows it has.
+3. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
 
 ## 10. Cluster record
 
@@ -293,8 +306,12 @@ preemption. Its recomputed log-probabilities lay 0.0064 from the sampled ones on
 model is unsure of), against 0.00009 in the second update, sampled and trained on one card. Stage B's first
 steps lay between 0.0005 and 0.0051, and the limit is 0.2.
 
-Next in section 4's order, each on the user's word: the runs from the supervised model (step 3) and the training
-pass of stage B's adapter (step 4).
+**Correction to the status script (2026-11-30, the user's finding).** `status_cell.sh` took the dual clip's count
+from the update's on-policy check. That record holds a counter of the same name which nothing fills: the
+on-policy check is recorded without the advantage, and only the clip check counts the tokens the dual clip takes
+out. The line read zero whatever happened. The smoke's reading above stands on another read: the two update
+reports themselves, read on 2026-11-30 at 01:41 UTC, hold zero in the clip check of each of the five steps. The
+script reads the clip check since the commit that changed the seed, and it says so when a run has no dual clip.
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's

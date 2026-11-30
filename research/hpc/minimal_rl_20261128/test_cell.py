@@ -213,7 +213,8 @@ class ConfigTests(unittest.TestCase):
         })
         self.assertFalse(MinimalRLConfig.load(CELL / "rl_control_noforks.json").fork_settings().enabled)
 
-    def test_the_first_arm_is_stage_b_with_the_workplans_settings_and_another_draw(self) -> None:
+    def test_the_first_arm_is_stage_b_with_the_workplans_settings_and_stage_bs_draw(self) -> None:
+        # Stage B's seed (the user's word, 2026-11-30): the settings below are all the arm differs in.
         self.assertEqual(_differences(_config("rl_forks.json", STAGE_B_CELL), _config("rl_stage_c1_from_sft.json")), {
             "forks.own_tool_samples": (2, 0),
             "forks.skip_unbeatable_cases": (None, True),
@@ -223,8 +224,6 @@ class ConfigTests(unittest.TestCase):
             "reward.repeat_tool_error": (None, 0.05),
             "reward.repeat_tool_error_cap": (None, 1.0),
             "rows.preservation_multiplicity": (None, "group"),
-            # Another seed: the arm draws other cases than stage B did, so the two differ in the draw as well.
-            "seed": (20261122, 20261128),
             "update.dual_clip_ratio": (None, 3.0),
             "update.kl_on_supervised": (None, True),
             "update.supervised_max_seq_logprob": (None, -0.287682),
@@ -233,6 +232,29 @@ class ConfigTests(unittest.TestCase):
         forks = config.fork_settings()
         self.assertEqual((forks.enabled, forks.skip_unbeatable_cases, forks.deterrence_weight), (True, True, 0.0))
 
+    def test_the_first_arm_draws_stage_bs_cases_in_every_iteration(self) -> None:
+        from research.minimal_env.rl_train import focused_draw
+
+        stage_b = MinimalRLConfig.load(STAGE_B_CELL / "rl_forks.json")
+        arm = MinimalRLConfig.load(CELL / "rl_stage_c1_from_sft.json")
+        self.assertEqual((arm.seed, arm.samples_per_root), (stage_b.seed, stage_b.samples_per_root))
+        # Both runs draw from one split: the supervised model's pass over the cases a truth-built sequence repairs.
+        for key in ("truth_sequences", "evaluation", "failed_per_iteration", "solved_per_iteration"):
+            self.assertEqual(arm.focus[key], stage_b.focus[key], key)
+        self.assertEqual((arm.initial_adapter, arm.training_suite), (stage_b.initial_adapter, stage_b.training_suite))
+        # The draw itself, on a split of the size that pass left (502 unrepaired, 1,591 repaired): the same cases in
+        # the same order in each of the nine iterations, and other cases under the seed the arm had before.
+        cases = {"failed": [{"scenario_id": f"failed_{index}"} for index in range(502)],
+                 "solved": [{"scenario_id": f"solved_{index}"} for index in range(1591)]}
+        before = MinimalRLConfig(**{**_config("rl_stage_c1_from_sft.json"), "seed": 20261128})
+        for iteration in range(9):
+            drawn = focused_draw(arm, cases, iteration)
+            self.assertEqual(drawn, focused_draw(stage_b, cases, iteration), iteration)
+            self.assertEqual((len(drawn[0]), len(drawn[1])), (20, 12), iteration)
+            self.assertNotEqual(drawn, focused_draw(before, cases, iteration), iteration)
+        # The smoke's seed follows its run's (the smoke differs from it in size alone).
+        self.assertEqual(MinimalRLConfig.load(CELL / "rl_stage_c1_from_sft_smoke.json").seed, arm.seed)
+
     def test_the_arm_from_stage_b_changes_the_start_the_draw_the_baseline_and_the_rate(self) -> None:
         self.assertEqual(_differences(_config("rl_stage_c1_from_sft.json"), _config("rl_stage_c1_from_stageb.json")), {
             "baseline_from": (f"{SFT_WORK}/out/eval_dev300_base", f"{WORK}/out/eval_dev300_stageb"),
@@ -240,6 +262,9 @@ class ConfigTests(unittest.TestCase):
             "initial_adapter": (f"{SFT_WORK}/out/pass_base/training/lora", f"{STAGE_B_WORK}/out/forks/iteration_005/adapter"),
             "kl_reference_adapter": (None, f"{SFT_WORK}/out/pass_base/training/lora"),
             "output_dir": (f"{WORK}/out/c1_from_sft", f"{WORK}/out/c1_from_stageb"),
+            # The build's seed is kept here: this arm draws from the pass of stage B's adapter, another split, so
+            # no seed would give it stage B's cases.
+            "seed": (20261122, 20261128),
             "update.learning_rate": (2e-05, 1.5e-05),
         })
 
@@ -866,8 +891,12 @@ class ConfigDryRunTests(unittest.TestCase):
             # One step while the optimizer is new, then the batch's steps with the optimizer carried.
             self.assertEqual(report["update"]["optimizer_steps"], 1 if iteration == 0 else 2, label)
             self.assertEqual(report["optimizer"]["steps_before"], (0, 1, 3)[iteration], label)
+            # One record a step of the distance from the sampler and one of the clip.  The clip's record is where the
+            # dual clip counts the tokens it takes out, which is the one the status script reads.
             self.assertEqual(len(report["update"]["on_policy_check"]), report["update"]["optimizer_steps"], label)
-            self.assertIn("dual_clipped_tokens", report["update"]["on_policy_check"][0], label)
+            self.assertEqual(len(report["update"]["clip_check"]), report["update"]["optimizer_steps"], label)
+            self.assertIn("dual_clipped_tokens", report["update"]["clip_check"][0], label)
+            self.assertEqual(report["update"]["settings"]["dual_clip_ratio"], real["update"].get("dual_clip_ratio"), label)
             # Evaluated every third iteration, case by case against the baseline.
             if iteration < 2:
                 self.assertIn("skipped", evaluation, label)
@@ -995,7 +1024,25 @@ class StatusTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 for phase in ("rollout", "update", "evaluate", "rollout", "update", "evaluate"):
                     rl.run_phase(config, phase)
+            # The dual clip's count is the clip check's.  The on-policy check holds a counter of the same name that
+            # the update never fills, so the two are told apart here: the reader must show the clip check's.
+            written = iteration_dir(config, 1) / "update_report.json"
+            marked = json.loads(written.read_text(encoding="utf-8"))
+            self.assertEqual((len(marked["update"]["clip_check"]), len(marked["update"]["on_policy_check"])), (2, 2))
+            for step, (clip, on_policy) in enumerate(zip(marked["update"]["clip_check"], marked["update"]["on_policy_check"])):
+                clip["dual_clipped_tokens"], on_policy["dual_clipped_tokens"] = 5 + 2 * step, 0
+            written.write_text(json.dumps(marked), encoding="utf-8")
             printed = subprocess.run([sys.executable, "-", config.output_dir], input=reader, capture_output=True, text=True, check=False)
+            # A run without a dual clip (the control) and an update without a clip check say so, not zero.
+            for change, said in ((lambda update: update["settings"].update(dual_clip_ratio=None), "none (the run has no dual clip)"),
+                                 (lambda update: update.update(clip_check=[]), "not recorded (the update holds no clip check)")):
+                other = json.loads(json.dumps(marked))
+                change(other["update"])
+                written.write_text(json.dumps(other), encoding="utf-8")
+                again = subprocess.run([sys.executable, "-", config.output_dir], input=reader, capture_output=True, text=True, check=False)
+                self.assertEqual(again.returncode, 0, again.stderr)
+                self.assertIn(f"update: tokens the dual clip took out of the gradient by step {said}", again.stdout)
+            written.write_text(json.dumps(marked), encoding="utf-8")
             # What the runs from stage B read, as the training pass and its closing job leave it under the cell's out.
             out = Path(folder) / "out"
             empty = subprocess.run([sys.executable, "-", str(out)], input=pass_reader, capture_output=True, text=True, check=False)
@@ -1032,7 +1079,7 @@ class StatusTests(unittest.TestCase):
                       f"below the probability 0.0: 0; by tool {json.dumps(deterrence['rows_by_tool'], sort_keys=True)}; weight 0.5; "
                       f"no stored observation 0, not rendered 0, over the input limit 0", later)
         self.assertRegex(later, r"update: 2 step\(s\) on \d+ rows")
-        self.assertRegex(later, r"update: tokens the dual clip took out of the gradient by step \[\d+, \d+\]")
+        self.assertIn("update: tokens the dual clip took out of the gradient by step [5, 7]", later)
         self.assertIn("integrity: ok True; failures []", later)
         self.assertRegex(later, r"evaluation: cases 2, solved \d, ")
         self.assertRegex(later, r"solver calls: substation \d+, WLS \d+, parameter fits \d+, measurement repairs \d+")

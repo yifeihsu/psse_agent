@@ -184,8 +184,16 @@ for folder in sorted(glob.glob(f"{run}/iteration_*")):
             print("        update: mean |log ratio| to the sampler by step "
                   + json.dumps([check.get("mean_abs_log_ratio") for check in checks])
                   + ", on uncertain tokens " + json.dumps([check.get("uncertain_mean_abs_log_ratio") for check in checks]))
-            print("        update: tokens the dual clip took out of the gradient by step "
-                  + json.dumps([check.get("dual_clipped_tokens") for check in checks]))
+            # The clip check counts them.  The on-policy check holds a counter of the same name that nothing fills
+            # (it is recorded without the advantage), so it reads zero whatever the dual clip did.
+            clips = update.get("clip_check") or []
+            if (update.get("settings") or {}).get("dual_clip_ratio") is None:
+                taken = "none (the run has no dual clip)"
+            elif not clips:
+                taken = "not recorded (the update holds no clip check)"
+            else:
+                taken = json.dumps([clip.get("dual_clipped_tokens") for clip in clips])
+            print("        update: tokens the dual clip took out of the gradient by step " + taken)
             print(f"        update: optimizer {json.dumps(report.get('optimizer'), sort_keys=True)}; KL reference {report.get('kl_reference')}; "
                   f"resumed from {update.get('resumed_from')}")
         integrity = report.get("integrity") or {}
