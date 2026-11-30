@@ -1,8 +1,10 @@
 # Minimal RL Streamlined Stage C Cell (`minimal_rl_20261128`)
 
-**Status: DEPLOYED 2026-11-29 at f193920, on the user's word ("Yes, deploy"). The first smoke
-(`mrc-c1_from_sft_smoke`, job 25123218, "Yes, submit it") ran to its end on 2026-11-30 and shows every point
-section 5 lists for it. No run is submitted** (section 10).
+**Status: RUNNING since 2026-11-30, 02:53 UTC, on the user's word: the first-arm run `mrc-c1_from_sft` to nine
+iterations (ten links, jobs 25135796 to 25135805) and the training pass of stage B's adapter (`mrc-train-pass`,
+jobs 25135862 to 25135865, closing job 25135866). The source on the cluster is at 64c23b8 (redeployed 2026-11-30
+with stage B's seed in the first arm). The control is left unsubmitted for now** (section 10). The first smoke
+(job 25123218) ran to its end on 2026-11-30 and shows every point section 5 lists for it.
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -311,7 +313,37 @@ from the update's on-policy check. That record holds a counter of the same name 
 on-policy check is recorded without the advantage, and only the clip check counts the tokens the dual clip takes
 out. The line read zero whatever happened. The smoke's reading above stands on another read: the two update
 reports themselves, read on 2026-11-30 at 01:41 UTC, hold zero in the clip check of each of the five steps. The
-script reads the clip check since the commit that changed the seed, and it says so when a run has no dual clip.
+script reads the clip check since the commit that changed the seed (64c23b8), and it says so when a run has no
+dual clip. Read again with the corrected script on 2026-11-30 at 02:55 UTC, the smoke's two lines are `[0]` and
+`[0, 0, 0, 0]`.
+
+**Redeployed 2026-11-30, 02:45 to 02:51 UTC, on the user's word**, with
+`deploy_from_windows.sh 64c23b88a2747c0659100e677a3ec4a13c1c1bc3`: the source moved from f193920 to 64c23b8 by a
+bundle of 11,930 bytes. Every check of the deploy passed, and no job of the cell was queued. The commit holds the
+first arm's seed and the corrected status script (section 2). Read after it, without writing anything there:
+
+- The source is at 64c23b8 with nothing changed, and every script parses.
+- The first arm, its smoke and stage B's config hold the same seed, training suite, starting adapter, samples a
+  case and focus settings.
+- **The draw is stage B's.** Recomputed from the deployed config on the split of the supervised model's pass (502
+  unrepaired and 1,591 repaired cases of the 2,093 with a sequence), each of the nine iterations draws the 32
+  cases stage B recorded (`out/forks/iteration_00N/roots.json`), in the same order. Under the former seed an
+  iteration shared at most one case with stage B's.
+- The baseline the run adopts is the supervised model's evaluation of the development cases (198 solved): its
+  settings and its adapter are the run's.
+
+**Submitted 2026-11-30, 02:53 UTC, on the user's word ("Redeploy, then submit c1-sft 9 and train-pass (leave
+control unsubmitted for now)")**, from the source at 64c23b8:
+
+| Command | Jobs |
+| --- | --- |
+| `submit_cell.sh c1-sft 9` | `mrc-c1_from_sft`, from iteration 0 to 9: ten links, jobs 25135796 to 25135805, each after the one before it |
+| `submit_cell.sh train-pass` | `mrc-train-pass`: four parts, jobs 25135862 to 25135865, and the closing job 25135866 after them |
+
+Read at 02:56 UTC: the first link of the run started within a minute, on an H200 (gh112), with two workers. It
+took the supervised model's evaluation as its baseline (198 of the 247 a truth-built sequence repairs) and began
+its first rollout at 02:56:21. All four parts of the pass were running three minutes after their submission
+(gh112 and gh115).
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
