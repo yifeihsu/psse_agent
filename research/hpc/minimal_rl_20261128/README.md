@@ -444,7 +444,51 @@ which is `mrc-c1_deterrence_smoke`, job 25154254, from the source at 64c23b8: tw
 deterrence arm in one job with a four-hour limit. It is the first run of the cell to start from stage B's
 adapter, with the supervised adapter as the KL reference, and the first to read the pool the training pass made.
 Section 5 says what it is read for. It started within a minute, on gr101. The two runs from stage B
-(`c1-stageb`, `c1-deterrence`) wait for its reading and for the user's word.
+(`c1-stageb`, `c1-deterrence`) wait for its reading. **The user's word for them, 2026-11-30: "Submit the jobs
+once the smoke finished."** Read as: once it has finished cleanly (its completion marker, no traceback, both
+updates through their integrity checks, the start from stage B's adapter with the supervised adapter as the KL
+reference). If it shows no deterrence row in either update, `c1-deterrence` is held for the user.
+
+**The run's first update, read 2026-11-30, 06:37 UTC: one step on 436 rows, and every integrity check passed.**
+Iteration 0 took 3.7 card-hours on the H200 (rollout with forks 2.2, update 1.5). Stage B's first iteration is
+the same 32 cases from the same adapter under the same seeds, so the two stand side by side:
+
+| | This run, iteration 0 | Stage B, iteration 0 |
+| --- | ---: | ---: |
+| Sampled episodes repaired, of 256 | 102 | 99 |
+| Of the 160 on cases the supervised model leaves unrepaired (cases with a repaired sample, of 20) | 12 (6) | 9 (4) |
+| Of the 96 on cases it repairs | 90 | 90 |
+| False resolved; declared unresolved; out of budget | 85; 56; 13 | 90; 52; 15 |
+| Mean actions | 5.41 | 5.45 |
+| Unrepaired greedy episodes; those one forced step repairs | 20; 14 | 20; 14 |
+| Cases not forked, as no branch can beat them | 12 | no such skip |
+| Forked states; branches | 171; 558 | 170; 1,004 |
+| Forks, the workers' summed time | 2.03 h | 4.32 h |
+| Branches kept to teach (those that repair an unrepaired case) | 28 (15) | 27 (14) |
+| By tool: `finish`, `undo`, `inspect`, `correct_parameters`, `correct_topology` | 11, 6, 5, 3, 3 | 12, 5, 4, 3, 3 |
+| Rows: sampled with an advantage, preservation, fork | 354, 54, 28 | 348, 54, 27 |
+| Policy loss; supervised loss; gradient norm before clipping | 0.087; 0.639; 5.33 | 0.034; 0.580; 4.56 |
+| First step against the sampled log-probabilities: mean distance, on the tokens the model is unsure of, largest | 0.00054, 0.0079, 0.74 | 0.00078, 0.0094, 0.71 |
+| Tokens beyond the clip range | 7 of 22,118 | 11 of 15,664 |
+| Tokens the dual clip took out | 0 | no dual clip |
+| Update | 1.40 h, 11.5 s a row | 1.77 h, 14.9 s a row |
+
+- **The draw and the greedy episodes are stage B's; the sampled episodes are close, not equal.** By class the
+  same cases end unrepaired and the same ones are repaired by one forced step. The sampled episodes differ in
+  places (102 against 99 repaired): a sampled token is not reproducible across cards and builds, and one that
+  differs sends its episode another way.
+- **The forks cost 47% of stage B's** for one more kept branch: 446 fewer branches, from the 12 cases that are
+  not forked and from `forks.own_tool_samples` 0 (no further samples of the model's own tool at a state).
+- **The losses are not on one scale with stage B's.** This build's reward also charges repeated tool errors (the
+  mean reward of the sampled episodes is 0.029 against 0.064), so the advantages differ.
+- **The dual clip took no token out.** The largest distance from the sampler was 0.74 in the logarithm, and the
+  dual clip acts from log 3 = 1.10. It has still not acted on the real model.
+- **Memory**: the update, one process, peaked at 40.0 GB on the card; the rollout with two workers at 67.2 GB.
+- Not shown yet: a batch of eight steps (iteration 1), where the optimizer is carried, the KL term is above
+  zero and the cap on a taught call can bind.
+
+The deterrence smoke at that read (06:37 UTC, 36 minutes in, on gr101 with two workers): it started from stage
+B's adapter, solved 6 of its 8 development cases before any update, and is in its first rollout.
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
