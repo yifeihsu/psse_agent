@@ -7,7 +7,9 @@ to 25170087). The training pass of stage B's adapter (`mrc-train-pass`, jobs 251
 since 05:05 UTC, and the deterrence smoke (`mrc-c1_deterrence_smoke`, job 25154254) since 08:31 UTC. The source
 on the cluster is at 64c23b8 (redeployed 2026-11-30 with stage B's seed in the first arm). The control is left
 unsubmitted for now** (section 10). Both smokes (jobs 25123218 and 25154254) ran to their end and show every point
-section 5 lists for them.
+section 5 lists for them. The first-arm run has taken 9 optimizer steps in two iterations, both updates through
+their integrity checks (read 2026-11-30, 11:39 UTC); its first evaluation follows iteration 2. No evaluation of
+this cell is in yet.
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -141,6 +143,7 @@ Estimates from the card time stages A and B took (GPU samples of their jobs), ex
 | The training pass of stage B's adapter (2,093 cases), measured (jobs 25135862 to 25135866) | 8.1 on four H200s with two workers each: 13.9 s of card time a case. The estimate was about 10 on such cards (the supervised model's pass took 17.2 hours of episode time, 29.6 s a case, and stage B's adapter takes about a sixth more actions an episode); the workplan's was 6 to 9 |
 | The first smoke, measured (job 25123218) | 1.6: 30 minutes before a preemption and 67 after |
 | The deterrence smoke, measured (job 25154254) | 2.5 in one stint on an RTX PRO 6000 Blackwell (the estimate was 1 to 2) |
+| `c1_from_sft`, measured: iterations 0 and 1, neither with an evaluation | 3.7 on an H200 (rollout with forks 2.2, update 1.5) and 4.8 in three stints (rollout with forks 2.8 on two H200s and a Blackwell card, two preemptions; update 2.0 on the Blackwell card). An update row took 11.5 s on the H200 and 15.2 s on the Blackwell card |
 
 The workplan counts the skip of cases no branch can beat as about 60% of the fork time. On stage B's stored fork
 records the states that skip covers took 28% to 63% of the branch time, by iteration (measured 2026-11-28).
@@ -212,11 +215,18 @@ once when the target is reached.
 
 Not checked:
 
-- **On the real model, the two smokes have run and the first arm's first update** (section 10). Still run with
-  stand-ins and tiny models alone: the dual clip taking a token out (it took none in any of the eleven steps so
-  far), the cap binding on a taught call (the report keeps no count of it), and a batch of full size (eight
-  steps of four groups each; the first arm's second update is the first). The deterrence smoke showed the
-  deterrence rows and the start from stage B with another adapter as the KL reference.
+- **On the real model, the two smokes have run and the first arm's first two updates** (section 10). The second
+  is the first batch of full size (eight steps of four groups each), and in it the dual clip took tokens out for
+  the first time (8, in three of the eight steps; none in the eleven steps before). The deterrence smoke showed
+  the deterrence rows and the start from stage B with another adapter as the KL reference. Still run with
+  stand-ins and tiny models alone: the cap binding on a taught call (the report keeps no count of it), and a
+  full batch with deterrence rows (the first update of `c1_deterrence` is one step; its second is the first).
+- **An update's later steps clip against log-probabilities another card may have written** (section 10, the
+  first arm's second update). The first step of an update clips against its own forward pass; steps two to eight
+  clip against what the sampler recorded. Where a preemption moved the run to another card between the sampling
+  and the update, the two differ before the model has moved: by 0.094 on the tokens the model is unsure of in
+  that update, with 26 of 2,314 tokens beyond the clip range. The update's check on it passes with room (0.0048
+  on average against a limit of 0.2), and nothing was changed for it.
 - **The opening record of a run's log named the starting adapter as `kl_reference`, whatever
   `kl_reference_adapter` says** (the record of the input checks, `research/minimal_env/rl_train.py`). In the
   logs of the runs from stage B that line is wrong: the update reads the config's reference, and its report
@@ -606,6 +616,95 @@ minutes into it. Slurm requeued it both times, and it went on at 06:47 and at 08
 RTX PRO 6000 Blackwell (gr104). The rollout goes on from what is written: the 32 groups are sampled, and the
 forks continue (10 forked cases written at 08:33 UTC). No traceback. Its second update, the first batch of eight
 steps, is still to come.
+
+**The run's second update, read 2026-11-30, 11:39 UTC: eight steps on 458 rows with the optimizer carried, and
+every integrity check passed.** It is the first batch of full size on the real model. Iteration 1 took 4.8
+card-hours in three stints (rollout with forks 2.8, update 2.0). The 32 groups were sampled on an H200 (gh102,
+07:02 to 07:55 UTC), 10 cases were forked there, and after the second preemption an RTX PRO 6000 Blackwell
+(gr104) forked the other 22 and ran the whole update (09:33 to 11:32 UTC). The run's `iteration_001/roots.json`
+is byte for byte stage B's, so the two iterations stand side by side again, each sampled by its own adapter
+after one step:
+
+| | This run, iteration 1 | Stage B, iteration 1 |
+| --- | ---: | ---: |
+| Sampled episodes repaired, of 256 | 96 | 96 |
+| Of the 160 on cases the supervised model leaves unrepaired (cases with a repaired sample, of 20) | 9 (5) | 11 (5) |
+| Of the 96 on cases it repairs | 87 | 85 |
+| False resolved; declared unresolved; out of budget | 109; 48; 3 | 113; 41; 6 |
+| Mean actions | 4.84 | 4.98 |
+| Greedy episodes repaired, of 32; unrepaired ones that one forced step repairs | 11; 18 of 21 | 12; 17 of 20 |
+| Cases not forked, as no branch can beat them | 11 | no such skip |
+| Forked states; branches | 155; 582 | 152; 950 (823 ran) |
+| Forks, the workers' summed time | 2.41 h | 4.02 h |
+| Branches kept to teach (those that repair an unrepaired case) | 33 (18) | 29 (17) |
+| By tool: `finish`, `undo`, `inspect`, `correct_parameters`, `correct_topology`, `correct_measurements` | 14, 5, 4, 5, 4, 1 | 11, 4, 4, 5, 5, 0 |
+| Rows: sampled with an advantage, preservation, fork | 403, 22, 33 | 412, 26, 29 |
+| Optimizer steps (rows a step), the optimizer carried from step 1 to 9 | 8 (52, 52, 81, 105, 28, 52, 31, 57) | 8 (47, 76, 39, 64, 48, 115, 42, 36) |
+| Policy loss by step | -0.088, 0.011, 0.024, 0.320, 0.002, 0.036, -0.033, 0.038 | -0.016, 0.031, 0.021, -0.024, 0.013, 0.098, -0.027, 0.044 |
+| Supervised loss by step | 0.689, 1.098, 0.281, 0.426, 0.026, 0.105, 0.194, 0.826 | 0.805, 0.612, 0.474, 0.266, 0, 0.200, 0.542, 0.186 |
+| KL to the supervised model by step | 0.006, 0.011, 0.010, 0.004, 0.002, 0.584, 0.117, 0.066 | 0.006, 0.008, 0.002, 0.018, 0.132, 0.024, 0.862, 0.058 |
+| Gradient norm before clipping by step | 3.40, 3.12, 1.87, 2.73, 0.96, 2.15, 2.26, 2.46 | 3.50, 2.22, 2.39, 2.88, 3.44, 2.29, 2.32, 1.68 |
+| Rows cut to the row bound; the largest row norm before it | 41 of 458; 733 | 43 of 467; 199 |
+| Tokens beyond the clip range by step | 26, 26, 64, 31, 13, 53, 21, 58 (292 of 19,075, 1.5%) | 0, 47, 17, 47, 38, 47, 37, 24 (257 of 17,172, 1.5%) |
+| Tokens the dual clip took out by step | 0, 0, 0, 1, 0, 3, 0, 4 | no dual clip |
+| Update, on an RTX PRO 6000 Blackwell in both | 1.93 h, 15.2 s a row | 2.02 h, 15.6 s a row |
+
+- **The points the first update could not show.** The optimizer is carried from `iteration_000/optimizer.pt`
+  (steps 1 to 9, no new one). The KL to the supervised model is above zero in every step, 0.002 to 0.58; its
+  mean over the eight steps is 0.10 against stage B's 0.14, and its largest step (0.58, the sixth) is below
+  stage B's (0.86, the seventh). Whether the cap on a taught call bound is not recorded (section 9).
+- **The dual clip acted for the first time on the real model.** It took 8 sampled tokens out of the gradient: 1,
+  3 and 4 in the fourth, sixth and eighth step. Each is a token of a sample that scored below its group's mean
+  and that the model, moved by the earlier steps, gives more than three times the sampled probability.
+- **After one step each, the two adapters sample the same draw alike**: 96 of 256 episodes repaired in both, and
+  by class no count differs by more than one. The line to watch reads 87 of 96 (90 in iteration 0; stage B's
+  iteration 1: 85).
+- **The forks cost 60% of stage B's** (47% in iteration 0) for four more kept branches: 11 cases are not forked
+  and no further sample of the model's own tool is run.
+- **The update ran at stage B's speed on the same card type**, so the reference pass the KL term adds on fork
+  rows does not show at 33 fork rows of 458. A row took 11.5 s on the H200 in iteration 0.
+- **One row had a gradient norm of 733 before the row bound**, in the first step (stage B's largest in this
+  iteration: 199). The bound holds a row to 1.0, a fork row to 1.0 times its weight (at most 1.73 here), and it
+  cut 41 of the 458 rows, as many as in stage B (43 of 467).
+- **Memory**: the update peaked at 40.5 GB on the card, at 95% mean utilization.
+
+**One number to keep from it: the update trained on another card type than the one that sampled.** All 32 groups
+were sampled on the H200 and all eight steps ran on the Blackwell card. At the first step, before the model has
+moved, the recomputed log-probabilities lay 0.0048 from the sampled ones on average and 0.094 on the decision
+tokens (those sampled with a probability below 0.99: 118 of the step's 2,314), with a largest distance of 0.41
+and 26 tokens beyond the clip range of log 1.2 = 0.18. The update's check on it passes with room: the limit is
+0.2 on the average.
+
+| Update | Sampled on; first step on | Mean distance | On the decision tokens | Tokens beyond the clip range |
+| --- | --- | ---: | ---: | ---: |
+| `c1_from_sft`, iteration 0 | H200; the same card | 0.0005 | 0.008 | 7 of 22,118 |
+| `c1_from_sft`, iteration 1 | H200; Blackwell | 0.0048 | 0.094 | 26 of 2,314 |
+| First smoke, iteration 0 | A100; Blackwell | 0.0064 | 0.060 | 9 of 723 |
+| First smoke, iteration 1 | Blackwell; the same card | 0.0001 | 0.002 | 0 of 151 |
+| Deterrence smoke, iterations 0 and 1 | Blackwell; the same card | 0.0013, 0.0020 | 0.007, 0.010 | 0 of 919, 1 of 437 |
+| Stage B, iterations 0 to 8 | several card types across its stints | 0.0005 to 0.0051 | 0.008 to 0.032 | 0 to 28 |
+
+- **What the update does with the distance.** Its first step clips against its own forward pass
+  (`first_step_baseline` is `own`), so the ratio there is exactly one and the distance does not enter. Steps two
+  to eight clip against the sampled log-probabilities (`clip_reference` is `sampler`), so on their rows the
+  ratio holds this numerical distance beside the model's movement: a token off by more than 0.18 is clipped or
+  weighted as if the model had moved.
+- **Over the batch it does not show.** 1.5% of the tokens lie beyond the clip range, which is stage B's share in
+  an iteration sampled and trained on one card type (gr106, then gr103). The dual clip is out of its reach: it
+  acts from log 3 = 1.10, and the largest numerical distance was 0.41.
+- **The card type is not the whole of it.** In this cell the two updates trained on another card type than the
+  one that sampled have the largest distances on the decision tokens (0.060 and 0.094), and the five on one card
+  lie at 0.002 to 0.010. Stage B does not order that simply: its iteration 2 (sampled on a Blackwell card, first
+  step on an H200) reads 0.030, and its iteration 3 (two Blackwell cards, gr106 and gr105) 0.032. The check
+  compares the training forward pass with the cached decoding pass, which differ on one card too.
+- Nothing was changed for it, and a queued chain's settings do not change. Every update report holds the number
+  (`update.clip_check[0]`), so a later reading can be set beside it.
+
+**The three runs at that read (11:43 UTC).** `c1_from_sft` is in iteration 2's rollout on gr104 since 11:34 UTC;
+the update of iteration 2 takes it to 17 optimizer steps, and its first evaluation follows (stage B at 17 steps:
+208 of 247). `c1_from_stageb` (gr102) and `c1_deterrence` (gr101) are in their first rollout with no preemption:
+each has its 32 groups sampled (by 10:56 UTC, two hours after the start) and is forking, 10 and 9 cases written
+with 396 and 360 branches. Their first updates, one step each, follow the forks.
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
