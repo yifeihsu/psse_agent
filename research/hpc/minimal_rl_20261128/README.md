@@ -1356,7 +1356,7 @@ episodes repaired and 88 of 96 on the line to watch, where stage B's same iterat
     hour and a quarter to the five preemptions;
   - the first evaluation of `c1_deterrence` about 17:30 UTC, in place of 19:00 UTC.
 - Eight, nine and eight links wait behind the three running jobs. The control is not submitted.
-- **The session's watch** runs again since 05:50 UTC and ends with the session. It now also stops when a
+- **The session's watch** runs again since 05:45 UTC and ends with the session. It now also stops when a
   rollout's summary is written, and waits for the third rollout of `c1_from_stageb` and for each run's next
   evaluation; its floors on the line to watch are as before (80 for the first arm, 75 for the two runs from
   stage B).
