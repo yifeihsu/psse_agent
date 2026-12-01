@@ -65,9 +65,10 @@ evaluated adapter, and every iteration's adapter is kept. The run's sixth update
 deterrence rows, 15 of those against the handoff of a repaired case, one in each of 15 cases. A link of
 `c1_from_stageb` reached its 12 hours at 14:49 UTC and was followed 53 seconds later. `c1_deterrence` was
 preempted at 12:12 UTC (back after 8 minutes), and `c1_from_sft` and `c1_from_stageb` at 15:50 and 15:51 UTC;
-those two waited for a card at 16:05 UTC. No log has a traceback; the preemptions stand at 4, 8 and 3. The first
-evaluations of the two runs from stage B may come at about 21:00 UTC (`c1_from_stageb`) and 21:40 UTC
-(`c1_deterrence`), and the first arm's third, after 65 steps, at about 17:00 UTC on 2026-12-02 (section 10).
+those two waited for a card at 16:10 UTC, where the scheduler named 16:24 and 17:12 UTC for them. No log has a
+traceback; the preemptions stand at 4, 8 and 3. The first evaluations of the two runs from stage B may come at
+about 21:40 UTC (`c1_deterrence`) and 21:45 UTC (`c1_from_stageb`, four and a half hours after its job starts
+again), and the first arm's third, after 65 steps, at about 17:00 UTC on 2026-12-02 (section 10).
 
 
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
@@ -1780,8 +1781,8 @@ what closed after that read.
 
 - **When the next readings may come, if no link waits long** (each is a sum of estimates):
   - the first evaluation of `c1_from_stageb` about four and a half hours after its job starts again (537 rows
-    at about 19 s, then the evaluation of 1.65 hours): about 21:00 UTC if it starts by 16:30 UTC, in place of
-    19:30 UTC;
+    at about 19 s, then the evaluation of 1.65 hours): about 21:45 UTC if it starts at 17:12 UTC, the time the
+    scheduler named at 16:10 UTC (it named 16:24 UTC for the first arm's job), in place of 19:30 UTC;
   - the first evaluation of `c1_deterrence` about 21:40 UTC (895 rows at 16.7 s a row end about 20:00 UTC), in
     place of 22:00 UTC;
   - the first arm's third evaluation after its ninth update (iteration 8, 65 optimizer steps; stage B there:
