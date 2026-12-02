@@ -9,19 +9,23 @@ CANCELLED on 2026-12-02 at 02:15 UTC in their fourth iteration, after one evalua
 steps and the evaluation of `iteration_002`; it is COMPLETE since 13:27 UTC, at 207 of the 247 solvable
 development cases. The training pass of stage B's adapter (`mrc-train-pass`, jobs
 25135862 to 25135866) is COMPLETE since 2026-11-30, 05:05 UTC, and the deterrence smoke
-(`mrc-c1_deterrence_smoke`, job 25154254) since 08:31 UTC. The source on the cluster is at 64c23b8 (redeployed
-2026-11-30 with stage B's seed in the first arm)** (section 10). Both smokes (jobs 25123218 and 25154254) ran to
-their end and show every point section 5 lists for them.
+(`mrc-c1_deterrence_smoke`, job 25154254) since 08:31 UTC. The source on the cluster was at 64c23b8 (redeployed
+2026-11-30 with stage B's seed in the first arm) until 2026-12-02, 23:18 UTC, and is at da9e404 since** (section
+10). Both smokes (jobs 25123218 and 25154254) ran to their end and show every point section 5 lists for them.
 
-**An accuracy arm is DRAFTED and NOT DEPLOYED (2026-12-02, on the user's word "Yes, draft it"): `c2_accuracy`,
-from the first arm's adapter after 17 optimizer steps, with its config, a smoke, three submit commands and tests
-on this branch. Nothing of it is on the cluster, and each step toward a run needs the user's word** (section 11).
+**An accuracy arm is DRAFTED (2026-12-02, on the user's word "Yes, draft it") and DEPLOYED since 2026-12-02,
+23:18 UTC: `c2_accuracy`, from the first arm's adapter after 17 optimizer steps, with its config, a smoke, three
+submit commands and tests on this branch. Each step toward a run needs the user's word** (section 11).
 **The deploy, the arm's training pass and its smoke have that word since 2026-12-02, in that order once the first
 arm has finished; the run `c2-accuracy 3` waits for the smoke's readout. `control 9` has it too, for the time when
 the training pass has finished and the smoke is queued** (section 11, the user's instructions for the night).
 **Since about 22:50 UTC on 2026-12-02, on the user's word ("start the deploy, training pass and smoke now beside
 the first arm"), those three steps go out while the first arm is still in its last update; the first arm is not
 touched and goes on to its evaluation after 65 steps** (section 11).
+**The deploy went out on 2026-12-02 from 23:14 to 23:24 UTC, beside the first arm's eight waiting jobs, and the
+training pass of the first arm's adapter was SUBMITTED at 23:25 UTC (`mrc-train-pass-c1best`, jobs 25469466 to
+25469469, and the closing job 25469470). `accuracy-smoke` follows when the pass has closed, and `control 9` when
+the smoke is queued; `c2-accuracy 3` is not submitted** (section 10).
 
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
@@ -160,6 +164,17 @@ evaluation after 65 steps closes about nine hours after an uninterrupted card st
 the earliest) and about a day from now if the half-hour stints go on. The session's watch was down from 20:20 to
 22:34 UTC (the session restarted) and is set again. Nothing of the night's order has started (section 10).
 
+**2026-12-02, 23:14 to 23:26 UTC: the accuracy arm is deployed beside the first arm, and its training pass is
+submitted, both on the user's word.** The source on the cluster moved from 64c23b8 to da9e404 at 23:18 UTC by a
+bundle of 121,027 bytes, and every check of the deploy passed. The first arm's eight jobs stayed in the queue:
+its job 25135798 has waited for a card since its preemption at 22:00 UTC, so no process of the run was running
+while the source moved. Of the twelve files that differ between the two commits a job of the first arm reads
+two, the cell's settings and one field of the driver's opening report, and both were read line by line before
+the deploy. `submit_cell.sh train-pass-c1` then queued four parts (jobs 25469466 to 25469469) and a closing job
+(25469470) at 23:25:39 UTC: the first arm's adapter after 17 steps on the 2,093 training cases a truth-built
+sequence repairs, whose unrepaired cases become the pool the accuracy arm draws from. Stage B's pass of this size
+took 8.1 card-hours, and two hours on the clock without a preemption (section 10).
+
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -186,7 +201,8 @@ optimizer steps, 213 after 41 and 208 after 65 (the supervised model: 198; secti
    state beam of two in the forks, which tries the runner-up call at every state.
 
 The fifth arm has a config and **no job**: it starts from a stage C1 result that does not exist yet, and its
-`forks.min_gain` of 0.02 is below the 0.1 the user set on 2026-11-23. The sixth has a job and is not deployed.
+`forks.min_gain` of 0.02 is below the 0.1 the user set on 2026-11-23. The sixth has a job and is deployed since
+2026-12-02 (section 10); its run is not submitted.
 
 ## 2. What was added to make the cell runnable (2026-11-29)
 
@@ -426,6 +442,18 @@ groups (section 10).
   cells whose tests borrow the driver's stand-ins, `minimal_rl_20261122` (18 passed) and `minimal_rl_20261116`
   (24 passed). The repository's whole suite was not run again: the arm changes no code outside the cell's scripts
   and one stand-in of the driver's tests.
+- Run on 2026-12-02 for the deploy beside a queued run (da9e404): this file (35 passed), and six dry runs of the
+  deploy script with a stand-in for the connection. The stand-in answers the first check, the queue as told and
+  the source's commit, and ends the run at any other remote call.
+  1. The first arm's eight jobs in the queue and neither setting: the script stops ("8 job(s) of this cell are
+     queued or running on torch: the source is not moved under them").
+  2. `DEPLOY_BESIDE=c1_from_sft` and no file named: it lists `cell.env` and `rl_train.py` as differing and not
+     named, and stops.
+  3. One of the two named: it stops on the other.
+  4. A job of the control in the queue as well: it stops on that job.
+  5. Both files named: it prints "8 job(s) of c1_from_sft stay queued or running: the source moves beside them",
+     builds the bundle (121,027 bytes) and reaches the upload, where the stand-in ends it.
+  6. A queue that gives no answer: it stops as before ("squeue gave no answer on torch").
 - The repository's suite at 1f4b299 (2026-11-29, without the cells' `test_cell.py`, which run one file at a
   time): 3,100 passed, 20 skipped, 547 subtests passed, 1 failed. The one is
   `tests/test_hif_operating_point_regulation.py`, the OpenDSS divergence under load, which passes alone. Before
@@ -454,8 +482,9 @@ Not checked:
 - **The opening record of a run's log named the starting adapter as `kl_reference`, whatever
   `kl_reference_adapter` says** (the record of the input checks, `research/minimal_env/rl_train.py`). In the
   logs of the runs from stage B that line is wrong: the update reads the config's reference, and its report
-  names it (section 10, the deterrence smoke). The record is corrected on this branch after 64c23b8; the source
-  on the cluster does not move under a queued chain, so the logs of this cell keep the old line.
+  names it (section 10, the deterrence smoke). The record is corrected on this branch after 64c23b8, and on the
+  cluster since the deploy of 2026-12-02 (da9e404). The logs written before it keep the old line. The first
+  arm's line is the same under both, because its config names no other reference.
 - The cluster could not be reached while the cell was prepared. Both points left open then were read at the
   deploy (section 10): stage B's `iteration_005` holds its adapter, `evaluation.json` and 300 episodes, and
   stage B's third evaluation is in.
@@ -2787,7 +2816,59 @@ The last update and what the stints do to it:
   order puts the deploy after the first arm's end; both are the user's to change, and the choice is put to the
   user with this reading.
 
-## 11. The accuracy arm (drafted 2026-12-02, not deployed)
+**Deployed 2026-12-02, 23:14 to 23:24 UTC, beside the first arm, on the user's word ("start the deploy, training
+pass and smoke now beside the first arm").** The command was `deploy_from_windows.sh
+da9e4046e29ffba0b981e08c2871b0592c7072b3` with `DEPLOY_BESIDE=c1_from_sft` and, in `DEPLOY_BESIDE_READ`,
+`research/hpc/minimal_rl_20261128/cell.env` and `research/minimal_env/rl_train.py` (section 11 has what was read
+in the two). The source moved from 64c23b8 to da9e404 at 23:18 UTC by a bundle of 121,027 bytes.
+
+- **The queue check**: the script found eight jobs of `c1_from_sft` and no job of another run, listed the two
+  files as differing and named, and went on ("8 job(s) of c1_from_sft stay queued or running: the source moves
+  beside them").
+- **Every check of the deploy passed**: the job's Python, the supervised adapter with its development evaluation
+  and its training pass, the two files named in stage B's source, stage B's adapter and its evaluation with 300
+  episodes, the adapter of the first arm's `iteration_002` and its evaluation with 300 episodes, and both suites
+  as the series planned them. The script ended at 23:24:20 UTC and submitted nothing.
+- **Read after it (23:24:51 UTC, nothing written there)**: the source is at da9e404 with no uncommitted change.
+  Twelve files differ from 64c23b8 (3,396 lines added and 114 removed; 2,672 of the changed lines are this
+  README's), and of the twelve a queued job reads `cell.env` and `rl_train.py` alone. The five scripts parse
+  there and hold no carriage return, `submit_cell.sh` has the accuracy arm's three commands, and the two files
+  compared with stage B's source agree. Both configs of the arm name the adapter of `c1_from_sft/iteration_002`
+  as their start. None of the arm's four output folders existed.
+- **The first arm was waiting, not running, while the source moved.** Job 25135798 was preempted at 22:00:55 UTC
+  and has waited for a card since (reason `Priority`), with the seven further links behind it. Its manifest
+  stands at iteration 8, phase update, as before. The risk section 11 names, a process of the run starting in
+  the second of the checkout, did not arise. The run's next start will log `source da9e404` where its earlier
+  starts logged 64c23b8. The stage compares that commit with nothing, and the change adds nothing to what a
+  resumed update does: the settings it reads are the same, and the driver differs in the one field of its
+  opening report.
+
+**Submitted 2026-12-02, 23:25:39 UTC, on the same word**, from the source at da9e404:
+
+| Command | Jobs |
+| --- | --- |
+| `submit_cell.sh train-pass-c1` | `mrc-train-pass-c1best`: four parts, jobs 25469466 to 25469469, and the closing job 25469470 (`mrc-train-pass-c1best-close`) after them |
+
+- **What it runs**: the adapter of `c1_from_sft/iteration_002` (17 optimizer steps; 215 of the 247 solvable
+  development cases), one greedy episode on each of the 2,093 training cases a truth-built sequence repairs,
+  written to `out/train_pass_c1_best`. The cases it leaves unrepaired are the pool the accuracy arm draws 16
+  cases an iteration from, and the ones it repairs the pool of the other 16. The closing job first adopts the
+  first arm's own evaluation of that adapter as the arm's baseline (`out/eval_dev300_c1_best`) and then writes
+  the pass's summary.
+- **Each part** asks for one card, 16 CPUs and 96 GB for at most 12 hours and is put back in the queue after a
+  preemption, where it skips the cases whose episode file is written. At 23:26 UTC all four waited for a card
+  (reason `Priority`), as does the first arm's job 25135798, which has waited since 22:00 UTC.
+- **How long**: stage B's pass of the same cases took 8.1 card-hours and closed two hours and twelve minutes
+  after its submission, on four cards that came within three minutes and stayed. Tonight the first arm's job
+  waited 6 to 34 minutes for a card after each of five preemptions and has waited 85 minutes after the sixth,
+  and its stints ended after about half an hour, so the pass may take several times that.
+- **A wait runs in the session** (one read every five minutes, read-only): it ends when both
+  `out/train_pass_c1_best/evaluation.json` and `out/eval_dev300_c1_best/evaluation.json` are written. Then
+  `accuracy-smoke` is submitted, and `control 9` once the smoke is queued. `c2-accuracy 3` is not submitted.
+- **The submission went through a wrapper of the session** that takes `train-pass-c1`, `accuracy-smoke` and
+  `control 9` and refuses every other command, `c2-accuracy` among them.
+
+## 11. The accuracy arm (drafted 2026-12-02, deployed 2026-12-02 at 23:18 UTC)
 
 **Why.** The user's aim since 2026-12-02 is accuracy ("We aim at improving the accuracy right now"), and asked for
 this draft ("Yes, draft it"). The read of the 32 cases the best adapter leaves unsolved (section 10) says what an
@@ -2964,3 +3045,14 @@ the deploy after it.
 - **The risk that is left**: the source moves with a `git checkout` of the new commit, which rewrites the
   changed files in place. A job of the first arm that starts a Python process in that second could read a file
   half written and end; the chain's next link would go on from the manifest.
+
+What was done on it by 23:26 UTC (section 10 has the record):
+
+- **The deploy's opt-in was committed and tested** (da9e404; 35 tests, and six dry runs with a stand-in for the
+  connection, section 8).
+- **The deploy went out from 23:14 to 23:24 UTC** with `DEPLOY_BESIDE=c1_from_sft` and the two files named. The
+  source moved at 23:18 UTC while the first arm's job waited for a card, so the risk above did not arise.
+- **`train-pass-c1` was submitted at 23:25:39 UTC**: parts 25469466 to 25469469 and the closing job 25469470.
+- **Still to come, in this order**: the pass closes; `accuracy-smoke`; `control 9` once the smoke is queued; the
+  smoke's readout, reported; nothing further. The first arm's waiting links are cancelled when its evaluation
+  after 65 steps has closed, whenever that falls in this order.
