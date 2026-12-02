@@ -145,6 +145,18 @@ the forks, an update of about the eighth's size and the evaluation. That puts it
 UTC on 2026-12-03 if a card comes within the half hour, as it has after every preemption so far. Nothing of the
 night's order has started: it waits for that evaluation (section 10).
 
+**Read 2026-12-02, 22:28 to 22:37 UTC: the first arm's ninth rollout is closed and its last update has begun.**
+The rollout closed at 20:54 UTC: 141 of 256 sampled episodes repaired (119 declared resolved), 76 of 96 on the
+line to watch and 65 of 160 on the cases the start leaves unrepaired, with 23 false claims. Each of these is
+better than in its eighth rollout (122, 110, 58, 64 and 45 false claims) and level with stage B's same rollout on
+the same cases (145 with 103 declared, 75 and 70, 14 false claims); its greedy episodes repair 24 of the 32 cases,
+as stage B's do, and all twelve on the line. The ninth update holds 1,318 rows, of which 64 are done. Since 17:00
+UTC every stint has ended in a preemption, four of the five after 31 to 35 minutes, and such a stint secures 64
+rows: 22 preemptions and 62.6 card-hours for the run. About 8.5 to 9 card-hours of work are left, so the
+evaluation after 65 steps closes about nine hours after an uninterrupted card starts (08:00 UTC on 2026-12-03 at
+the earliest) and about a day from now if the half-hour stints go on. The session's watch was down from 20:20 to
+22:34 UTC (the session restarted) and is set again. Nothing of the night's order has started (section 10).
+
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -2693,6 +2705,75 @@ preempted stint lost is counted.
 - **The watch** stops when the ninth rollout's summary is written, because its line is below the floor; the
   rollout is then read whole beside stage B's and the watch is set again for the evaluation.
 
+**The first arm's ninth rollout, and its last update under half-hour stints (read 2026-12-02, 22:28 to 22:37
+UTC, when the user asked for the state).** The session restarted at about 20:20 UTC and its watch stopped with
+it (the last line it printed is of 20:19:57 UTC); the user signed in to the cluster again and the watch is set
+again since 22:34 UTC, with the ninth rollout's line marked as reported. The rollout's summary was written at
+20:54 UTC and the update began at once.
+
+| Sampled episodes | `c1_from_sft`, eighth rollout (adapter after 49 steps) | `c1_from_sft`, ninth (after 57 steps) | Stage B, the ninth's iteration |
+| --- | ---: | ---: | ---: |
+| Repaired, of 256 | 122 | 141 | 145 |
+| Repaired and declared resolved | 110 | 119 | 103 |
+| Repaired and handed off | 12 | 22 | 42 |
+| False resolved | 45 | 23 | 14 |
+| Declared unresolved | 96 | 108 | 132 |
+| Out of actions | 5 | 6 | 7 |
+| Line to watch: repaired, of 96 | 58 | 76 | 75 |
+| Repaired on the 20 cases the start leaves unrepaired, of 160 | 64 | 65 | 70 |
+| Episodes with a damaged healthy object | 75 | 51 | 38 |
+| Tool errors | 199 | 279 | 257 |
+| Mean actions | 7.41 | 7.47 | 7.48 |
+| `undo` calls an episode | 0.96 | 1.03 | 1.30 |
+| Greedy episodes repaired, of the 32 cases | 20 | 24 | 24 |
+| Greedy episodes repaired, of the twelve cases on the line | 10 | 12 | 12 |
+
+- **The line to watch reads 76 of 96, after 58 and 72**: below the floor of 80 for the third time, and above
+  the eighth rollout's. All twelve cases have a repaired sample; 65 of the 76 are declared resolved (stage B: 51
+  of its 75). The partial reading of 17:58 UTC (62 of the first 80) stood; the last two groups added 14 of 16.
+- **It is level with stage B's same rollout, which draws the same cases**: 141 repaired against 145, 76 against
+  75 on the line, 65 against 70 on the other cases, and 24 greedy episodes repaired in both (the same twelve on
+  the line; of the other twenty, eleven in both, one in each alone and seven in neither).
+- **It declares more of what it repairs than stage B did**: 119 of 141 against 103 of 145 in the samples, and all
+  24 of its repaired greedy episodes against 22 of 24. It hands off 22 repaired episodes where stage B handed
+  off 42, makes 23 false claims against 14, and calls `undo` 264 times against 334. Stage B's evaluation after
+  the next update read 208 of 247 with 181 declared resolved.
+- **Against its own eighth rollout** the false claims fall from 45 to 23 and the damaged episodes from 75 to
+  51; the draws differ, so the like-for-like reading is the one beside stage B. Calls that name an unknown
+  object rise from 25 to 51, 35 of them on the line's cases.
+- **Its forks**: 24 greedy episodes repaired and 8 not, 23 cases skipped, 197 states and 396 branches. 15
+  branches are kept at 15 states in 9 cases (`finish` 9, `correct_topology` 2, `inspect` 2,
+  `correct_measurements` 1, `undo` 1); 5 of them repair an unrepaired case, and one forced step repairs 3 of
+  the 8 unrepaired cases (stage B 5). The workers' time was 2.58 hours.
+- **The rollout phase took 5.9 hours on the clock and 4.4 card-hours, with five preemptions** (15:06, 17:00,
+  17:49, 19:12 and 20:17 UTC).
+
+The last update and what the stints do to it:
+
+- **The update holds 1,318 rows in eight chunks, one optimizer step each.** A row costs about 20 seconds of
+  card time, and the accumulated gradient is saved every 32 rows (`update_checkpoint_rows`). At 22:32 UTC the
+  checkpoint held 64 rows of the first chunk, saved at 21:53:55 UTC.
+- **Every stint since 17:00 UTC has ended in a preemption**: 35, 65, 31, 35 and 31 minutes, with waits of 14,
+  18, 34, 6 and 31 minutes before them, and the job has waited again since 22:00 UTC. The update's first stint
+  (20:54 to 20:58 UTC) secured nothing; its second (21:29 to 22:00 UTC) secured 64 rows: the phase starts a
+  minute and a half into a stint, the rows after the last save are lost, and a stint of 31 minutes ends before
+  row 96.
+- **The run stands at 22 preemptions and 62.6 card-hours in 24 stints.** No log has a traceback.
+- **What is left**: 1,254 rows (6.8 to 7.3 card-hours) and the evaluation (1.6 and 1.7 card-hours so far), 8.5
+  to 9 card-hours of work.
+- **When.** On an uninterrupted card, as the job had for 5.4 hours from 23:14 UTC on 2026-12-01 and for 5.6
+  hours from 09:32 UTC on 2026-12-02, the evaluation after 65 steps closes about nine hours after the stint
+  starts: 08:00 UTC on 2026-12-03 at the earliest. On half-hour stints the update alone needs about twenty of
+  them, about a day with the waits between. The forecast of 17:58 UTC (07:00 to 09:30 UTC) assumed the stints
+  of the two iterations before.
+- **The night's order has not started.** It waits for this evaluation, so the smoke's readout now comes between
+  the afternoon of 2026-12-03 (UTC) and the day after. The deploy could go out beside the first arm without
+  changing what that run does: between the cluster's commit 64c23b8 and the branch's tip the driver differs in
+  one field of its `check` report and nowhere on a run's path, `cell.env` gains variables, and the deploy moves
+  the cell's own source with a `git checkout`. The deploy's guard refuses that as it stands, and the user's
+  order puts the deploy after the first arm's end; both are the user's to change, and the choice is put to the
+  user with this reading.
+
 ## 11. The accuracy arm (drafted 2026-12-02, not deployed)
 
 **Why.** The user's aim since 2026-12-02 is accuracy ("We aim at improving the accuracy right now"), and asked for
@@ -2835,5 +2916,9 @@ What was done on them by 14:46 UTC, and the order for the night:
   of about the eighth's size move that: the evaluation after 65 steps may close between about 07:00 and 09:30
   UTC on 2026-12-03 if the job starts again within the half hour, and the smoke's readout six to seven hours
   after it (section 10, the first arm at 17:58 UTC).
+- **When, as it stands at 22:37 UTC.** The first arm's last update holds 1,318 rows and gets stints of about
+  half an hour, each securing 64 rows. Its evaluation after 65 steps may close at 08:00 UTC on 2026-12-03 at the
+  earliest (an uninterrupted card) and about a day from now otherwise. Nothing of the order has started (section
+  10, the first arm's ninth rollout).
 - All of it runs from this session: its waiters end if the session or the cluster sign-in ends, and the order
   is then picked up from where the cluster stands.
