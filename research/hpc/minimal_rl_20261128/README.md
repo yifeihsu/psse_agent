@@ -2227,7 +2227,7 @@ solvable cases:
   C2 has no setting that aims at more solved cases: its targets are fewer actions and solver calls with at most
   one case lost (the workplan, section 3).
 
-**The 32 solvable cases the best adapter leaves unsolved, read call by call (2026-12-02, 05:15 to 07:00 UTC),
+**The 32 solvable cases the best adapter leaves unsolved, read call by call (2026-12-02, 05:11 to 05:30 UTC),
 on the user's word** ("We aim at improving the accuracy right now. Please proceed with the read of the 32
 cases"). The stored episodes of `c1_from_sft`, `iteration_002` (every call with its arguments and result) are set
 beside the truth-built sequence of each case: its corrections and the orders it tried (the truth reference of
