@@ -2227,6 +2227,143 @@ solvable cases:
   C2 has no setting that aims at more solved cases: its targets are fewer actions and solver calls with at most
   one case lost (the workplan, section 3).
 
+**The 32 solvable cases the best adapter leaves unsolved, read call by call (2026-12-02, 05:15 to 07:00 UTC),
+on the user's word** ("We aim at improving the accuracy right now. Please proceed with the read of the 32
+cases"). The stored episodes of `c1_from_sft`, `iteration_002` (every call with its arguments and result) are set
+beside the truth-built sequence of each case: its corrections and the orders it tried (the truth reference of
+2026-11-15). Nothing was written on the cluster.
+
+| What is left, and how | Cases | Of them solved by no evaluation |
+| --- | ---: | ---: |
+| A breaker error: the episode fits the line that carries the wrong breaker, and does not look a second time | 8 | 3 |
+| A breaker error: another breaker is opened (a neighbour in the same substation, or a like name) | 4 | 2 |
+| A breaker error: `CB_2R4_R5` written for `CB_2R4_2R5`, repeated to the action limit | 2 | 0 |
+| A line error: another line is fitted in its place | 8 | 3 |
+| A line error: the two right lines, in the order that does not repair | 4 | 4 |
+| A line error: a healthy breaker is opened first | 2 | 0 |
+| A line error: the episode stops when the estimator passes | 1 | 1 |
+| A refused call (`no_change`) repeated to the action limit | 1 | 0 |
+| A meter: one of three is left out of the call | 1 | 0 |
+| Nothing: every error is repaired, and a healthy line was refitted on the way | 1 | 0 |
+
+- **What is left at the end**: a breaker error in 14 cases (with a line error in 3 of them), a line error and no
+  breaker error in 16 (with a meter in one), a meter in 1, and in 1 only the refitted healthy line. In 23 of the
+  32 at least one wrong object is never the target of a correction call.
+- **The first group.** After its first correction the episode reads what is left as a line-parameter error and
+  calls `correct_parameters` on the line whose breaker is wrong. The tool refuses that fit in 5 of the 8. In 2 the
+  fit is carried out and absorbs the breaker error (line 8 fitted to 33 + 44j in `r0_2546ce486b9d`), so the
+  estimator passes; in 1 it is taken back. None of the 8 looks at the breakers a second time. All 27 two-breaker
+  cases this adapter solves look twice.
+- **Order.** In 4 cases the episode picks the two right lines in the order in which the second fit is refused
+  (3) or ends outside tolerance with the estimator passing (1). The truth reference found the working order by
+  trial in each (`orders_tried` 2), and in `r0_34bc891080a4`, where the episode also fits a healthy line first.
+  No evaluation solves any of the five.
+- **`undo`.** 17 of the 32 episodes hold one. In 3 it takes back a right correction for good
+  (`r0_02d0e946f124`, `r0_61ff59be19e0`, `r0_7449ca0d5cd6`), each time with a wrong correction already in effect
+  and kept. No episode reaches a state with every truth correction in effect and then leaves it. Of the 215
+  solved episodes 33 hold an `undo` (5.79 actions on average against 4.23 without): 26 take back only wrong
+  corrections, 7 take back a right one and make it again.
+- **Endings.** 16 declare unresolved, every one with an error left. 13 claim resolved: the estimator passes at
+  the end of 8 of them and fails in 5. Over the 32 the estimator passes at the end of 9.
+- **Solved elsewhere.** 8 of the 32 are solved by five or more of the other fourteen evaluations
+  (`r0_007c37519b53`, `r0_02d0e946f124`, `r0_5ece9cbee024`, `r0_7449ca0d5cd6`, `r0_9f52b7579104`,
+  `r0_a7014fc5a4e1`, `r0_c19207e4273d`, `r0_c83a69b4802b`).
+
+| Case | Class | Rule expert solves | Other evaluations that solve it, of 14 | After the first look, the episode | It ends |
+| --- | --- | --- | ---: | --- | --- |
+| `r0_007c37519b53` | `control_meter` | yes | 7 | corrects meters 93 and 99 and never 25; takes that back, fits healthy lines 12 and 18, corrects the two meters again | unresolved |
+| `r0_02d0e946f124` | `rx2_distant` | yes | 11 | opens healthy `CB_4_N6_B2`; fits line 3 (right) and takes it back; the fit of line 16 is refused | unresolved |
+| `r0_086cbd0c49c4` | `cb2_mixed` | yes | 3 | opens `CB_2R4_2R5` (right); fits line 19 twice (refused), where `CB_12_B1_L1213` is wrong | unresolved |
+| `r0_09e8d14e13ab` | `cb2_dangling` | yes | 4 | opens `CB_4_B1_N3` for `CB_9_N4_B2`; looks; opens the second breaker (right); changes a line and meters | resolved (false), estimator fails |
+| `r0_1646218543f6` | `meter_rx2` | no | 0 | fits line 2 (right); fits line 6 for 16 and takes it back; corrects meter 67 (right) | resolved (false), estimator passes |
+| `r0_1b950eb7a106` | `rx_cb_shared_bus` | no | 1 | opens `CB_2R3_2R4` for `CB_2R2_2R3` and keeps it; the fit of line 4 is refused | unresolved |
+| `r0_220e9e133e72` | `rx2_adjacent` | no | 0 | fits line 13, then line 20; only 20 before 13 repairs | resolved (false), estimator passes |
+| `r0_2546ce486b9d` | `rx_cb_meter` | yes | 4 | fits line 1 (right); fits line 8, where `CB_4_B1_N3` is wrong; corrects meter 105 (right) | resolved (false), estimator passes |
+| `r0_270fcc1c6800` | `rx_cb_shared_bus` | no | 0 | fits line 4 (right); fits line 6 twice (refused), where `CB_4_N6_B2` is wrong | unresolved |
+| `r0_34bc891080a4` | `rx2_adjacent` | yes | 0 | fits healthy line 2 and keeps it; then lines 7 and 5, the order that repairs without it | resolved (false), estimator fails |
+| `r0_4a9088b1e7b2` | `rx_cb_distant` | no | 1 | fits line 3 (right); fits line 19, where `CB_12_B1_L1213` is wrong, and takes it back; fits line 17 | unresolved |
+| `r0_566f34094a8a` | `cb2_mixed` | yes | 3 | writes `CB_2R4_R5` for `CB_2R4_2R5` 15 times (unknown object) | out of actions |
+| `r0_5ece9cbee024` | `control_rx` | yes | 13 | opens healthy `CB_4_N4_B2` on line 4; the fit of line 4 is then refused | unresolved |
+| `r0_61ff59be19e0` | `cb2_split` | no | 0 | opens `CB_9_N1_N2` for `CB_4_N1_N2`; looks; opens `CB_9_N2_B2` (right) and takes it back; opens `CB_4_B1_N1` | unresolved |
+| `r0_72c33dbda5f8` | `cb2_dangling` | no | 0 | opens `CB_2R3_2R4` for `CB_2R2_2R3`; looks; opens the second breaker (right) | resolved (false), estimator passes |
+| `r0_7449ca0d5cd6` | `meter_on_rx` | no | 8 | fits healthy line 3, then line 6 (right); takes line 6 back and keeps line 3; corrects meter 87 (right) | resolved (false), estimator passes |
+| `r0_8c4965543d5c` | `meter_rx2` | no | 0 | fits line 3 and corrects meter 17 (both right); never fits line 19 | resolved (false), estimator passes |
+| `r0_8e583286604f` | `rx_cb_meter` | yes | 4 | opens the breaker (right); fits line 2 for 1; corrects meter 54 (right); fits line 13, corrects meter 103 | unresolved |
+| `r0_9f52b7579104` | `rx_cb_meter` | yes | 6 | opens the breaker (right); fits line 18 for 16; corrects meter 37 (right) | resolved (false), estimator fails |
+| `r0_a7014fc5a4e1` | `rx_cb_meter` | yes | 9 | opens the breaker (right); looks; fits line 2 for 1; corrects meter 113 (right) and meter 0 | resolved (false), estimator fails |
+| `r0_c19207e4273d` | `rx_cb_meter` | yes | 11 | opens `CB_6_L613_B1`, the other end of the line; looks; calls `CB_13R3_13R4` 13 times (refused: no change) | out of actions |
+| `r0_c2b40c5df2b0` | `control_meter` | yes | 4 | corrects meter 74 and takes it back; fits healthy line 13 (3 to 4% off); corrects meters 74 and 71 | resolved, every error repaired, line 13 changed |
+| `r0_c83a69b4802b` | `cb2_mixed` | yes | 5 | writes `CB_2R4_R5` for `CB_2R4_2R5` 15 times (unknown object) | out of actions |
+| `r0_d17f8671b359` | `rx2_distant` | no | 0 | fits line 1; the fit of line 17 is refused; only 17 before 1 repairs | unresolved |
+| `r0_d9e94844595d` | `meter_rx2` | no | 2 | fits line 1 (right); fits line 5 for 16 and takes it back; corrects meter 86 (right) | resolved (false), estimator fails |
+| `r0_da130a141d41` | `rx_cb_shared_bus` | yes | 0 | fits line 1 before the breaker is right; fits line 5 (refused), where `CB_2R2_2R3` is wrong | unresolved |
+| `r0_da58f3ffd54e` | `rx2_distant` | no | 0 | fits line 2; the fit of line 18 is refused twice; only 18 before 2 repairs | unresolved, estimator passes |
+| `r0_ded57e1e226d` | `cb2_mixed` | no | 1 | opens `CB_4_N2_B2` (right); fits line 19 twice (refused), where `CB_12_B1_L1213` is wrong | unresolved |
+| `r0_e4795a2919c4` | `rx2_adjacent` | yes | 0 | fits line 17; the fit of line 20 is refused twice; only 20 before 17 repairs | unresolved |
+| `r0_e916c7abf277` | `rx_cb_meter` | no | 0 | fits line 13 before the breaker is right; fits line 20 twice (refused), where `CB_13R1_13R2` is wrong | unresolved |
+| `r0_ea0fd1033801` | `cb2_mixed` | no | 3 | opens `CB_5_L52_B1` (right); fits line 11, where `CB_6_B1_B2` is wrong | resolved (false), estimator passes |
+| `r0_fec4957bd714` | `rx2_adjacent` | no | 0 | fits healthy lines 1 and 3 for 4 and keeps them; fits line 5 (right) | unresolved |
+
+**The same reading over seven evaluations** (the 247 solvable cases). An object is a breaker with its status, a
+line or a meter, and a state counts as repaired when the corrections in effect are the truth corrections and no
+other.
+
+| | Supervised model | `c1_from_sft`, 17 steps | `c1_from_sft`, 41 steps | Stage B, 41 steps | Stage B, 65 steps | `c1_from_stageb` | `c1_deterrence` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Solved | 198 | 215 | 208 | 213 | 208 | 210 | 213 |
+| Solved and declared resolved | 198 | 215 | 205 | 211 | 181 | 183 | 198 |
+| (a) Solved, then handed off or out of actions | 0 | 0 | 3 | 2 | 27 | 27 | 15 |
+| (b) Unsolved: every truth correction in effect at some state, then undone or added to | 0 | 0 | 5 | 4 | 6 | 5 | 7 |
+| (c) Unsolved: every error repaired at the end, a healthy object damaged | 1 | 1 | 7 | 5 | 1 | 0 | 3 |
+| Cases in (a), (b) or (c) | 1 | 1 | 12 | 8 | 33 | 32 | 23 |
+| Of them solved and declared by `c1_from_sft` after 17 steps | 0 | 0 | 9 | 4 | 31 | 30 | 19 |
+| Unsolved: a wrong object never the target of a correction | 41 | 23 | 25 | 20 | 21 | 21 | 16 |
+| Unsolved: out of actions | 2 | 3 | 3 | 4 | 17 | 13 | 13 |
+| `undo` calls | 19 | 53 | 94 | 66 | 237 | 212 | 225 |
+| Episodes where an `undo` takes back a right correction | 8 | 17 | 42 | 23 | 97 | 84 | 81 |
+
+- **What the first 17 steps did**: the cases with a wrong object never targeted fell from 41 to 23. No further
+  training has taken them much lower (16 to 25).
+- **What further training did**: the cases in (a), (b) or (c) rose from 1 to 12 after 41 steps and to 33 for
+  stage B after 65, nearly all of them cases the 17-step adapter solves and declares.
+
+**A plan for stage C2 the user passed on (two categories of failure and the settings to meet them), checked
+against this reading and the code.**
+
+- **Its first category** (an `undo` after a completed repair, a healthy line changed, a repaired case handed
+  off; "12 to 16 cases") is (a), (b) and (c) above. It counts 12 cases in the first arm's adapter after 41 steps
+  and 1 in the adapter after 17 steps, the one the plan starts from; 9 of the 12 are cases that adapter solves
+  and declares. The settings aimed at it can keep cases. They cannot add 12 to 16.
+- **Its second category** is in this adapter: the misspelled breaker name (2 cases), a neighbouring line or
+  breaker (12) and the order of two lines (4; its example, line 20 before line 17, is `r0_e4795a2919c4`). The
+  plan leaves out the largest group, the 8 cases where the line is fitted for its breaker with no second look.
+- **`tool_beam_size` 2 does not try another object of the policy's own tool.** `psse_env/minimal/forks.py`
+  beams each other tool (`elif tool != own_tool`), so at the state where the own call is `correct_topology` with
+  the misspelled name, or `correct_parameters` on the neighbouring line, no second candidate of that tool runs.
+  Other objects of the own tool come from `argument_samples` or `state_beam_size`, both 0 in this cell's configs. The
+  right spelling lay 6.0 to 11.3 nats below the written one in the 17 calls scored on 2026-11-20
+  (`research/hpc/minimal_diag_20261120`), outside a beam of two.
+- **"The 22 solved cases are skipped, so about 10 cases are forked" does not hold under the plan's settings.**
+  The skip compares the own return with `success - action_cost` and is off whenever `deterrence_weight` is above
+  zero. At `action_cost` 0.04 the ceiling is 0.96 and this adapter's 215 solved episodes would return 0.61 to
+  0.83 (mean 0.74), none within the `min_gain` of 0.06. Under C1's weights all 215 lie within 0.10 of 0.99, which
+  is why C1 skipped them. So every drawn case is forked, with twice the candidates for each other tool.
+- **The deterrence loss.** `-log(1 - p)` has the gradient of `log p` times `p / (1 - p)`: 1/19 at the gate of
+  0.05, and 1/36 only at 0.027, where a row is dropped. The workplan chose this form so that an unlikely call is
+  pushed little; a rescaling to full strength is the unbounded push its review took out. In `c1_deterrence` 11,
+  13 and 15 of the 15, 26 and 32 rows were `finish` with `unresolved` at a repaired state and 1, 6 and 7 were
+  `undo` calls. With them the run hands off fewer solved cases than its twin (15 against 27), and its `undo`
+  calls equal its twin's (225 and 212 on the 247 cases).
+- **The costs act against the second look.** `action_cost` 0.04 and 0.005 a substation solve put 0.085 on a
+  look at the breakers (9.0 substation solves a look in this adapter), and `min_gain` 0.06 lets a fork teach any
+  branch that saves one. Every solved two-breaker case looks twice, and the largest group of failures lacks the
+  second look. `min_gain` 0.06 is also below the 0.1 the user set on 2026-11-23.
+- **What holds**: the start from `iteration_002`; a short run evaluated every iteration (as a watch: one pass
+  does not rank adapters fewer than about ten cases apart); more solved cases in the draw and deterrence rows as
+  guards against (a), (b) and (c); the order cases set aside. For those a search two steps deep is not the only
+  way: the truth-built sequence starts with the other line (20 before 17), which a fork that tries another
+  object of the own tool makes in one forced step.
+
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
 spelling (`precision`, `prompt_limits`), which is what `adopt_evaluation.py` reads. `research/minimal_env/evaluate.py`
