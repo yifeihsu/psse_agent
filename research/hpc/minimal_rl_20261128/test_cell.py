@@ -498,6 +498,10 @@ class SubmitAndDeployTests(unittest.TestCase):
             self.assertIn(needle, deploy, needle)
         self.assertIn("the source is not moved under them", deploy)  # not under a queued or running job of the cell
         self.assertIn("grep -c '^mrc-'", deploy)
+        # A queue that could not be read is not an empty queue: the list must end with the marker the same call prints.
+        self.assertIn('-o %j && echo squeue_answered" || true)', deploy)
+        self.assertIn('[[ "$listed" == *squeue_answered* ]] || { echo "squeue gave no answer on torch', deploy)
+        self.assertLess(deploy.index("squeue gave no answer"), deploy.index("mkdir -p $WORK/logs"))  # before anything is written there
         # The source is cloned from stage B's and nothing of stage B is written.
         self.assertIn("SOURCE_CELL=${SOURCE_CELL:-/scratch/yx3882/minimal_rl_20261122}", deploy)
         for line in deploy.splitlines():

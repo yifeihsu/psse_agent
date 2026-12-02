@@ -88,7 +88,11 @@ upload_verified() {
 
 wsl -- ssh -o NumberOfPasswordPrompts=0 torch "echo ssh_ok" || { echo "no SSH master: run scripts/start_torch_ssh_master.ps1 first" >&2; exit 2; }
 # A job of this cell reads the source at every phase: the source is not moved under one that is queued or running.
-queued=$(wsl -- ssh torch "/opt/slurm/bin/squeue -h -u yx3882 -o %j" | grep -c '^mrc-' || true)
+# A list without the marker after it is no answer (the scheduler timed out, or the connection dropped), and the
+# deploy stops there: an empty list would read as an empty queue.
+listed=$(wsl -- ssh torch "/opt/slurm/bin/squeue -h -u yx3882 -o %j && echo squeue_answered" || true)
+[[ "$listed" == *squeue_answered* ]] || { echo "squeue gave no answer on torch: the queue is not known, and nothing is deployed" >&2; exit 2; }
+queued=$(grep -c '^mrc-' <<<"$listed" || true)
 [[ "$queued" == 0 ]] || { echo "$queued job(s) of this cell are queued or running on torch: the source is not moved under them" >&2; exit 2; }
 wsl -- ssh torch "set -e; mkdir -p $WORK/logs $WORK/out; if [ ! -d $WORK/source/.git ]; then git clone -q $SOURCE_CELL/source $WORK/source; fi; echo source_ready"
 REMOTE_HEAD=$(wsl -- ssh torch "git -C $WORK/source rev-parse HEAD")
