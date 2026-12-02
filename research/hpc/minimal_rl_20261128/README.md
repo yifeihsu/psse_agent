@@ -1,13 +1,16 @@
 # Minimal RL Streamlined Stage C Cell (`minimal_rl_20261128`)
 
-**Status: THREE RUNS RUNNING, each to nine iterations in a chain of ten links, on the user's word: the first-arm
-run `mrc-c1_from_sft` since 2026-11-30, 02:53 UTC (jobs 25135796 to 25135805), and since 08:38 UTC the two runs
-from stage B's adapter, `mrc-c1_from_stageb` (jobs 25169978 to 25169987) and `mrc-c1_deterrence` (jobs 25170072
-to 25170087). The training pass of stage B's adapter (`mrc-train-pass`, jobs 25135862 to 25135866) is COMPLETE
-since 05:05 UTC, and the deterrence smoke (`mrc-c1_deterrence_smoke`, job 25154254) since 08:31 UTC. The source
-on the cluster is at 64c23b8 (redeployed 2026-11-30 with stage B's seed in the first arm). The control is left
-unsubmitted for now** (section 10). Both smokes (jobs 25123218 and 25154254) ran to their end and show every point
-section 5 lists for them.
+**Status since 2026-12-02, 02:17 UTC, every step on the user's word: ONE RUN GOES ON, TWO ARE CANCELLED AND THE
+CONTROL IS QUEUED FOR THREE ITERATIONS. The first-arm run `mrc-c1_from_sft` goes on to its ninth iteration (since
+2026-11-30, 02:53 UTC; jobs 25135796 to 25135805). The two runs from stage B's adapter, `mrc-c1_from_stageb` (jobs
+25169978 to 25169987) and `mrc-c1_deterrence` (jobs 25170072 to 25170087), submitted 2026-11-30 at 08:38 UTC, were
+CANCELLED on 2026-12-02 at 02:15 UTC in their fourth iteration, after one evaluation each. The control
+`mrc-control_noforks` was SUBMITTED at 02:16 UTC for three iterations (jobs 25374159 to 25374162): 17 optimizer
+steps and the evaluation of `iteration_002`. The training pass of stage B's adapter (`mrc-train-pass`, jobs
+25135862 to 25135866) is COMPLETE since 2026-11-30, 05:05 UTC, and the deterrence smoke
+(`mrc-c1_deterrence_smoke`, job 25154254) since 08:31 UTC. The source on the cluster is at 64c23b8 (redeployed
+2026-11-30 with stage B's seed in the first arm)** (section 10). Both smokes (jobs 25123218 and 25154254) ran to
+their end and show every point section 5 lists for them.
 
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
@@ -88,6 +91,20 @@ cases against stage B's 20. No evaluated adapter of this cell is above the two b
 integrity checks; the preemptions stand at 8, 10 and 3, and no log has a traceback. The session's watch was down
 from 20:21 UTC on 2026-12-01 to 00:16 UTC (the WSL distribution stopped, and the SSH master with it), so these
 readings were made after the fact (section 10).
+
+**2026-12-02, 02:14 to 02:19 UTC: the two runs from stage B are cancelled and the control is submitted for three
+iterations, both on the user's word.** All sixteen jobs of `mrc-c1_from_stageb` and `mrc-c1_deterrence` are
+cancelled, the fourteen waiting links first and the two running jobs at 02:15:42 UTC. `c1_from_sft` was not
+touched and goes on to its evaluation after 65 steps. Both cancelled runs had sampled their fourth rollout, by
+their adapters after 17 steps, and were forking it. It carries the drift of the third further: 73 and 76 of 96
+on the line to watch (after 87, then 79 and 80, then 76 and 79), with 40 and 51 of those episodes declared
+resolved (after 73, then 68 and 70, then 55 and 63), 8.61 and 9.06 actions an episode (the third rollout: 8.26
+and 7.83) and 1.88 `undo` calls an episode in both (1.54 and 1.43). The two runs took 39.6 and 41.3 card-hours;
+their folders stay as they are, with the adapters of iterations 0 to 2. The control, stage B's config with the
+forks off, was submitted at 02:16:53 UTC with `submit_cell.sh control 3`: a chain of four links that ends when
+the manifest reaches iteration 3, which is after the evaluation of `iteration_002` (optimizer steps 1, 8 and 8).
+Its result is to stand beside the first arm's 215 and stage B's 208 of 247 at the same 17 steps; one pass did not
+separate those two (11 cases against 4, p 0.12). Its first link waits for a card (section 10).
 
 
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
@@ -181,6 +198,8 @@ Each step on the user's word. The commands run from this branch's checkout.
 2. The first smoke: `submit_cell.sh c1-smoke`. Read it with `status_cell.sh` (section 5).
 3. The runs from the supervised model: `submit_cell.sh c1-sft 9` and, if wanted, `submit_cell.sh control 9`. Nine
    iterations are 65 optimizer steps with evaluations after the third, sixth and ninth, as in stages A and B.
+   Three iterations (`control 3`, as the control was submitted on 2026-12-02) are 17 steps and the first
+   evaluation.
 4. For the runs from stage B, once the iteration to start from is settled (section 9; stage B's third
    evaluation is read, section 10): `submit_cell.sh train-pass`, then `submit_cell.sh deterrence-smoke`, then
    `submit_cell.sh c1-stageb 9` and, if wanted, `submit_cell.sh c1-deterrence 9`. The three are refused until the
@@ -225,6 +244,9 @@ Estimates from the card time stages A and B took (GPU samples of their jobs), ex
 | The deterrence smoke, measured (job 25154254) | 2.5 in one stint on an RTX PRO 6000 Blackwell (the estimate was 1 to 2) |
 | `c1_from_sft`, measured: iterations 0 to 2, the third with an evaluation | 3.7 on an H200 (rollout with forks 2.2, update 1.5), 4.8 in three stints (rollout with forks 2.8 on two H200s and a Blackwell card, two preemptions; update 2.0 on the Blackwell card) and 6.5 in one stint on the Blackwell card (rollout with forks 2.7, update 2.3, evaluation 1.6). An update row took 11.5 s on the H200 and 15.2 and 15.8 s on the Blackwell card |
 | `c1_from_stageb` and `c1_deterrence`, measured: iteration 0, which has no evaluation | 10.2 and 10.6 on Blackwell cards: rollout with forks 4.8 and 5.3 (sampling about 2 in both; `c1_from_stageb` with one preemption), update 5.2 and 5.3 (one step on 1,067 and 1,082 rows, 17.0 s a row) |
+| `c1_from_stageb` and `c1_deterrence`, measured: all they ran, to their cancellation in the forks of iteration 3 (2026-12-02, 02:15 UTC) | 39.6 in 13 stints and 41.3 in 7 stints (33.9 and 40.4 on Blackwell cards, 5.7 and 0.8 on H200s): three iterations with one evaluation, a fourth rollout sampled and 14 and 5 of its cases forked |
+| `c1_from_sft`, measured: to the seventh step of its seventh update (2026-12-02, 02:19 UTC) | 46.0 in 11 stints (40.0 on Blackwell cards, 6.0 on H200s) |
+| `control_noforks`, three iterations with one evaluation (submitted 2026-12-02) | about 10 to 15: a rollout without forks at stage A's 1.2 to 2.0 an iteration, an update at the first arm's 1.5 to 2.3 (its first three, which hold fork rows the control does not have), one evaluation at 1.6 |
 
 The workplan counts the skip of cases no branch can beat as about 60% of the fork time. On stage B's stored fork
 records the states that skip covers took 28% to 63% of the branch time, by iteration (measured 2026-11-28).
@@ -240,8 +262,8 @@ iteration, which skips the cases no branch can beat. That is about one card-hour
 arm, 7 to 10 over nine iterations, which puts `c1_deterrence` at the top of its row above or somewhat over it.
 
 `submit_cell.sh` counts 8 hours an iteration for the control and 10 for the other runs when it sets the links of a
-chain (11 hours of each 12-hour link, plus one spare): 8 links for `control 9`, 10 for the others. A link leaves at
-once when the target is reached.
+chain (11 hours of each 12-hour link, plus one spare): 8 links for `control 9`, 4 for `control 3`, 10 for the
+others. A link leaves at once when the target is reached.
 
 **The two runs from stage B cost more than the estimate in the fourth row says** (read 2026-11-30, 18:14 and
 19:47 UTC; section 10). Stage B's adapter takes 6.48 actions an episode in sampling, and every one of the 32
@@ -273,6 +295,10 @@ groups (section 10).
   draws stage B's cases in every iteration, and its first rollout samples them from the same adapter with stage
   B's seeds; the two runs part at the first forks and the first update. The control has the same seed, so the
   control against stage B is the forks alone.
+- **The control after three iterations** (17 optimizer steps; submitted 2026-12-02) is read against stage B's
+  `iteration_002` (208 of 247; the forks alone) and against the first arm's `iteration_002` (215), case by case
+  and on both counts: solved, and solved and declared resolved. One pass did not separate those two adapters from
+  each other (11 cases against 4, p 0.12), so a control that lands between them is separated from neither.
 - **The line to watch in every iteration**: `focus, cases repaired by the starting adapter: ... episodes repaired
   X of 96`. In stage B it read 91, 81, 63 and 75 of 96 in iterations 5 to 8 (sampled by the adapters after 33,
   41, 49 and 57 steps); the evaluation after 65 steps then came out five below the one after 41. This cell has
@@ -352,13 +378,22 @@ Settled by the user on 2026-11-30:
    training pass of that adapter is complete (section 10). A later change of the iteration needs new folders for
    the pass and for the adopted evaluation: the pass skips a case whose episode file is there, whichever adapter
    wrote it (section 10, the reviewer's comment).
-3. **The control is left unsubmitted for now** (about 35 to 65 card-hours).
+3. **The control is left unsubmitted for now** (about 35 to 65 card-hours). It was submitted for three iterations
+   on 2026-12-02 (below).
 4. **Both runs from stage B run, the deterrence arm too** ("Submit the jobs once the smoke finished."): its
    smoke showed deterrence rows in both updates (section 10).
 
+Settled by the user on 2026-12-02, after the first evaluations of the two runs from stage B (section 10):
+
+1. **Both runs from stage B are cancelled.** They solved 210 and 213 of 247 after 17 steps and declared 183 and
+   198 of those resolved, where their start solves 213 and declares 211.
+2. **The first arm goes on to its evaluation after 65 steps.**
+3. **The control runs for three iterations**: 17 optimizer steps and the evaluation of `iteration_002`, the
+   run without forks to set beside the first arm's 215 and stage B's 208 at 17 steps.
+
 Open, all the user's:
 
-1. Whether the control runs later.
+1. Whether the control goes on past its third iteration (`submit_cell.sh control 9` goes on from its manifest).
 2. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
 
 ## 10. Cluster record
@@ -2033,6 +2068,123 @@ rollout, over all its cases: 7.83 and 1.43). These are tallies of unfinished rol
 - **What is left costs** about 25 card-hours for the first arm and, at 14 to 16 card-hours an iteration, about
   85 to 95 for each run from stage B to its ninth iteration. Seven, eight and six links wait behind the jobs.
   The control is not submitted.
+
+**The two runs from stage B's adapter are cancelled (2026-12-02, 02:14 to 02:16 UTC), on the user's word**
+("Cancel both runs from Stage B (c1_from_stageb and c1_deterrence), and keep c1_from_sft running to its 65-step
+evaluation.").
+
+- **What was cancelled**: every job of the two chains still in the queue, sixteen in all. `mrc-c1_from_stageb`:
+  job 25169979, running on gh109, and the eight waiting links 25169980 to 25169987. `mrc-c1_deterrence`: job
+  25170077, running on gr104, and the six waiting links 25170078, 25170079, 25170080, 25170084, 25170086 and
+  25170087. Each id's job name was read from the queue before anything was cancelled. The waiting links went
+  first (02:14:16 to 02:15:38 UTC), so that none could start when a running job ended, then the two running jobs
+  (02:15:42 UTC; in both logs `CANCELLED AT 2026-12-01T21:15:42 DUE to SIGNAL Terminated`, US Eastern). At
+  02:16:05 UTC no job of either name was in the queue.
+- **`c1_from_sft` was not touched**: job 25135798 runs on gr101 and its seven links wait, as before.
+- **Nothing was deleted.** Each run's folder holds its manifest, its three adapters and the files of the
+  iteration in hand; `submit_cell.sh c1-stageb 9` or `c1-deterrence 9` would go on from the manifest, on the
+  user's word.
+
+| | `c1_from_stageb` | `c1_deterrence` |
+| --- | --- | --- |
+| Manifest at the cancellation | iteration 3, rollout phase | iteration 3, rollout phase |
+| Iteration 3 on disk | 32 groups sampled (by 00:28 UTC), 14 cases forked | 32 groups sampled (by 01:39 UTC), 5 cases forked |
+| Optimizer steps taken | 17 | 17 |
+| Adapters kept | `iteration_000` to `iteration_002` | `iteration_000` to `iteration_002` |
+| Evaluated | `iteration_002`: 210 of 247 solved, 183 declared resolved | `iteration_002`: 213 of 247 solved, 198 declared resolved |
+| Card time | 39.6 hours in 13 stints | 41.3 hours in 7 stints |
+| Preemptions; links that reached 12 hours | 11; 1 | 3; 3 |
+| Folder | 2.5 GB | 2.5 GB |
+
+- Since the read of 00:21 UTC: job 25170077 of `c1_deterrence` started on gr104 at 00:22:03 UTC, a minute and a
+  half after the link before it ended. `c1_from_stageb` was preempted an eleventh time at 01:26:34 UTC, inside
+  its forks, and was back 8 minutes later on gh109 (an H200).
+
+**Their fourth rollouts (iteration 3, sampled by the adapters after 17 steps), tallied from the group files.**
+Both are complete in their sampling, 256 episodes each, and have no summary: the driver writes it after the
+forks. The third rollouts are tallied the same way beside them.
+
+| Sampled episodes | `c1_from_stageb`, third | `c1_from_stageb`, fourth | `c1_deterrence`, third | `c1_deterrence`, fourth |
+| --- | ---: | ---: | ---: | ---: |
+| Repaired, of 256 | 117 | 110 | 129 | 127 |
+| Repaired and declared resolved | 79 | 62 | 98 | 76 |
+| Repaired and handed off | 38 | 45 | 31 | 47 |
+| End without a declaration | 12 | 29 | 4 | 25 |
+| False resolved | 31 | 11 | 37 | 15 |
+| Line to watch: repaired, of 96 | 76 | 73 | 79 | 76 |
+| Of them declared resolved | 55 | 40 | 63 | 51 |
+| Repaired on the 20 cases the start leaves unrepaired, of 160 | 41 | 37 | 50 | 51 |
+| Mean actions | 8.26 | 8.61 | 7.83 | 9.06 |
+| `undo` calls an episode | 1.54 | 1.88 | 1.43 | 1.88 |
+| Episodes with two or more `undo` calls | 102 | 124 | 94 | 128 |
+| Episodes of ten or more actions | 80 | 93 | 69 | 106 |
+| Tool errors | 269 | 317 | 178 | 368 |
+| Episodes with a damaged healthy object | 57 | 51 | 58 | 55 |
+
+- **The drift goes on in both runs.** The line to watch reads 87, 79, 76, 73 over the four rollouts of
+  `c1_from_stageb` and 87, 80, 79, 76 over those of `c1_deterrence`; the episodes on it that are also declared
+  resolved read 73, 68, 55, 40 and 73, 70, 63, 51. `c1_from_stageb` is below the watch's floor of 75 for the
+  first time.
+- **Fewer claims of either kind, more handoffs and more episodes that run out of actions.** False claims fall
+  to 11 and 15 (from 31 and 37), repaired episodes handed off rise to 45 and 47 (from 38 and 31), and episodes
+  that end without a declaration rise to 29 and 25 (from 12 and 4).
+- **`c1_deterrence` no longer takes fewer actions than its twin**: 9.06 an episode against 8.61, with the same
+  1.88 `undo` calls an episode. It still repairs more episodes (127 against 110) and declares more of them
+  resolved (76 against 62; in the third rollout 98 against 79).
+- These rollouts were not trained on and not evaluated: no update of iteration 3 ran.
+
+**The control is submitted for three iterations (2026-12-02, 02:16:53 UTC), on the user's word** ("Also submit
+control 3 (3 iterations / 17 optimizer steps only, ending right after its first evaluation at iteration_002) so
+we have the direct 17-step no-fork ablation beside c1_from_sft's 215 and Stage B's 208.").
+
+- **The command**: the deployed `submit_cell.sh control 3`. Its record in `submitted_jobs.txt`:
+  `mrc-control_noforks from=0 target=3 links=25374159 25374160 25374161 25374162 source=64c23b8`,
+  `submitted_at=2026-12-02T02:16:53Z`. Four links: three iterations at the script's 8 hours each, 11 hours of a
+  12-hour link, plus one spare. Each link is requeued after a preemption, and no card type or partition is
+  pinned (the stage's own list, as for the other runs).
+- **Why three iterations end after the first evaluation**: a link stops when the manifest's iteration reaches
+  the target. The driver evaluates iteration N when N + 1 is a multiple of `evaluate_every` (3) and moves the
+  manifest on after the evaluation, so the chain ends once `iteration_002` is evaluated; the links left over
+  leave at once. The updates take 1, 8 and 8 optimizer steps (the first optimizer is new): 17.
+- **Read before the submission (02:13 UTC, nothing written)**: `rl_control_noforks.json`, `submit_cell.sh`,
+  `stage_rl.sbatch`, `cell.env` and `research/minimal_env/rl_train.py` on the cluster are byte for byte the
+  files of commit 64c23b8 (sha256), and the source has no uncommitted change. The supervised adapter, its
+  receipt, its pass over the training cases and its development evaluation are there, and the two files the
+  configs name in stage B's source agree with this cell's. There was no folder `out/control_noforks`, no log and
+  no job of that name. The one change to the driver on this branch after 64c23b8 (aeb814d) corrects what the
+  input check prints as `kl_reference` for a config that names another reference; the control names none, so its
+  log line is right as deployed and no redeploy was needed.
+- **What the control is** (section 3): stage B's config with `forks.enabled` false and a folder of its own;
+  `test_cell.py` asserts those are the only two differences. It has stage B's seed (20261122), so it draws stage
+  B's cases and its first rollout samples them from the supervised adapter with stage B's seeds, as the first
+  arm's did. Its baseline is the supervised model's evaluation (198 of 247), read in place.
+- **How it is read** (section 7): against stage B's `iteration_002` (208 of 247; 18 gained and 8 lost against
+  the supervised model), where the forks are the one difference, and against the first arm's `iteration_002`
+  (215; 24 and 7), case by case and on both counts. One pass did not separate those two adapters from each other
+  (11 cases against 4, p 0.12).
+- **Cost and time**: about 10 to 15 card-hours (section 6). At 02:18:53 UTC job 25374159 waits for a card
+  (reason `Priority`) and three links wait on it. From its start, three iterations of about 3 to 4.5 hours and
+  an evaluation of about 1.6 follow, more after a preemption: the evaluation may close in the afternoon or the
+  evening of 2026-12-02 (UTC).
+
+**Where the runs stand (02:19 UTC on 2026-12-02).**
+
+| Run | State | At | Optimizer steps taken |
+| --- | --- | --- | ---: |
+| `c1_from_sft` (job 25135798, gr101; seven links wait) | running | iteration 6: the update, step 7 of 8, 1,090 rows | 41 |
+| `control_noforks` (job 25374159; three links wait) | waits for a card | not started | 0 |
+| `c1_from_stageb` | cancelled | iteration 3: the forks | 17 |
+| `c1_deterrence` | cancelled | iteration 3: the forks | 17 |
+
+- **The first arm**: 46.0 card-hours so far in 11 stints, 8 preemptions and 2 links that reached their 12 hours,
+  no traceback. Its update in hand takes about 40 minutes a step and should end at about 03:10 UTC; two
+  iterations of about 9 hours and an evaluation of about 2 follow, so its third evaluation (iteration 8, 65
+  optimizer steps; stage B there: 208 of 247 with 181 declared resolved) is still expected at about 23:00 UTC on
+  2026-12-02. About 25 card-hours are left to it.
+- **The watch** was stopped before the cancellation, so that the missing jobs would not read as trouble, and
+  runs again since 02:18 UTC for `c1_from_sft` (its evaluation of iteration 8; floor 80 on the line to watch,
+  iteration 6 marked as reported) and `control_noforks` (its evaluation of iteration 2; floor 80). It ends with
+  the session.
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
