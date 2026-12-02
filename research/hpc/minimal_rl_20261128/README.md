@@ -15,6 +15,8 @@ their end and show every point section 5 lists for them.
 **An accuracy arm is DRAFTED and NOT DEPLOYED (2026-12-02, on the user's word "Yes, draft it"): `c2_accuracy`,
 from the first arm's adapter after 17 optimizer steps, with its config, a smoke, three submit commands and tests
 on this branch. Nothing of it is on the cluster, and each step toward a run needs the user's word** (section 11).
+**The deploy and the arm's training pass have that word since 2026-12-02 ("Yes, deploy"), for the time when the
+first arm's chain and the control's have ended; the smoke and the run do not have it yet.**
 
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
@@ -436,7 +438,8 @@ Open, all the user's:
 
 1. Whether the control goes on past its third iteration (`submit_cell.sh control 9` goes on from its manifest).
 2. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
-3. The accuracy arm (section 11): whether it is deployed and run, and the five choices its draft makes.
+3. The accuracy arm (section 11): whether its smoke and its run are submitted after the deploy and the training
+   pass (which have the user's word since 2026-12-02), and the five choices its draft makes.
 
 ## 10. Cluster record
 
@@ -2517,3 +2520,22 @@ one-minute samples on 2026-12-02). A beam of two holds a second copy of a prompt
 10 GB at the longest prompts, so two workers may reach 88 GB. The stage therefore runs this arm with two workers
 from 90,000 MiB of card memory (the 96 GB and 141 GB cards) and with one below it (the 80 GB cards). A beam that
 does not fit is refused at that state and counted (`no_call`); the job goes on.
+
+**The user's go-ahead (2026-12-02, about 06:20 UTC).** I asked: "Should I deploy and start the training pass once
+both chains have ended, or do you want any of the five choices changed first?" The answer: "Yes, deploy". I read
+it as the answer to the question as asked, so it covers the deploy of this branch and `train-pass-c1`, both after
+the first arm's chain and the control's have ended, with the draft's five choices as they are. It does not cover
+`accuracy-smoke` or `c2-accuracy`. What was done on it so far, none of it on the cluster:
+
+- **The deploy's own guard was tightened** (ca81aeb). It counted the job names `squeue` printed, so a call that
+  failed printed nothing and read as an empty queue. The call now prints a marker after the list, and a list
+  without it stops the deploy before anything is written.
+- **The deploy's local half was run dry at ca81aeb**, with a stand-in for the connection that answers the first
+  check and the queue and nothing else: every listed file is in the commit, the code has what the configs ask
+  of it, the eight configs load, the 2,093 truth-built sequences read. The guard refused both a queue that gave
+  no answer and one that listed two jobs of the cell, and no remote call beyond it was made.
+- **A wait runs in the session** (one read of the queue every ten minutes, read-only): it ends when two reads in
+  a row list no job of the cell. Then the deploy goes out, then `train-pass-c1`. A run that has reached its
+  target leaves its spare links in the queue; each has to start once to see that nothing is left and end, so
+  the queue empties some time after the last evaluation. I asked the user whether those spare links may be
+  cancelled then.
