@@ -101,6 +101,7 @@ class _Scripted:
         self.queue: list[dict] = []
         self.calls = 0
         self.last_generation: dict | None = None
+        self.last_candidate_generations: list[dict] | None = None
         self.last_action_metrics = {"prompt_tokens": 6, "original_prompt_tokens": 6, "generated_tokens": 2}
         self.research_policy_identity = {"adapter": "stand-in"}
 
@@ -126,6 +127,21 @@ class _Scripted:
         return {"tool": tool, "arguments": {"inspect": {"view": "estimate"}, "correct_topology": {"breaker": "CB_NO_SUCH", "status": "open"},
                                             "correct_parameters": {"line": 1}, "correct_measurements": {"meters": [0]}, "undo": {},
                                             "finish": {"outcome": "resolved"}}[tool]}
+
+    def act_candidates(self, observation: dict, *, k: int, tool: str | None = None) -> list:
+        """The candidates of a beam, in rank order and cut to ``k``: for a named tool its forced call; for a state the
+        claim this stand-in makes without acting and, behind it, a look at the breakers and a measurement correction.
+        Nothing of the scripted episode is used up, so a fork may ask at any state."""
+        if tool is not None:
+            ranked = [self.act_forced(observation, tool)]
+        else:
+            ranked = [{"tool": "finish", "arguments": {"outcome": "resolved"}}, {"tool": "inspect", "arguments": {"view": "breakers"}},
+                      {"tool": "correct_measurements", "arguments": {"meters": [0]}}]
+        ranked = ranked[: int(k)]
+        self.last_candidate_generations = [
+            {"beam_rank": rank, "completion_token_ids": _answer_tokens(action), "parsed_action": copy.deepcopy(action)}
+            for rank, action in enumerate(ranked)]
+        return copy.deepcopy(ranked)
 
 
 class _Stop(RuntimeError):

@@ -12,6 +12,10 @@ steps and the evaluation of `iteration_002`. The training pass of stage B's adap
 2026-11-30 with stage B's seed in the first arm)** (section 10). Both smokes (jobs 25123218 and 25154254) ran to
 their end and show every point section 5 lists for them.
 
+**An accuracy arm is DRAFTED and NOT DEPLOYED (2026-12-02, on the user's word "Yes, draft it"): `c2_accuracy`,
+from the first arm's adapter after 17 optimizer steps, with its config, a smoke, three submit commands and tests
+on this branch. Nothing of it is on the cluster, and each step toward a run needs the user's word** (section 11).
+
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
 Stage B had 208 at 17 steps and 213 at its best (41 steps); one pass does not separate this run from either
@@ -128,8 +132,12 @@ optimizer steps, 213 after 41 and 208 after 65 (the supervised model: 198; secti
 4. **`rl_stage_c1_deterrence.json`** — Optional probability-gated deterrence arm (`deterrence_weight: 0.5`, `deterrence_harm_margin: 0.25`, `deterrence_min_prob: 0.05`), penalizing harmful branches via sequence unlikelihood **only** where the current policy itself assigns joint call probability $\ge 5\%$.
 5. **`rl_stage_c2_efficiency.json`** — Subsequent efficiency arm warm-started from `Stage C1` best adapter, turning on deterministic solver-count costs (`action_cost: 0.02`, `substation_solve_cost: 0.003`, `parameter_fit_cost: 0.005`, `wls_solve_cost: 0.002`) with `forks.min_gain: 0.02` and scalar return floor `forks.min_target_return: 0.55` (excluding failed/unresolved shortcuts purely by scalar reward, evaluated against the measured oracle references of `3.75` actions and `1,692` substation solves on `dev300`).
 
+6. **`rl_stage_c2_accuracy.json`** (added 2026-12-02; section 11): the accuracy arm. It starts from the first
+   arm's adapter after 17 optimizer steps and keeps C1's reward; it adds the deterrence rows, an even draw and a
+   state beam of two in the forks, which tries the runner-up call at every state.
+
 The fifth arm has a config and **no job**: it starts from a stage C1 result that does not exist yet, and its
-`forks.min_gain` of 0.02 is below the 0.1 the user set on 2026-11-23.
+`forks.min_gain` of 0.02 is below the 0.1 the user set on 2026-11-23. The sixth has a job and is not deployed.
 
 ## 2. What was added to make the cell runnable (2026-11-29)
 
@@ -183,10 +191,12 @@ differ.
 | `c1_from_sft` | stage B | dual clip 3.0; the cap `log 0.75` on a taught call; the KL term on supervised rows; group multiplicity of the preservation rows; `repeat_tool_error` 0.05; `own_tool_samples` 2 to 0; no forks of a case no branch can beat. Same seed (since 2026-11-30), so the same cases are drawn. |
 | `c1_from_stageb` | `c1_from_sft` | starts from stage B's adapter after 41 steps; draws by that adapter's own pass over the training cases, with the build's seed (20261128); baseline is stage B's evaluation of it (213); KL reference stays the supervised model; learning rate 2e-5 to 1.5e-5. |
 | `c1_deterrence` | `c1_from_stageb` | deterrence rows (weight 0.5, branches at least 0.25 below a greedy return of at least 0.5, call probability at least 0.05, one a state); every case is forked. |
+| `c2_accuracy` | `c1_deterrence` | starts from the first arm's adapter after 17 steps and is held to it (no other KL reference); draws by that adapter's own pass, 16 unrepaired and 16 repaired cases; baseline is the first arm's evaluation of it (215); seed 20261202; every iteration evaluated; the forks decode a state beam of two. |
 
-Every run keeps stage B's draw of 20 unrepaired and 12 repaired cases by 8 samples, eight optimizer steps a batch
-(one in the first update, whose optimizer is new), the carried optimizer, the clip of 0.2 against the sampler, an
-evaluation every third iteration, and `forks.min_gain` 0.1.
+Every run keeps eight samples a case, eight optimizer steps a batch (one in the first update, whose optimizer is
+new), the carried optimizer, the clip of 0.2 against the sampler and `forks.min_gain` 0.1. The runs of stage C1
+also keep stage B's draw of 20 unrepaired and 12 repaired cases and an evaluation every third iteration; the
+accuracy arm changes those two.
 
 ## 4. The order of work
 
@@ -204,6 +214,10 @@ Each step on the user's word. The commands run from this branch's checkout.
    evaluation is read, section 10): `submit_cell.sh train-pass`, then `submit_cell.sh deterrence-smoke`, then
    `submit_cell.sh c1-stageb 9` and, if wanted, `submit_cell.sh c1-deterrence 9`. The three are refused until the
    training pass has finished.
+5. For the accuracy arm (section 11), once the first arm's chain has ended and the cell is deployed again:
+   `submit_cell.sh train-pass-c1`, then `submit_cell.sh accuracy-smoke`, then `submit_cell.sh c2-accuracy 3`.
+   The smoke and the run are refused until that training pass has finished. Three iterations are 17 optimizer
+   steps, each iteration's adapter evaluated.
 
 Every run has its own folder, and the runs may run at the same time.
 
@@ -229,6 +243,21 @@ A smoke is read for what only the model can show, not for a score.
   without the skip.
 - `deterrence_selected.json` is beside the update report, and the integrity checks pass.
 
+**`accuracy-smoke`** (two iterations on 2 unrepaired and 3 repaired cases by 2 samples, from the first arm's
+adapter after 17 steps). The beam has never run on this model, so the smoke is read for it first:
+
+- The forks decode a beam at every state without an error: `branches` lists `"beam"` above zero, and `"no_call"`
+  counts the states where a beam was refused (a prompt that did not fit the card with the beam).
+- **How often the runner-up is a new call.** Of the beam's second candidates, how many ran as a branch (the rest
+  repeat the forced call of another tool), and how many are the policy's own tool with another object. If few
+  are, a beam of three is the next thing to try, with one worker on cards under 120 GB.
+- Peak card memory against 68 GB without a beam, on the card the job gets, and whether the stage chose one worker
+  or two (`RL_TWO_WORKERS_FROM_MIB_BEAM`, 90,000 MiB).
+- The time of the fork phase against the deterrence smoke's (186 and 198 branches for six cases, 17 to 18 s a
+  branch), and the seconds a beam takes to decode.
+- As in the deterrence smoke: the deterrence rows of both updates, the integrity checks, and the KL reference,
+  which here is the adapter the run starts from.
+
 ## 6. Cost
 
 Estimates from the card time stages A and B took (GPU samples of their jobs), except the rows marked measured.
@@ -247,6 +276,7 @@ Estimates from the card time stages A and B took (GPU samples of their jobs), ex
 | `c1_from_stageb` and `c1_deterrence`, measured: all they ran, to their cancellation in the forks of iteration 3 (2026-12-02, 02:15 UTC) | 39.6 in 13 stints and 41.3 in 7 stints (33.9 and 40.4 on Blackwell cards, 5.7 and 0.8 on H200s): three iterations with one evaluation, a fourth rollout sampled and 14 and 5 of its cases forked |
 | `c1_from_sft`, measured: to the seventh step of its seventh update (2026-12-02, 02:19 UTC) | 46.0 in 11 stints (40.0 on Blackwell cards, 6.0 on H200s) |
 | `control_noforks`, three iterations with one evaluation (submitted 2026-12-02) | about 10 to 15: a rollout without forks at stage A's 1.2 to 2.0 an iteration, an update at the first arm's 1.5 to 2.3 (its first three, which hold fork rows the control does not have), one evaluation at 1.6 |
+| The accuracy arm (section 11): the training pass of the first arm's adapter, its smoke, and three iterations with three evaluations | about 41 to 47: the pass 8 (stage B's adapter took 8.1), the smoke about 3, and about 10 to 12 an iteration (sampling 2, forks of every case with a beam about 4.4, an update of 600 to 800 rows about 3, an evaluation 1.6) |
 
 The workplan counts the skip of cases no branch can beat as about 60% of the fork time. On stage B's stored fork
 records the states that skip covers took 28% to 63% of the branch time, by iteration (measured 2026-11-28).
@@ -309,7 +339,12 @@ groups (section 10).
 
 ## 8. Local checks
 
-- `research/hpc/minimal_rl_20261128/test_cell.py` (29 tests): the scripts parse; other cells' folders are only
+- `research/hpc/minimal_rl_20261128/test_cell.py` (34 tests since the accuracy arm was added; 29 before): the
+  accuracy arm's config against the deterrence arm's, leaf by leaf, and its smoke against it; its three submit
+  commands and what each waits for; its stage on stand-ins, with one worker on a card of 80 GB and two on one of
+  96 GB; its training pass, which writes to folders of its own and nothing to the first arm's iteration; and a dry
+  run of its settings through the real driver, where the stand-in policy answers a state beam. For the rest of
+  the file: the scripts parse; other cells' folders are only
   read; the configs differ as section 3 says; the first arm draws stage B's cases in each of nine iterations (on
   a split of the size the supervised model's pass left) and drew others under its former seed; the smokes differ
   from their runs in size alone; the stages run on
@@ -333,6 +368,12 @@ groups (section 10).
   episodes do not; a skipped evaluation, a missing episode, other totals and unrecorded settings are refused.
 - In those tests the environment and the scoring are the real ones, on freshly generated cases. The model is a
   stand-in that decides from the observation alone.
+- Run on 2026-12-02 for the accuracy arm: this file (34 passed); `research/minimal_env/test_rl_train.py`,
+  `tests/test_minimal_candidates_beam.py`, `psse_env/minimal/test_forks.py`,
+  `research/minimal_env/test_adopt_evaluation.py` and `test_cell_20261128.py` (61 passed together); and the two
+  cells whose tests borrow the driver's stand-ins, `minimal_rl_20261122` (18 passed) and `minimal_rl_20261116`
+  (24 passed). The repository's whole suite was not run again: the arm changes no code outside the cell's scripts
+  and one stand-in of the driver's tests.
 - The repository's suite at 1f4b299 (2026-11-29, without the cells' `test_cell.py`, which run one file at a
   time): 3,100 passed, 20 skipped, 547 subtests passed, 1 failed. The one is
   `tests/test_hif_operating_point_regulation.py`, the OpenDSS divergence under load, which passes alone. Before
@@ -395,6 +436,7 @@ Open, all the user's:
 
 1. Whether the control goes on past its third iteration (`submit_cell.sh control 9` goes on from its manifest).
 2. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
+3. The accuracy arm (section 11): whether it is deployed and run, and the five choices its draft makes.
 
 ## 10. Cluster record
 
@@ -2393,3 +2435,85 @@ stage B recorded.
 Reading: the evaluation after 65 steps is five below the one after 41. It loses five more of the cases the
 supervised model solved (14 against 9) and gains the same number (24); it makes 21 fewer false claims and takes
 1.2 more actions an episode. `iteration_005` stays stage B's best evaluated adapter.
+
+## 11. The accuracy arm (drafted 2026-12-02, not deployed)
+
+**Why.** The user's aim since 2026-12-02 is accuracy ("We aim at improving the accuracy right now"), and asked for
+this draft ("Yes, draft it"). The read of the 32 cases the best adapter leaves unsolved (section 10) says what an
+arm has to do. In 23 of the 32 a wrong object is never the target of a correction, so the failures are of
+identification. The first 17 optimizer steps cut such cases from 41 to 23, and training beyond them has not cut
+them further: it adds cases that were repaired and then undone, damaged or handed off (1 after 17 steps, 12
+after 41, 33 for stage B after 65). So the arm starts from the adapter after 17 steps, gives the forks other
+calls to try at a state, guards against those added cases, and prices nothing that the solved cases need.
+
+**What it is.** `rl_stage_c2_accuracy.json` is the deterrence arm's config with ten leaves changed (section 3,
+and `test_cell.py`).
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| Start | `c1_from_sft`, `iteration_002`: 17 steps, 215 of 247 solved, all declared resolved, 75 `undo` calls | the adapter with one case of the kind further training adds |
+| KL reference | the starting adapter (none other named), weight 0.04 | the arm is held to the adapter that solves 215, not to the supervised model it has left |
+| Reward | C1's: `action_cost` 0.01, no solver cost, `repeat_tool_error` 0.05 | a look at the breakers is not priced: every solved two-breaker case looks twice, and the largest group of failures lacks the second look |
+| Draw | that adapter's own pass over the training cases; 16 it leaves unrepaired and 16 it repairs, by 8 samples | C1 drew 20 and 12 by the supervised model's pass; more repaired cases are the guard, and the unrepaired pool is this adapter's own |
+| Forks | every case; `min_gain` 0.1; no return floor; `state_beam_size` 2 | the beam's second candidate is the policy's runner-up call at the state: another object of its own tool, or another tool |
+| Deterrence rows | weight 0.5, harm 0.25, own return 0.5, probability 0.05, as `c1_deterrence` | in that run they kept solved cases from being handed off (15 against its twin's 27) |
+| Update | as the runs from stage B: learning rate 1.5e-5, dual clip, the cap, 8 steps a batch, 1 in the first | unchanged, so the arm differs from `c1_deterrence` in what this table names |
+| Length | three iterations (17 optimizer steps), every adapter evaluated | the first arm's own run from this adapter lost cases within 24 steps; one evaluation a step shows where |
+| Seed | 20261202 | a new draw: the pools are another adapter's |
+
+**The beam, and what it replaces.** I told the user on 2026-12-02 that `argument_samples` "already does this"
+(tries another object of the policy's own tool). It does, by sampling, and that is the weaker way: stage B ran
+the same thing as `own_tool_samples` 2, the workplan counts about 90% of those branches as repeats of the own
+call, and a case's eight sampled episodes already try sampled calls. What the samples do not give is the call the
+policy ranks second when it is sure of its first. `state_beam_size` gives that one, decoded without sampling
+(`psse_env/minimal/forks.py`, `policy.act_candidates`; tested with stand-ins in
+`tests/test_minimal_candidates_beam.py`, where the beam finds the right meter behind a wrong one). It is in the
+build and off in every other config. **It has never run on the 12B model** (section 5 has what the smoke is read
+for). `tool_beam_size` stays 1: it beams the other tools, not the own one.
+
+**What the arm can reach, by the groups of section 10's read.** The 8 cases that fit the line for its breaker
+with no second look (a look is a forced call the forks already try at every state; nothing here prices it); the
+12 that take a neighbouring line or breaker, where the right object is the runner-up; and the 4 that take two
+right lines in the order that fails, where the other line first is the truth-built sequence's own first step.
+It cannot reach the misspelled breaker name (the right spelling lay 6 to 11 nats down: no beam of two holds it),
+nor the cases that end with the estimator passing and nothing left to see. An arm that kept the 215 and added
+the cases other adapters commonly solve would stand in the low to middle 220s; that is my judgment, not a
+measurement, and no run has added cases without losing others.
+
+**What it reads, and what has to exist first.**
+
+- The first arm's `iteration_002`: its adapter, `evaluation.json` and 300 episodes (there since 2026-11-30).
+- `out/train_pass_c1_best`: that adapter, greedy, on the 2,093 training cases a truth-built sequence repairs.
+  `submit_cell.sh train-pass-c1` makes it (the stage of the stage B pass, told `PASS_OF=c1best`).
+- `out/eval_dev300_c1_best`: the first arm's evaluation of the adapter in the form a baseline is read in. The
+  closing job of that pass writes it; nothing is evaluated a second time.
+- A deploy of this branch. The deploy refuses while a job of the cell is queued or running, so it waits for the
+  first arm's chain and the control's to end.
+
+**How it will be read.** Each of the three evaluations against the starting adapter's 215: solved of 247 with
+the cases gained and lost, and solved and declared resolved. Beside them the guard counts of section 10: solved
+and then handed off, repaired at some state and then undone, every error repaired with a healthy object damaged
+(1 in the starting adapter; 12 in the first arm's own adapter 24 steps on). Also `undo` calls (75), mean actions
+(4.97), and of each rollout how many beam candidates ran and how many taught a row. The first arm's own run from
+this adapter is the comparison: 208 solved, 205 declared, 5.38 actions after 24 further steps. One pass does not
+rank adapters fewer than about ten cases apart, so three evaluations a few cases apart say nothing by themselves.
+
+**The choices the draft makes, each one line of the config.**
+
+1. The draw of 16 and 16. A plan the user passed on asked for 10 and 22; C1 used 20 and 12. Fewer unrepaired
+   cases guard more and teach less.
+2. The beam of two. Three gives a second runner-up and needs one worker on cards under 120 GB.
+3. The KL reference at the starting adapter. The runs from stage B kept the supervised model.
+4. The learning rate of 1.5e-5, the warm starts' rate; the first arm ran at 2e-5.
+5. Three iterations with every adapter evaluated (about 5 card-hours of evaluation in about 33).
+
+**What the arm does not do.** It adds no cost on actions or solver calls, lowers no `min_gain`, changes nothing
+in the environment, the tools, the demonstrations or the scoring, and adds no rule about which object or tool to
+try: the beam's candidates are the policy's own, the forks are a training-time measurement on training cases, and
+an evaluated episode is one greedy pass as before.
+
+**Card memory.** The cell's jobs peak at 68 GB with two workers on one card, 34 GB each (read from the jobs'
+one-minute samples on 2026-12-02). A beam of two holds a second copy of a prompt's cache while it decodes, about
+10 GB at the longest prompts, so two workers may reach 88 GB. The stage therefore runs this arm with two workers
+from 90,000 MiB of card memory (the 96 GB and 141 GB cards) and with one below it (the 80 GB cards). A beam that
+does not fit is refused at that state and counted (`no_call`); the job goes on.

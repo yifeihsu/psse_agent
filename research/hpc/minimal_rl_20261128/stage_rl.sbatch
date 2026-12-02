@@ -24,11 +24,16 @@
 #   c1_from_stageb       the same from stage B's adapter (rl_stage_c1_from_stageb.json).
 #   c1_deterrence        c1_from_stageb with the deterrence rows (rl_stage_c1_deterrence.json).
 #   c1_deterrence_smoke  two small iterations of it.
+#   c2_accuracy          the accuracy arm (2026-12-02), from the first arm's adapter after 17 optimizer steps: C1's
+#                        reward, the deterrence rows, an even draw, and a state beam in the forks, which tries the
+#                        runner-up call at every state (rl_stage_c2_accuracy.json).
+#   c2_accuracy_smoke    two small iterations of it.
 #
 # The first three start from the supervised pass's adapter and draw by that adapter's greedy pass over the training
-# cases.  The last three start from stage B's adapter and draw by that adapter's own pass, which this cell's
-# stage_train_pass.sbatch makes; their baseline is stage B's own evaluation of the adapter, which that stage's
-# closing job writes again in the form a baseline is read in.  Everything another cell made is read in place.
+# cases.  The next three start from stage B's adapter and the last two from the first arm's: each draws by its
+# starting adapter's own pass, which this cell's stage_train_pass.sbatch makes, and takes as its baseline the
+# earlier run's own evaluation of that adapter, which the stage's closing job writes again in the form a baseline is
+# read in.  Everything another cell made is read in place.
 #
 # RL_TARGET is the iteration count at which the job stops.  The job runs whatever phase the run's manifest is at,
 # one process per phase, until the manifest reaches the target or the time runs out; a later link or a preemption
@@ -39,13 +44,16 @@ WORK=/scratch/yx3882/minimal_rl_20261128
 # shellcheck source=cell.env
 source "$WORK/source/research/hpc/minimal_rl_20261128/cell.env"
 cell_environment
-: "${RL_RUN:?RL_RUN must be control_noforks, c1_from_sft, c1_from_sft_smoke, c1_from_stageb, c1_deterrence or c1_deterrence_smoke}"
+: "${RL_RUN:?RL_RUN must be control_noforks, c1_from_sft, c1_from_sft_smoke, c1_from_stageb, c1_deterrence, c1_deterrence_smoke, c2_accuracy or c2_accuracy_smoke}"
 : "${RL_TARGET:?RL_TARGET must be the iteration count at which the job stops}"
+# Two workers share a card from this much memory; a run whose forks decode a beam asks for more (cell.env).
+TWO_WORKERS_FROM_MIB=$RL_TWO_WORKERS_FROM_MIB
 case "$RL_RUN" in
   control_noforks) CFG=$CELL/rl_control_noforks.json; START=sft ;;
   c1_from_sft|c1_from_sft_smoke) CFG=$CELL/rl_stage_$RL_RUN.json; START=sft ;;
   c1_from_stageb|c1_deterrence|c1_deterrence_smoke) CFG=$CELL/rl_stage_$RL_RUN.json; START=stageb ;;
-  *) echo "RL_RUN must be control_noforks, c1_from_sft, c1_from_sft_smoke, c1_from_stageb, c1_deterrence or c1_deterrence_smoke, got $RL_RUN" >&2; exit 2 ;;
+  c2_accuracy|c2_accuracy_smoke) CFG=$CELL/rl_stage_$RL_RUN.json; START=c1best; TWO_WORKERS_FROM_MIB=$RL_TWO_WORKERS_FROM_MIB_BEAM ;;
+  *) echo "RL_RUN must be control_noforks, c1_from_sft, c1_from_sft_smoke, c1_from_stageb, c1_deterrence, c1_deterrence_smoke, c2_accuracy or c2_accuracy_smoke, got $RL_RUN" >&2; exit 2 ;;
 esac
 [[ "$RL_TARGET" =~ ^[0-9]+$ && "$RL_TARGET" -ge 1 ]] || { echo "RL_TARGET must be a positive integer, got $RL_TARGET" >&2; exit 2; }
 RUN_DIR=$OUT/$RL_RUN
@@ -55,7 +63,8 @@ cd "$SRC"
 echo "[rl:$RL_RUN] job ${SLURM_JOB_ID:-manual} restart ${SLURM_RESTART_COUNT:-0} node ${SLURMD_NODENAME:-?} $(date -u +%FT%TZ)"
 echo "[rl:$RL_RUN] source $(git -C "$SRC" rev-parse HEAD) target $RL_TARGET iteration(s) prompt limit $RESEARCH_MAX_INPUT_TOKENS tokens"
 [[ -s "$CFG" ]] || { echo "no config $CFG" >&2; exit 2; }
-# The supervised adapter: where a run from the supervised model starts, and every run's KL reference.
+# The supervised adapter: where a run from the supervised model starts, and the KL reference of every run but the
+# accuracy arm, which is held to the adapter it starts from.
 [[ -s "$PASS/training.done" ]] || { echo "no training receipt $PASS/training.done: the supervised pass has not finished" >&2; exit 2; }
 [[ -s "$PASS_ADAPTER/adapter_model.safetensors" ]] || { echo "no adapter at $PASS_ADAPTER" >&2; exit 2; }
 source_files_agree || exit 2
@@ -63,13 +72,21 @@ if [[ "$START" == sft ]]; then
   # What the run draws by: the starting adapter's greedy pass over the cases with a truth-built sequence.
   [[ -s "$TRAIN_PASS/evaluation.json" ]] \
     || { echo "no training pass $TRAIN_PASS/evaluation.json: the supervised model's pass over the training cases is not there" >&2; exit 2; }
-else
+elif [[ "$START" == stageb ]]; then
   [[ -s "$STAGE_B_ADAPTER/adapter_model.safetensors" ]] || { echo "no adapter at $STAGE_B_ADAPTER: stage B's iteration is not there" >&2; exit 2; }
   [[ -s "$TRAIN_PASS_STAGE_B/evaluation.json" ]] \
     || { echo "no training pass $TRAIN_PASS_STAGE_B/evaluation.json of stage B's adapter: submit train-pass first and let it finish" >&2; exit 2; }
   # The smoke evaluates its eight development cases itself; a run takes stage B's evaluation of the adapter.
   [[ "$RL_RUN" == *_smoke || -s "$DEV_PASS_STAGE_B/evaluation.json" ]] \
     || { echo "no evaluation $DEV_PASS_STAGE_B/evaluation.json of stage B's adapter: the closing job of train-pass writes it" >&2; exit 2; }
+else
+  # The accuracy arm: the first arm's adapter, that adapter's own pass over the training cases and, but for the
+  # smoke, the first arm's evaluation of it as the baseline.
+  [[ -s "$C1_BEST_ADAPTER/adapter_model.safetensors" ]] || { echo "no adapter at $C1_BEST_ADAPTER: the first arm's iteration is not there" >&2; exit 2; }
+  [[ -s "$TRAIN_PASS_C1_BEST/evaluation.json" ]] \
+    || { echo "no training pass $TRAIN_PASS_C1_BEST/evaluation.json of the first arm's adapter: submit train-pass-c1 first and let it finish" >&2; exit 2; }
+  [[ "$RL_RUN" == *_smoke || -s "$DEV_PASS_C1_BEST/evaluation.json" ]] \
+    || { echo "no evaluation $DEV_PASS_C1_BEST/evaluation.json of the first arm's adapter: the closing job of train-pass-c1 writes it" >&2; exit 2; }
 fi
 
 if another_link_running; then
@@ -105,7 +122,7 @@ if stopped_by_integrity; then echo "mrc-$RL_RUN-stopped"; exit 0; fi
 if [[ -z "${RL_WORKERS:-}" ]]; then
   gpu_mib=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n 1 | tr -dc '0-9')
   RL_WORKERS=1
-  (( ${gpu_mib:-0} >= RL_TWO_WORKERS_FROM_MIB )) && RL_WORKERS=2
+  (( ${gpu_mib:-0} >= TWO_WORKERS_FROM_MIB )) && RL_WORKERS=2
 fi
 echo "[rl:$RL_RUN] $RL_WORKERS worker(s) for the rollout, the forks and the evaluations"
 CPUS=${SLURM_CPUS_PER_TASK:-8}

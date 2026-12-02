@@ -6,8 +6,8 @@
 # The cell gets a work directory and a source of its own: stage B's source is cloned there (same objects, fast) and
 # never moved, because stage B's run reads it at every phase.  Then the incremental git bundle goes in through ssh
 # stdin with its checksum verified (wsl scp cannot take a Windows path, and a pipe into wsl ssh hangs: files go in
-# with <).  Nothing else is uploaded: the suites, the supervised pass's adapter and its two evaluations, and stage
-# B's adapter and its evaluation are read where they are.  Needs a live WSL SSH master for the torch alias
+# with <).  Nothing else is uploaded: the suites, the supervised pass's adapter and its two evaluations, stage
+# B's adapter and its evaluation, and this cell's own first-arm adapter are read where they are.  Needs a live WSL SSH master for the torch alias
 # (scripts/start_torch_ssh_master.ps1) and the sources committed on BRANCH.
 set -euo pipefail
 COMMIT=${1:?40-hex commit to deploy}
@@ -22,10 +22,13 @@ DEV_PASS=/scratch/yx3882/minimal_sft_20261115/out/eval_dev300_base
 TRAIN_PASS=/scratch/yx3882/minimal_rl_20261116/out/train_pass
 STAGE_B=/scratch/yx3882/minimal_rl_20261122
 STAGE_B_ITERATION=$STAGE_B/out/forks/iteration_005
+# The first arm's iteration the accuracy arm starts from: this cell's own run, read in place.
+C1_BEST_ITERATION=$WORK/out/c1_from_sft/iteration_002
 PYTHON=${PYTHON:-python}
 SHORT=${COMMIT:0:7}
 CONFIGS=("$CELL_REL/rl_control_noforks.json" "$CELL_REL/rl_stage_c1_from_sft.json" "$CELL_REL/rl_stage_c1_from_sft_smoke.json"
-         "$CELL_REL/rl_stage_c1_from_stageb.json" "$CELL_REL/rl_stage_c1_deterrence.json" "$CELL_REL/rl_stage_c1_deterrence_smoke.json")
+         "$CELL_REL/rl_stage_c1_from_stageb.json" "$CELL_REL/rl_stage_c1_deterrence.json" "$CELL_REL/rl_stage_c1_deterrence_smoke.json"
+         "$CELL_REL/rl_stage_c2_accuracy.json" "$CELL_REL/rl_stage_c2_accuracy_smoke.json")
 # Relative to the repo (the script works from it): with MSYS_NO_PATHCONV set, git.exe takes a POSIX /c/... path
 # literally and cannot create the bundle.
 BUNDLE_LOCAL=output/deploy_mrc_${SHORT}.bundle
@@ -55,6 +58,11 @@ git grep -q "kl_on_supervised" "$COMMIT" -- psse_env/rl/update.py || { echo "$CO
 git grep -q "preservation_multiplicity" "$COMMIT" -- psse_env/rl/rows.py || { echo "$COMMIT's row builder has no preservation_multiplicity" >&2; exit 2; }
 git grep -q "repeat_tool_error" "$COMMIT" -- psse_env/minimal/scoring.py || { echo "$COMMIT's scoring has no repeat_tool_error" >&2; exit 2; }
 git grep -q -e '"--iteration-dir"' "$COMMIT" -- research/minimal_env/adopt_evaluation.py || { echo "$COMMIT's adopt_evaluation has no --iteration-dir" >&2; exit 2; }
+# The accuracy arm: the forks' state beam, and the candidate decoding behind it.
+git grep -q "state_beam_size" "$COMMIT" -- psse_env/minimal/forks.py || { echo "$COMMIT's forks have no state_beam_size (the accuracy arm)" >&2; exit 2; }
+git grep -q "def act_candidates" "$COMMIT" -- psse_env/minimal/policy.py || { echo "$COMMIT's policy has no act_candidates (the accuracy arm)" >&2; exit 2; }
+git grep -q "def generate_candidates" "$COMMIT" -- psse_env/dagger/research_policy_factory.py || { echo "$COMMIT's research policy has no generate_candidates (the accuracy arm)" >&2; exit 2; }
+git grep -q "PASS_OF" "$COMMIT" -- "$CELL_REL/stage_train_pass.sbatch" || { echo "$COMMIT's training-pass stage takes no PASS_OF (the accuracy arm's pass)" >&2; exit 2; }
 # Every config loads under this checkout's driver.  Their paths are torch's; loading opens none of them.
 "$PYTHON" -c 'import sys; from research.minimal_env.rl_train import MinimalRLConfig; [MinimalRLConfig.load(path) for path in sys.argv[1:]]; print("configs load")' \
   "${CONFIGS[@]}"
@@ -114,6 +122,10 @@ done
 wsl -- ssh torch "test -s $STAGE_B_ITERATION/adapter/adapter_model.safetensors && echo stage_b_adapter_present || echo STAGE_B_ADAPTER_MISSING"
 wsl -- ssh torch "test -s $STAGE_B_ITERATION/evaluation.json && echo stage_b_evaluation_present || echo STAGE_B_EVALUATION_MISSING"
 wsl -- ssh torch "ls $STAGE_B_ITERATION/evaluation/episodes 2>/dev/null | wc -l | sed 's/^/stage_b_evaluation_episodes:/'"
+# The first arm's iteration: the adapter the accuracy arm starts from, and the first arm's evaluation of it with its episodes.
+wsl -- ssh torch "test -s $C1_BEST_ITERATION/adapter/adapter_model.safetensors && echo c1_best_adapter_present || echo C1_BEST_ADAPTER_MISSING"
+wsl -- ssh torch "test -s $C1_BEST_ITERATION/evaluation.json && echo c1_best_evaluation_present || echo C1_BEST_EVALUATION_MISSING"
+wsl -- ssh torch "ls $C1_BEST_ITERATION/evaluation/episodes 2>/dev/null | wc -l | sed 's/^/c1_best_evaluation_episodes:/'"
 # The suites, as the RL series planned them.  The series file is named relative to the repo: Windows Python cannot
 # open a /c/... path.
 planned() { "$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1]))["inputs"][sys.argv[2]][sys.argv[3]])' research/hpc/rl_improvement_20261110/series.json "$1" "$2"; }
@@ -134,4 +146,8 @@ deployed; nothing submitted.  The order of work (README.md of the cell), each st
                          wsl -- ssh torch bash -s -- deterrence-smoke < $CELL_REL/submit_cell.sh
                          wsl -- ssh torch bash -s -- c1-stageb ITERATIONS < $CELL_REL/submit_cell.sh
                          wsl -- ssh torch bash -s -- c1-deterrence ITERATIONS < $CELL_REL/submit_cell.sh
+  5. for the accuracy arm, from the first arm's adapter after 17 steps:
+                         wsl -- ssh torch bash -s -- train-pass-c1 < $CELL_REL/submit_cell.sh
+                         wsl -- ssh torch bash -s -- accuracy-smoke < $CELL_REL/submit_cell.sh
+                         wsl -- ssh torch bash -s -- c2-accuracy ITERATIONS < $CELL_REL/submit_cell.sh
 EOF

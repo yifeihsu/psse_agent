@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Where the runs of stage C1 (the workplan of 2026-11-28) and the training pass stand.  Read-only; run on torch or
+# Where the runs of stage C1 (the workplan of 2026-11-28), the accuracy arm and the training passes stand.  Read-only; run on torch or
 # through ssh stdin:
 #
 #   wsl -- ssh torch bash -s < research/hpc/minimal_rl_20261128/status_cell.sh
@@ -10,17 +10,19 @@ OUT=$WORK/out
 LOGS=$WORK/logs
 PASS=/scratch/yx3882/minimal_sft_20261115/out/pass_base
 STAGE_B_ITERATION=/scratch/yx3882/minimal_rl_20261122/out/forks/iteration_005
+C1_BEST_ITERATION=$OUT/c1_from_sft/iteration_002
 echo "at $(date -u +%FT%TZ) on $(hostname)"
 echo "=== source"
 git -C "$WORK/source" rev-parse HEAD 2>/dev/null | sed 's/^/    source /'
 echo "=== where the runs start"
 [ -s "$PASS/training.done" ] && echo "    the supervised pass: receipt present; adapter $PASS/training/lora" || echo "    the supervised pass: no receipt (the pass has not finished)"
 [ -s "$STAGE_B_ITERATION/adapter/adapter_model.safetensors" ] && echo "    stage B: adapter $STAGE_B_ITERATION/adapter" || echo "    stage B: no adapter at $STAGE_B_ITERATION/adapter"
+[ -s "$C1_BEST_ITERATION/adapter/adapter_model.safetensors" ] && echo "    the first arm after 17 steps: adapter $C1_BEST_ITERATION/adapter" || echo "    the first arm after 17 steps: no adapter at $C1_BEST_ITERATION/adapter"
 echo "=== submitted"
 tail -n 12 "$WORK/submitted_jobs.txt" 2>/dev/null | sed 's/^/    /'
 echo "=== queue"
 squeue -u "$USER" -h -o "%i %j %T %M %R" | grep -E "mrc-" | sed 's/^/    /'
-echo "=== what the runs from stage B read"
+echo "=== what the runs from an earlier run's adapter read"
 python3 - "$OUT" <<'PASSPY'
 import glob, json, os, sys
 
@@ -34,31 +36,34 @@ def load(path):
         return None
 
 
-folder = f"{out}/train_pass_stageb"
-payload = load(f"{folder}/evaluation.json")
-written = len(glob.glob(f"{folder}/episodes/*.json"))
-if payload:
-    episodes = payload.get("episodes") or []
-    repaired = sum(1 for episode in episodes if episode.get("solved"))
-    print(f"    training pass of stage B's adapter: {len(episodes)} cases, repaired {repaired}, left unrepaired {len(episodes) - repaired}; "
-          f"adapter {payload.get('adapter')}")
-elif written:
-    print(f"    training pass of stage B's adapter: {written} episodes written, no summary yet")
-else:
-    print("    training pass of stage B's adapter: not started")
-payload = load(f"{out}/eval_dev300_stageb/evaluation.json")
-if payload:
-    summary = payload.get("summary") or {}
-    totals = summary.get("totals") or {}
-    solvable = [cell for group, cell in (summary.get("by_reference") or {}).items() if group != "neither repairs"]
-    print(f"    stage B's evaluation of the adapter, taken as the baseline: solved {totals.get('solved')} of {totals.get('cases')} cases"
-          + (f", {sum(cell.get('solved', 0) for cell in solvable)} of the {sum(cell.get('cases', 0) for cell in solvable)} a truth-built "
-             f"sequence repairs" if solvable else "")
-          + f"; adopted from {(payload.get('adopted_from') or {}).get('iteration_dir')}")
-else:
-    print("    stage B's evaluation of the adapter, taken as the baseline: not written yet")
+# Whose adapter, the folder of its training pass and the folder of its adopted development evaluation.
+for whose, passed, adopted in (("stage B", "train_pass_stageb", "eval_dev300_stageb"),
+                               ("the first arm", "train_pass_c1_best", "eval_dev300_c1_best")):
+    folder = f"{out}/{passed}"
+    payload = load(f"{folder}/evaluation.json")
+    written = len(glob.glob(f"{folder}/episodes/*.json"))
+    if payload:
+        episodes = payload.get("episodes") or []
+        repaired = sum(1 for episode in episodes if episode.get("solved"))
+        print(f"    training pass of {whose}'s adapter: {len(episodes)} cases, repaired {repaired}, left unrepaired {len(episodes) - repaired}; "
+              f"adapter {payload.get('adapter')}")
+    elif written:
+        print(f"    training pass of {whose}'s adapter: {written} episodes written, no summary yet")
+    else:
+        print(f"    training pass of {whose}'s adapter: not started")
+    payload = load(f"{out}/{adopted}/evaluation.json")
+    if payload:
+        summary = payload.get("summary") or {}
+        totals = summary.get("totals") or {}
+        solvable = [cell for group, cell in (summary.get("by_reference") or {}).items() if group != "neither repairs"]
+        print(f"    {whose}'s evaluation of the adapter, taken as the baseline: solved {totals.get('solved')} of {totals.get('cases')} cases"
+              + (f", {sum(cell.get('solved', 0) for cell in solvable)} of the {sum(cell.get('cases', 0) for cell in solvable)} a truth-built "
+                 f"sequence repairs" if solvable else "")
+              + f"; adopted from {(payload.get('adopted_from') or {}).get('iteration_dir')}")
+    else:
+        print(f"    {whose}'s evaluation of the adapter, taken as the baseline: not written yet")
 PASSPY
-for run in c1_from_sft_smoke c1_deterrence_smoke control_noforks c1_from_sft c1_from_stageb c1_deterrence; do
+for run in c1_from_sft_smoke c1_deterrence_smoke c2_accuracy_smoke control_noforks c1_from_sft c1_from_stageb c1_deterrence c2_accuracy; do
   dir=$OUT/$run
   [ -s "$dir/manifest.json" ] || continue
   echo "=== $run"

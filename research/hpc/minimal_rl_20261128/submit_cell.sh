@@ -8,8 +8,11 @@
 #   wsl -- ssh torch bash -s -- c1-sft ITERATIONS [LINKS]         < ...
 #   wsl -- ssh torch bash -s -- c1-stageb ITERATIONS [LINKS]      < ...
 #   wsl -- ssh torch bash -s -- c1-deterrence ITERATIONS [LINKS]  < ...
+#   wsl -- ssh torch bash -s -- train-pass-c1 [PARTS]             < ...
+#   wsl -- ssh torch bash -s -- accuracy-smoke                    < ...
+#   wsl -- ssh torch bash -s -- c2-accuracy ITERATIONS [LINKS]    < ...
 #
-# control, c1-sft, c1-stageb and c1-deterrence submit a chain that takes the run to ITERATIONS iterations in all,
+# control, c1-sft, c1-stageb, c1-deterrence and c2-accuracy submit a chain that takes the run to ITERATIONS iterations in all,
 # from wherever its manifest stands: a run at iteration 3 goes on to 9 with "c1-sft 9".  Why a chain: Slurm requeues
 # a preempted job, not one that reaches its time limit.  Each link follows the one before it (afterany), goes on
 # from the manifest, and exits at once when the target is reached.  Every run has its own folder and the runs may
@@ -21,13 +24,18 @@
 # the baseline of the runs from it.  deterrence-smoke, c1-stageb and c1-deterrence are refused until train-pass has
 # finished.
 #
+# The accuracy arm (2026-12-02) starts from the first arm's adapter after 17 optimizer steps.  train-pass-c1 is the
+# same greedy pass, of that adapter, and its closing job writes the first arm's evaluation of the adapter as the
+# arm's baseline; accuracy-smoke is two small iterations of the arm in one job; c2-accuracy is its chain.  The last
+# two are refused until train-pass-c1 has finished.
+#
 # Nothing here pins a card type or a partition.  ALLOW_DUPLICATE=1 lifts the refusal of a job name already queued.
 set -euo pipefail
 export PATH=/opt/slurm/bin:$PATH
 WORK=/scratch/yx3882/minimal_rl_20261128
 # shellcheck source=cell.env
 source "$WORK/source/research/hpc/minimal_rl_20261128/cell.env"
-COMMAND=${1:?c1-smoke, train-pass, deterrence-smoke, control, c1-sft, c1-stageb or c1-deterrence}
+COMMAND=${1:?c1-smoke, train-pass, deterrence-smoke, control, c1-sft, c1-stageb, c1-deterrence, train-pass-c1, accuracy-smoke or c2-accuracy}
 [[ -d "$CELL" ]] || { echo "no source at $CELL: deploy first" >&2; exit 2; }
 mkdir -p "$LOGS" "$OUT"
 
@@ -39,8 +47,9 @@ not_queued() {
   [[ -z "$queued" ]] || { echo "jobs named $1 are already queued or running ($queued); ALLOW_DUPLICATE=1 lifts this" >&2; exit 2; }
 }
 record() { echo "$1 source=$(git -C "$SRC" rev-parse --short=7 HEAD) submitted_at=$(date -u +%FT%TZ)" | tee -a "$WORK/submitted_jobs.txt"; }
-# What a job reads in place, by where its run starts: sft (the supervised model), stageb (stage B's adapter) or
-# stageb-smoke (the same, without the development evaluation a smoke does not take).
+# What a job reads in place, by where its run starts: sft (the supervised model), stageb (stage B's adapter),
+# c1best (the first arm's adapter after 17 steps), or stageb-smoke and c1best-smoke (the same two, without the
+# development evaluation a smoke does not take).
 inputs_ready() {
   [[ -s "$PASS/training.done" ]] || { echo "no training receipt $PASS/training.done: the supervised pass has not finished" >&2; exit 2; }
   source_files_agree || exit 2
@@ -56,13 +65,25 @@ inputs_ready() {
       [[ "$1" == stageb-smoke || -s "$DEV_PASS_STAGE_B/evaluation.json" ]] \
         || { echo "no evaluation $DEV_PASS_STAGE_B/evaluation.json of stage B's adapter: the closing job of train-pass writes it" >&2; exit 2; }
       ;;
-    *) echo "inputs_ready takes sft, stageb or stageb-smoke, got $1" >&2; exit 2 ;;
+    c1best|c1best-smoke)
+      c1_best_ready
+      [[ -s "$TRAIN_PASS_C1_BEST/evaluation.json" ]] \
+        || { echo "no training pass $TRAIN_PASS_C1_BEST/evaluation.json of the first arm's adapter: submit train-pass-c1 first and let it finish" >&2; exit 2; }
+      [[ "$1" == c1best-smoke || -s "$DEV_PASS_C1_BEST/evaluation.json" ]] \
+        || { echo "no evaluation $DEV_PASS_C1_BEST/evaluation.json of the first arm's adapter: the closing job of train-pass-c1 writes it" >&2; exit 2; }
+      ;;
+    *) echo "inputs_ready takes sft, stageb, stageb-smoke, c1best or c1best-smoke, got $1" >&2; exit 2 ;;
   esac
 }
 # Stage B's iteration: its adapter and stage B's evaluation of it.
 stage_b_ready() {
   [[ -s "$STAGE_B_ADAPTER/adapter_model.safetensors" ]] || { echo "no adapter at $STAGE_B_ADAPTER: stage B's iteration is not there" >&2; exit 2; }
   [[ -s "$STAGE_B_ITERATION/evaluation.json" ]] || { echo "no evaluation $STAGE_B_ITERATION/evaluation.json: stage B did not evaluate this adapter" >&2; exit 2; }
+}
+# The first arm's iteration the accuracy arm starts from: its adapter and the first arm's evaluation of it.
+c1_best_ready() {
+  [[ -s "$C1_BEST_ADAPTER/adapter_model.safetensors" ]] || { echo "no adapter at $C1_BEST_ADAPTER: the first arm's iteration is not there" >&2; exit 2; }
+  [[ -s "$C1_BEST_ITERATION/evaluation.json" ]] || { echo "no evaluation $C1_BEST_ITERATION/evaluation.json: the first arm did not evaluate this adapter" >&2; exit 2; }
 }
 
 # chain NAME LINKS EXPORTS: prints the links' ids, the last one last.
@@ -84,6 +105,8 @@ chain() {
 run_links() { echo $(( ($1 * $2 + 10) / 11 + 1 )); }
 CONTROL_HOURS=8
 C1_HOURS=10
+# The accuracy arm forks every case, decodes a beam at every state and evaluates every iteration.
+ACCURACY_HOURS=12
 
 # run RUN START ITERATIONS [LINKS] HOURS: the chain of a run, from wherever its manifest stands.
 run() {
@@ -150,6 +173,34 @@ case "$COMMAND" in
     close=$(sbatch --parsable --dependency="afterany:$after" --job-name=mrc-train-pass-close --export=ALL,PASS_PART=close "$CELL/stage_train_pass.sbatch")
     record "mrc-train-pass parts=${ids[*]} close=${close%%;*}"
     ;;
-  *) echo "unknown command $COMMAND (c1-smoke, train-pass, deterrence-smoke, control, c1-sft, c1-stageb or c1-deterrence)" >&2; exit 2 ;;
+  train-pass-c1)
+    # The first arm's adapter after 17 optimizer steps on the same training cases, for the accuracy arm: PARTS jobs
+    # at once and a closing job after them all, as train-pass, in folders of its own.
+    parts=${2:-4}
+    positive "$parts" PARTS
+    c1_best_ready
+    source_files_agree || exit 2
+    [[ ! ( -s "$TRAIN_PASS_C1_BEST/evaluation.json" && -s "$DEV_PASS_C1_BEST/evaluation.json" ) ]] \
+      || { echo "the training pass is done already: $TRAIN_PASS_C1_BEST/evaluation.json" >&2; exit 2; }
+    not_queued mrc-train-pass-c1best
+    not_queued mrc-train-pass-c1best-close
+    ids=()
+    for (( part = 0; part < parts; part++ )); do
+      id=$(sbatch --parsable --job-name=mrc-train-pass-c1best --export="ALL,PASS_OF=c1best,PASS_PART=$part/$parts" "$CELL/stage_train_pass.sbatch")
+      id=${id%%;*}
+      [[ "$id" =~ ^[0-9]+$ ]] || { echo "sbatch returned no job id for part $part: $id" >&2; exit 2; }
+      ids+=("$id")
+    done
+    after=$(IFS=:; echo "${ids[*]}")
+    close=$(sbatch --parsable --dependency="afterany:$after" --job-name=mrc-train-pass-c1best-close --export=ALL,PASS_OF=c1best,PASS_PART=close "$CELL/stage_train_pass.sbatch")
+    record "mrc-train-pass-c1best parts=${ids[*]} close=${close%%;*}"
+    ;;
+  accuracy-smoke)
+    smoke c2_accuracy_smoke c1best-smoke
+    ;;
+  c2-accuracy)
+    run c2_accuracy c1best "${2:?how many iterations the run should reach in all}" "${3:-}" "$ACCURACY_HOURS"
+    ;;
+  *) echo "unknown command $COMMAND (c1-smoke, train-pass, deterrence-smoke, control, c1-sft, c1-stageb, c1-deterrence, train-pass-c1, accuracy-smoke or c2-accuracy)" >&2; exit 2 ;;
 esac
 squeue -u "$USER" -o "%.12i %.28j %.9T %.10M %.26E %.20R"

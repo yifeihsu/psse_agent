@@ -1,6 +1,7 @@
-"""The cell of stage C1 (the workplan of 2026-11-28): its scripts parse and name files that exist, its configs
-differ from stage B's and from each other in the workplan's settings and nothing else, the stages drive the driver,
-the training pass and the adoption of stage B's evaluation as intended, and the status reader reads what they write.
+"""The cell of stage C1 (the workplan of 2026-11-28) and the accuracy arm added to it on 2026-12-02: its scripts
+parse and name files that exist, its configs differ from stage B's and from each other in the settings named here
+and nothing else, the stages drive the driver, the training passes and the adoption of an earlier run's evaluation
+as intended, and the status reader reads what they write.
 
 Run on its own (``python -m pytest research/hpc/minimal_rl_20261128/test_cell.py``): it shares its file name with
 the other cells' tests, so a run of the whole repository names it with ``--ignore``.  The configs' own settings are
@@ -39,7 +40,11 @@ RUNS = {
     "c1_from_stageb": ("rl_stage_c1_from_stageb.json", "stageb"),
     "c1_deterrence": ("rl_stage_c1_deterrence.json", "stageb"),
     "c1_deterrence_smoke": ("rl_stage_c1_deterrence_smoke.json", "stageb"),
+    "c2_accuracy": ("rl_stage_c2_accuracy.json", "c1best"),
+    "c2_accuracy_smoke": ("rl_stage_c2_accuracy_smoke.json", "c1best"),
 }
+#: The runs of the workplan's stage C1, which keep stage B's draw and evaluation interval; the accuracy arm changes both.
+C1_RUNS = tuple(run for run in RUNS if not run.startswith("c2_"))
 #: The later arm: a config, and no job.
 LATER_CONFIG = "rl_stage_c2_efficiency.json"
 GPU_STAGES = ("stage_rl.sbatch", "stage_train_pass.sbatch")
@@ -148,8 +153,17 @@ class CellFilesTests(unittest.TestCase):
                 if named.search(line):
                     self.assertNotRegex(line, r"(^|\s)(rm|mv|cp|mkdir|touch|tee|>)\s", f"{name}: {line}")
         # Everything the cell writes is under its own work directory.
-        for name in ("OUT", "LOGS", "TRAIN_PASS_STAGE_B", "DEV_PASS_STAGE_B"):
+        for name in ("OUT", "LOGS", "TRAIN_PASS_STAGE_B", "DEV_PASS_STAGE_B", "TRAIN_PASS_C1_BEST", "DEV_PASS_C1_BEST"):
             self.assertTrue(_expanded(ENVIRONMENT, name).startswith(WORK + "/"), name)
+        # The adapter the accuracy arm starts from is this cell's own: the first arm's third iteration, read in place
+        # and never written to by the stage that passes over the training cases with it.
+        self.assertEqual(_expanded(ENVIRONMENT, "C1_BEST_ADAPTER"), f"{WORK}/out/c1_from_sft/iteration_002/adapter")
+        passed = (CELL / "stage_train_pass.sbatch").read_text(encoding="utf-8")
+        for line in passed.splitlines():
+            if re.search(r"\$(OF_ADAPTER|OF_ITERATION)\b", line):
+                self.assertNotRegex(line, r"(^|\s)(rm|mv|cp|mkdir|touch|tee|>)\s", line)
+        for script in ("status_cell.sh", "deploy_from_windows.sh"):
+            self.assertRegex((CELL / script).read_text(encoding="utf-8"), r"C1_BEST_ITERATION=\$(OUT|WORK/out)/c1_from_sft/iteration_002\n", script)
         # The status reader names stage B's iteration as the environment does.
         self.assertIn(f"STAGE_B_ITERATION={_expanded(ENVIRONMENT, 'STAGE_B_ITERATION')}\n", (CELL / "status_cell.sh").read_text(encoding="utf-8"))
         self.assertIn(f"STAGE_B_ITERATION=$STAGE_B/out/forks/{Path(_expanded(ENVIRONMENT, 'STAGE_B_ITERATION')).name}\n",
@@ -175,17 +189,25 @@ class CellFilesTests(unittest.TestCase):
         self.assertIn("control_noforks) CFG=$CELL/rl_control_noforks.json; START=sft ;;", stage)
         self.assertIn("c1_from_sft|c1_from_sft_smoke) CFG=$CELL/rl_stage_$RL_RUN.json; START=sft ;;", stage)
         self.assertIn("c1_from_stageb|c1_deterrence|c1_deterrence_smoke) CFG=$CELL/rl_stage_$RL_RUN.json; START=stageb ;;", stage)
+        self.assertIn("c2_accuracy|c2_accuracy_smoke) CFG=$CELL/rl_stage_$RL_RUN.json; START=c1best; "
+                      "TWO_WORKERS_FROM_MIB=$RL_TWO_WORKERS_FROM_MIB_BEAM ;;", stage)
         self.assertIn("RUN_DIR=$OUT/$RL_RUN", stage)
         for run, (config, _start) in RUNS.items():
             self.assertTrue((CELL / config).is_file(), run)
             self.assertEqual(config, "rl_control_noforks.json" if run == "control_noforks" else f"rl_stage_{run}.json")
         self.assertNotIn("c2_efficiency", stage)  # the later arm has no job
-        self.assertNotIn("c2", (CELL / "submit_cell.sh").read_text(encoding="utf-8"))
+        self.assertNotIn("efficiency", (CELL / "submit_cell.sh").read_text(encoding="utf-8"))
+        # One stage passes over the training cases for either adapter, each in folders of its own.
         passed = (CELL / "stage_train_pass.sbatch").read_text(encoding="utf-8")
-        self.assertIn('EVALUATE=("$PY" -m research.minimal_env.evaluate --suite "$TRAIN_SUITE" --adapter "$STAGE_B_ADAPTER" '
-                      '--output-dir "$TRAIN_PASS_STAGE_B"', passed)
-        self.assertIn('"$PY" -m research.minimal_env.adopt_evaluation --iteration-dir "$STAGE_B_ITERATION" --suite "$DEV_SUITE" \\\n'
-                      '    --output-dir "$DEV_PASS_STAGE_B" --reference "$DEV_REFERENCE"', passed)
+        self.assertIn('stageb) OF_WHOM="stage B"; OF_ADAPTER=$STAGE_B_ADAPTER; OF_ITERATION=$STAGE_B_ITERATION; '
+                      "OF_TRAIN_PASS=$TRAIN_PASS_STAGE_B; OF_DEV_PASS=$DEV_PASS_STAGE_B ;;", passed)
+        self.assertIn('c1best) OF_WHOM="the first arm"; OF_ADAPTER=$C1_BEST_ADAPTER; OF_ITERATION=$C1_BEST_ITERATION; '
+                      "OF_TRAIN_PASS=$TRAIN_PASS_C1_BEST; OF_DEV_PASS=$DEV_PASS_C1_BEST ;;", passed)
+        self.assertIn("PASS_OF=${PASS_OF:-stageb}\n", passed)
+        self.assertIn('EVALUATE=("$PY" -m research.minimal_env.evaluate --suite "$TRAIN_SUITE" --adapter "$OF_ADAPTER" '
+                      '--output-dir "$OF_TRAIN_PASS"', passed)
+        self.assertIn('"$PY" -m research.minimal_env.adopt_evaluation --iteration-dir "$OF_ITERATION" --suite "$DEV_SUITE" \\\n'
+                      '    --output-dir "$OF_DEV_PASS" --reference "$DEV_REFERENCE"', passed)
         for module, start, end in (("evaluate.py", "EVALUATE=(", 'echo "[train-pass:$PASS_PART] adapter'),
                                    ("adopt_evaluation.py", "research.minimal_env.adopt_evaluation", 'echo "[train-pass:close] development')):
             source = (REPO / "research" / "minimal_env" / module).read_text(encoding="utf-8")
@@ -279,6 +301,37 @@ class ConfigTests(unittest.TestCase):
             "update.deterrence_min_prob": (None, 0.05),
         })
 
+    def test_the_accuracy_arm_is_the_deterrence_arm_from_the_first_arms_adapter_with_a_state_beam(self) -> None:
+        # Against the deterrence arm: where it starts and what it is held to, the draw, the baseline, the seed, an
+        # evaluation of every iteration, and the runner-up call of every state in the forks.  Nothing else.
+        self.assertEqual(_differences(_config("rl_stage_c1_deterrence.json"), _config("rl_stage_c2_accuracy.json")), {
+            "baseline_from": (f"{WORK}/out/eval_dev300_stageb", f"{WORK}/out/eval_dev300_c1_best"),
+            "evaluate_every": (3, 1),
+            "focus.evaluation": (f"{WORK}/out/train_pass_stageb", f"{WORK}/out/train_pass_c1_best"),
+            "focus.failed_per_iteration": (20, 16),
+            "focus.solved_per_iteration": (12, 16),
+            "forks.state_beam_size": (0, 2),
+            "initial_adapter": (f"{STAGE_B_WORK}/out/forks/iteration_005/adapter", f"{WORK}/out/c1_from_sft/iteration_002/adapter"),
+            # No reference is named: the arm is held to the adapter it starts from, not to the supervised model.
+            "kl_reference_adapter": (f"{SFT_WORK}/out/pass_base/training/lora", None),
+            "output_dir": (f"{WORK}/out/c1_deterrence", f"{WORK}/out/c2_accuracy"),
+            "seed": (20261128, 20261202),
+        })
+        config = MinimalRLConfig.load(CELL / "rl_stage_c2_accuracy.json")
+        self.assertIsNone(config.kl_reference_adapter)
+        # C1's reward: no cost on an action or a solver call beyond stage B's, so a second look is not priced.
+        self.assertEqual(_config("rl_stage_c2_accuracy.json")["reward"], _config("rl_stage_c1_from_sft.json")["reward"])
+        forks = config.fork_settings()
+        # The user's decision of 2026-11-23 stands (no fork row for a gain under 0.1); the beam is the state's, of two.
+        self.assertEqual((forks.min_gain, forks.min_target_return, forks.state_beam_size, forks.tool_beam_size), (0.1, None, 2, 1))
+        self.assertEqual((forks.argument_samples, forks.own_tool_samples), (0, 0))
+        self.assertEqual((forks.deterrence_weight, forks.deterrence_harm_margin, forks.deterrence_min_prob), (0.5, 0.25, 0.05))
+        focus = config.focus_settings()
+        self.assertEqual((focus.failed_per_iteration, focus.solved_per_iteration, config.samples_per_root), (16, 16, 8))
+        # Every iteration's adapter is evaluated; three iterations are 17 optimizer steps.
+        self.assertEqual([config.evaluated(iteration) for iteration in range(3)], [True, True, True])
+        self.assertEqual([config.update_settings(0).fresh_optimizer_steps] + [config.update_settings(n).optimizer_steps for n in (1, 2)], [1, 8, 8])
+
     def test_the_smokes_differ_from_their_runs_in_size_alone(self) -> None:
         sizes = {"baseline_from", "development_limit", "evaluate_every", "focus.failed_per_iteration", "focus.solved_per_iteration",
                  "output_dir", "samples_per_root", "update.optimizer_steps", "update_checkpoint_rows"}
@@ -294,6 +347,17 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual([smoke.evaluated(iteration) for iteration in range(2)], [True, True])
         # The deterrence smoke draws repaired cases: a deterrence row needs a greedy episode that ends well.
         self.assertGreaterEqual(_config("rl_stage_c1_deterrence_smoke.json")["focus"]["solved_per_iteration"], 2)
+        # The accuracy arm evaluates every iteration itself, so its smoke differs in one setting fewer; it draws
+        # unrepaired cases for the beam's fork rows and repaired ones for the deterrence rows.
+        found = _differences(_config("rl_stage_c2_accuracy.json"), _config("rl_stage_c2_accuracy_smoke.json"))
+        self.assertEqual(set(found), sizes - {"evaluate_every"})
+        self.assertEqual(found["output_dir"][1], f"{WORK}/out/c2_accuracy_smoke")
+        self.assertEqual((found["development_limit"][1], found["samples_per_root"][1], found["baseline_from"][1]), (8, 2, None))
+        self.assertEqual((found["focus.failed_per_iteration"][1], found["focus.solved_per_iteration"][1]), (2, 3))
+        smoke = MinimalRLConfig.load(CELL / "rl_stage_c2_accuracy_smoke.json")
+        self.assertEqual((smoke.update_settings(1).optimizer_steps, smoke.update_settings(0).fresh_optimizer_steps), (4, 1))
+        self.assertEqual([smoke.evaluated(iteration) for iteration in range(2)], [True, True])
+        self.assertEqual(smoke.fork_settings().state_beam_size, 2)
 
     def test_the_configs_name_the_cells_own_folders_and_the_inputs_read_in_place(self) -> None:
         settings = _settings(ENVIRONMENT)
@@ -310,6 +374,12 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual(config["focus"]["evaluation"], _expanded(ENVIRONMENT, "TRAIN_PASS"), name)
                 self.assertIn(config["baseline_from"], (None, _expanded(ENVIRONMENT, "DEV_PASS")), name)
                 self.assertNotIn("kl_reference_adapter", config, name)  # the KL reference is the starting adapter
+            elif start == "c1best":
+                # The adapter of the first arm's iteration; drawn by that adapter's own pass; held to that adapter.
+                self.assertEqual(config["initial_adapter"], _expanded(ENVIRONMENT, "C1_BEST_ADAPTER"), name)
+                self.assertEqual(config["focus"]["evaluation"], _expanded(ENVIRONMENT, "TRAIN_PASS_C1_BEST"), name)
+                self.assertIn(config["baseline_from"], (None, _expanded(ENVIRONMENT, "DEV_PASS_C1_BEST")), name)
+                self.assertNotIn("kl_reference_adapter", config, name)
             else:
                 # The adapter of stage B's iteration; drawn by that adapter's own pass; held to the supervised model.
                 self.assertEqual(config["initial_adapter"], _expanded(ENVIRONMENT, "STAGE_B_ADAPTER"), name)
@@ -332,9 +402,11 @@ class ConfigTests(unittest.TestCase):
             if forks.enabled:
                 # The user's decision of 2026-11-23: no fork row for a gain under 0.1.
                 self.assertGreaterEqual(forks.min_gain, 0.1, run)
-                self.assertEqual((forks.argument_samples, forks.own_tool_samples, forks.state_beam_size, forks.tool_beam_size), (0, 0, 0, 1), run)
+                # No sampled call is forced; the accuracy arm alone decodes a beam, the state's.
+                self.assertEqual((forks.argument_samples, forks.own_tool_samples, forks.tool_beam_size), (0, 0, 1), run)
+                self.assertEqual(forks.state_beam_size, 0 if run in C1_RUNS else 2, run)
             self.assertEqual(config.focus_settings().demonstration_weight, 0.0, run)  # no truth-built example is trained on
-            if not run.endswith("_smoke"):
+            if run in C1_RUNS and not run.endswith("_smoke"):
                 focus = config.focus_settings()
                 self.assertEqual((focus.failed_per_iteration, focus.solved_per_iteration, config.samples_per_root), (20, 12, 8), run)
                 self.assertEqual([config.evaluated(iteration) for iteration in range(9)], [False, False, True] * 3, run)
@@ -358,8 +430,21 @@ class SubmitAndDeployTests(unittest.TestCase):
         self.assertIn("afterany:$previous", submit)
         self.assertNotIn("--partition", submit)
         self.assertNotIn("--constraint", submit)  # the stages name the cards; nothing is pinned at submission
-        for command in ("  c1-smoke)", "  deterrence-smoke)", "  control)", "  c1-sft)", "  c1-stageb)", "  c1-deterrence)", "  train-pass)"):
+        for command in ("  c1-smoke)", "  deterrence-smoke)", "  control)", "  c1-sft)", "  c1-stageb)", "  c1-deterrence)", "  train-pass)",
+                        "  train-pass-c1)", "  accuracy-smoke)", "  c2-accuracy)"):
             self.assertIn(command, submit)
+        # The accuracy arm: its smoke, its chain, and its training pass, which names the adapter it is of.
+        self.assertIn("smoke c2_accuracy_smoke c1best-smoke\n", submit)
+        self.assertIn('run c2_accuracy c1best "${2:?how many iterations the run should reach in all}" "${3:-}" "$ACCURACY_HOURS"', submit)
+        self.assertEqual(RUNS["c2_accuracy"][1], "c1best")
+        self.assertIn('--job-name=mrc-train-pass-c1best --export="ALL,PASS_OF=c1best,PASS_PART=$part/$parts" "$CELL/stage_train_pass.sbatch"', submit)
+        self.assertIn('--dependency="afterany:$after" --job-name=mrc-train-pass-c1best-close --export=ALL,PASS_OF=c1best,PASS_PART=close '
+                      '"$CELL/stage_train_pass.sbatch"', submit)
+        accuracy_pass = submit[submit.index("  train-pass-c1)"):submit.index("  accuracy-smoke)")]
+        self.assertIn("c1_best_ready", accuracy_pass)
+        self.assertIn('{ echo "the training pass is done already', accuracy_pass)
+        for needle in ("c1_best_ready", '"$TRAIN_PASS_C1_BEST/evaluation.json"', '"$DEV_PASS_C1_BEST/evaluation.json"'):
+            self.assertIn(needle, submit[submit.index("inputs_ready() {"):submit.index("# Stage B's iteration")], needle)
         # Every job waits for what it reads in place, by where its run starts.
         for function in ("run() {", "smoke() {"):
             body = submit[submit.index(function):]
@@ -369,7 +454,7 @@ class SubmitAndDeployTests(unittest.TestCase):
                        "stage_b_ready", '"$TRAIN_PASS_STAGE_B/evaluation.json"', '"$DEV_PASS_STAGE_B/evaluation.json"'):
             self.assertIn(needle, ready, needle)
         # The training pass is submitted once, and reads stage B's adapter and its evaluation.
-        passed = submit[submit.index("  train-pass)"):]
+        passed = submit[submit.index("  train-pass)"):submit.index("  train-pass-c1)")]
         self.assertIn("stage_b_ready", passed)
         self.assertIn('{ echo "the training pass is done already', passed)
 
@@ -378,9 +463,10 @@ class SubmitAndDeployTests(unittest.TestCase):
         function = next(line for line in submit.splitlines() if line.startswith("run_links() {"))
         self.assertIn("CONTROL_HOURS=8\n", submit)
         self.assertIn("C1_HOURS=10\n", submit)
-        found = _bash(f"{function}; for n in 1 3 9; do run_links $n 8; done; for n in 1 3 9; do run_links $n 10; done")
+        self.assertIn("ACCURACY_HOURS=12\n", submit)
+        found = _bash(f"{function}; for n in 1 3 9; do run_links $n 8; done; for n in 1 3 9; do run_links $n 10; done; run_links 3 12")
         self.assertEqual(found.returncode, 0, found.stderr)
-        self.assertEqual(found.stdout.split(), ["2", "4", "8", "2", "4", "10"])  # 11 h of each link, one spare
+        self.assertEqual(found.stdout.split(), ["2", "4", "8", "2", "4", "10", "5"])  # 11 h of each link, one spare
 
     def test_the_deploy_script_submits_nothing_and_names_committed_files(self) -> None:
         deploy = (CELL / "deploy_from_windows.sh").read_text(encoding="utf-8")
@@ -404,7 +490,10 @@ class SubmitAndDeployTests(unittest.TestCase):
                              ("skip_unbeatable_cases", "psse_env/minimal/forks.py"), ("def harmful_branches", "psse_env/minimal/forks.py"),
                              ("dual_clip_ratio", "psse_env/rl/update.py"), ("supervised_max_seq_logprob", "psse_env/rl/update.py"),
                              ("kl_on_supervised", "psse_env/rl/update.py"), ("preservation_multiplicity", "psse_env/rl/rows.py"),
-                             ("repeat_tool_error", "psse_env/minimal/scoring.py"), ('"--iteration-dir"', "research/minimal_env/adopt_evaluation.py")):
+                             ("repeat_tool_error", "psse_env/minimal/scoring.py"), ('"--iteration-dir"', "research/minimal_env/adopt_evaluation.py"),
+                             ("state_beam_size", "psse_env/minimal/forks.py"), ("def act_candidates", "psse_env/minimal/policy.py"),
+                             ("def generate_candidates", "psse_env/dagger/research_policy_factory.py"),
+                             ("PASS_OF", f"research/hpc/{CELL.name}/stage_train_pass.sbatch")):
             self.assertIn(needle, (REPO / path).read_text(encoding="utf-8"), needle)
             self.assertIn(needle, deploy, needle)
         self.assertIn("the source is not moved under them", deploy)  # not under a queued or running job of the cell
@@ -503,6 +592,9 @@ class _CellCopy:
         self.passed, self.dev_pass, self.train_pass, self.stage_b = base / "pass_base", base / "eval_dev", base / "train_pass", base / "stage_b"
         self.iteration = self.stage_b / "out" / "forks" / "iteration_005"
         self.train_pass_stage_b, self.dev_pass_stage_b = self.work / "out" / "train_pass_stageb", self.work / "out" / "eval_dev300_stageb"
+        # The first arm's iteration the accuracy arm starts from, and what its training pass makes: under the work directory.
+        self.c1_best = self.work / "out" / "c1_from_sft" / "iteration_002"
+        self.train_pass_c1_best, self.dev_pass_c1_best = self.work / "out" / "train_pass_c1_best", self.work / "out" / "eval_dev300_c1_best"
         cell = self.work / "source" / "research" / "hpc" / CELL.name
         cell.mkdir(parents=True)
         stub = self.work / "source" / "research" / "minimal_env"
@@ -549,8 +641,10 @@ class _CellCopy:
         return subprocess.run([BASH, "-c", script], capture_output=True, text=True, check=False)
 
     def _inputs(self, *, adapter: bool = True, train_pass: bool = True, stage_b_adapter: bool = True, stage_b_evaluation: bool = True,
-                train_pass_stage_b: bool = False, dev_pass_stage_b: bool = False) -> None:
-        """What other cells made (all of it unless a flag says otherwise), and what this cell's training pass makes."""
+                train_pass_stage_b: bool = False, dev_pass_stage_b: bool = False, c1_best_adapter: bool = False,
+                c1_best_evaluation: bool = False, train_pass_c1_best: bool = False, dev_pass_c1_best: bool = False) -> None:
+        """What other cells made (all of it unless a flag says otherwise), what this cell's training passes make, and
+        the first arm's iteration, which is there once that run has evaluated its third adapter."""
         (self.passed / "training" / "lora").mkdir(parents=True, exist_ok=True)
         (self.passed / "training.done").write_text("{}", encoding="utf-8")
         (self.iteration / "adapter").mkdir(parents=True, exist_ok=True)
@@ -561,7 +655,11 @@ class _CellCopy:
                 (stage_b_adapter, self.iteration / "adapter" / "adapter_model.safetensors", "weights"),
                 (stage_b_evaluation, self.iteration / "evaluation.json", "{}"),
                 (train_pass_stage_b, self.train_pass_stage_b / "evaluation.json", "{}"),
-                (dev_pass_stage_b, self.dev_pass_stage_b / "evaluation.json", "{}")):
+                (dev_pass_stage_b, self.dev_pass_stage_b / "evaluation.json", "{}"),
+                (c1_best_adapter, self.c1_best / "adapter" / "adapter_model.safetensors", "weights"),
+                (c1_best_evaluation, self.c1_best / "evaluation.json", "{}"),
+                (train_pass_c1_best, self.train_pass_c1_best / "evaluation.json", "{}"),
+                (dev_pass_c1_best, self.dev_pass_c1_best / "evaluation.json", "{}")):
             if wanted:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content, encoding="utf-8")
@@ -688,9 +786,55 @@ class SubmitFlowTests(_CellCopy, unittest.TestCase):
         self.assertIn("already queued or running", queued.stderr)
         self.assertEqual(self._submit("control", "12", "1", STUB_QUEUED="mrc-control_noforks", ALLOW_DUPLICATE="1").returncode, 0)
         self.assertEqual(len(self._submitted()) - before, 1)
-        for bad in (("c2",), ("forks", "9"), ("control", "0"), ("control",)):
+        for bad in (("c2",), ("c2-efficiency", "9"), ("forks", "9"), ("control", "0"), ("control",), ("c2-accuracy",)):
             self.assertNotEqual(self._submit(*bad).returncode, 0, str(bad))
         self.assertEqual(len(self._submitted()) - before, 1)
+
+    def test_the_accuracy_arm_waits_for_the_first_arms_iteration_its_pass_and_its_evaluation(self) -> None:
+        stage, passed = (self.cell / "stage_rl.sbatch").as_posix(), (self.cell / "stage_train_pass.sbatch").as_posix()
+        # Before the first arm has evaluated its third adapter there is nothing to pass over and nothing to start from.
+        self._inputs()
+        early = self._submit("train-pass-c1")
+        self.assertEqual(early.returncode, 2)
+        self.assertIn("the first arm's iteration is not there", early.stderr)
+        self._inputs(c1_best_adapter=True)
+        self.assertIn("the first arm did not evaluate this adapter", self._submit("train-pass-c1").stderr)
+        self.assertEqual(self._submitted(), [])
+        # The pass of that adapter: its parts at once, each told whose pass it is, and the closing job after them.
+        self._inputs(c1_best_adapter=True, c1_best_evaluation=True)
+        done = self._submit("train-pass-c1", "2")
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        self.assertEqual(self._submitted(), [
+            f"--parsable --job-name=mrc-train-pass-c1best --export=ALL,PASS_OF=c1best,PASS_PART=0/2 {passed}",
+            f"--parsable --job-name=mrc-train-pass-c1best --export=ALL,PASS_OF=c1best,PASS_PART=1/2 {passed}",
+            f"--parsable --dependency=afterany:1000:1001 --job-name=mrc-train-pass-c1best-close --export=ALL,PASS_OF=c1best,PASS_PART=close {passed}"])
+        self.assertRegex((self.work / "submitted_jobs.txt").read_text(encoding="utf-8"), r"^mrc-train-pass-c1best parts=1000 1001 close=1002 source=")
+        # Neither the smoke nor the run goes out before the pass is there; the run also waits for its baseline.
+        for command in (("accuracy-smoke",), ("c2-accuracy", "3")):
+            waiting = self._submit(*command)
+            self.assertEqual(waiting.returncode, 2, str(command))
+            self.assertIn("submit train-pass-c1 first", waiting.stderr, str(command))
+        self._inputs(c1_best_adapter=True, c1_best_evaluation=True, train_pass_c1_best=True)
+        self.assertIn("the closing job of train-pass-c1 writes it", self._submit("c2-accuracy", "3").stderr)
+        self.assertEqual(len(self._submitted()), 3)
+        done = self._submit("accuracy-smoke")
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        self.assertEqual(self._submitted()[-1],
+                         f"--parsable --time=04:00:00 --job-name=mrc-c2_accuracy_smoke --export=ALL,RL_RUN=c2_accuracy_smoke,RL_TARGET=2 {stage}")
+        # Three iterations at twelve hours each: five links, the first without a dependency.
+        self._inputs(c1_best_adapter=True, c1_best_evaluation=True, train_pass_c1_best=True, dev_pass_c1_best=True)
+        before = len(self._submitted())
+        done = self._submit("c2-accuracy", "3")
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        links = self._submitted()[before:]
+        self.assertEqual(len(links), 5)
+        self.assertEqual(links[0], f"--parsable --job-name=mrc-c2_accuracy --export=ALL,RL_RUN=c2_accuracy,RL_TARGET=3 {stage}")
+        self.assertTrue(all("--dependency=afterany:" in link and "RL_RUN=c2_accuracy,RL_TARGET=3" in link for link in links[1:]))
+        # A pass that is done is not submitted again, and stage B's pass is a command of its own.
+        again = self._submit("train-pass-c1")
+        self.assertEqual(again.returncode, 2)
+        self.assertIn("done already", again.stderr)
+        self.assertEqual(len(self._submitted()), before + 5)
 
 
 class StageFlowTests(_CellCopy, unittest.TestCase):
@@ -767,6 +911,80 @@ class StageFlowTests(_CellCopy, unittest.TestCase):
         refused = self._stage("stage_rl.sbatch", RL_RUN="c1_from_stageb", RL_TARGET="2", RL_WORKERS="1")
         self.assertEqual(refused.returncode, 2)
         self.assertIn("is not the file this cell's source holds", refused.stderr)
+
+    def test_the_accuracy_arm_runs_from_the_first_arms_adapter_and_asks_more_card_memory_of_two_workers(self) -> None:
+        def stage(run: str, **environment: str) -> subprocess.CompletedProcess:
+            return self._stage("stage_rl.sbatch", RL_RUN=run, RL_TARGET="1", **environment)
+
+        self._inputs()
+        self.assertIn("the first arm's iteration is not there", stage("c2_accuracy", RL_WORKERS="1").stderr)
+        self._inputs(c1_best_adapter=True)
+        waiting = stage("c2_accuracy", RL_WORKERS="1")
+        self.assertEqual(waiting.returncode, 2)
+        self.assertIn("submit train-pass-c1 first", waiting.stderr)
+        self._inputs(c1_best_adapter=True, train_pass_c1_best=True)
+        waiting = stage("c2_accuracy", RL_WORKERS="1")
+        self.assertEqual(waiting.returncode, 2)
+        self.assertIn("the closing job of train-pass-c1 writes it", waiting.stderr)
+        self.assertFalse((self.work / "out" / "c2_accuracy").exists())
+        # The smoke evaluates its own eight development cases and does not wait for that evaluation.  Stage B's
+        # folders are not asked for.
+        self._inputs(c1_best_adapter=True, train_pass_c1_best=True, stage_b_adapter=False, stage_b_evaluation=False)
+        smoke = self._stage("stage_rl.sbatch", RL_RUN="c2_accuracy_smoke", RL_TARGET="2", RL_WORKERS="1")
+        self.assertEqual(smoke.returncode, 0, smoke.stderr[-2000:])
+        self.assertIn("mrc-c2_accuracy_smoke-complete", smoke.stdout)
+        self._inputs(c1_best_adapter=True, train_pass_c1_best=True, dev_pass_c1_best=True)
+        done = stage("c2_accuracy", RL_WORKERS="1")
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        self.assertIn("mrc-c2_accuracy-complete", done.stdout)
+        self.assertEqual([line.split()[1] for line in self._calls("c2_accuracy")[1:]], ["baseline", "rollout", "update", "evaluate"])
+        # The worker count, from the card's memory: a run whose forks decode a beam shares a card of 96 GB and not
+        # one of 80 GB, where every other run does.
+        (self.bin / "nvidia-smi").write_text('#!/usr/bin/env bash\n[[ "$*" == *memory.total*nounits* ]] && echo "${STUB_CARD_MIB:-}"\nexit 0\n',
+                                             encoding="utf-8", newline="\n")
+        settings = _settings(ENVIRONMENT)
+        self.assertLess(int(settings["RL_TWO_WORKERS_FROM_MIB"]), 81920)
+        self.assertTrue(81920 < int(settings["RL_TWO_WORKERS_FROM_MIB_BEAM"]) <= 97887)
+        for run, card, workers in (("c2_accuracy", "81920", 1), ("c2_accuracy", "97887", 2), ("c1_from_sft", "81920", 2)):
+            for name in ("manifest.json", "calls.txt"):  # the stand-in driver's state, so the run starts again
+                (self.work / "out" / run / name).unlink(missing_ok=True)
+            counted = stage(run, STUB_CARD_MIB=card, SLURM_CPUS_PER_TASK="16")
+            self.assertEqual(counted.returncode, 0, counted.stderr[-2000:])
+            self.assertIn(f"[rl:{run}] {workers} worker(s) for the rollout, the forks and the evaluations", counted.stdout, (run, card))
+
+    def test_the_training_pass_of_the_first_arms_adapter_keeps_to_folders_of_its_own(self) -> None:
+        self._inputs(c1_best_adapter=True, c1_best_evaluation=True)
+        before = sorted(path.name for path in self.iteration.iterdir())
+        part = self._stage("stage_train_pass.sbatch", PASS_OF="c1best", PASS_PART="0/1", PASS_WORKERS="2", SLURM_CPUS_PER_TASK="16")
+        self.assertEqual(part.returncode, 0, part.stderr[-2000:])
+        self.assertIn("[train-pass:0/1] of c1best", part.stdout)
+        calls = self._json_calls(self.train_pass_c1_best)
+        self.assertEqual(sorted(call["shard"] for call in calls), ["0/2", "1/2"])
+        for call in calls:
+            # The first arm's adapter, on the same training cases as stage B's pass.
+            self.assertEqual(call["--adapter"], (self.c1_best / "adapter").as_posix())
+            self.assertEqual(call["--cases"], (self.stage_b / "source" / "research/hpc/minimal_rl_20261116/train_truth_sequences.json").as_posix())
+        closing = self._stage("stage_train_pass.sbatch", PASS_OF="c1best", PASS_PART="close")
+        self.assertEqual(closing.returncode, 0, closing.stderr[-2000:])
+        self.assertIn("mrc-train-pass-complete", closing.stdout)
+        self.assertTrue((self.train_pass_c1_best / "evaluation.json").is_file())
+        # The first arm's evaluation of the adapter, taken from its iteration's folder into a folder of the cell's.
+        [adopted] = self._json_calls(self.dev_pass_c1_best)
+        self.assertEqual((adopted["--iteration-dir"], adopted["--output-dir"]), (self.c1_best.as_posix(), self.dev_pass_c1_best.as_posix()))
+        self.assertTrue((self.dev_pass_c1_best / "evaluation.json").is_file())
+        # Nothing was written to the first arm's iteration, and nothing of stage B's pass or folders was touched.
+        self.assertEqual(sorted(path.name for path in self.c1_best.iterdir()), ["adapter", "evaluation.json"])
+        self.assertEqual(sorted(path.name for path in self.iteration.iterdir()), before)
+        self.assertFalse(self.train_pass_stage_b.exists())
+        self.assertFalse(self.dev_pass_stage_b.exists())
+        # Without the first arm's evaluation there is no baseline to take, and another name is no pass.
+        self._inputs(c1_best_adapter=True, c1_best_evaluation=False)
+        early = self._stage("stage_train_pass.sbatch", PASS_OF="c1best", PASS_PART="0/1")
+        self.assertEqual(early.returncode, 2)
+        self.assertIn("the first arm did not evaluate this adapter", early.stderr)
+        other = self._stage("stage_train_pass.sbatch", PASS_OF="c2", PASS_PART="0/1")
+        self.assertEqual(other.returncode, 2)
+        self.assertIn("PASS_OF must be stageb or c1best", other.stderr)
 
     def test_an_update_that_fails_its_checks_stops_the_run_for_every_later_job(self) -> None:
         self._inputs()
@@ -897,8 +1115,8 @@ class ConfigDryRunTests(unittest.TestCase):
             self.assertEqual(len(report["update"]["clip_check"]), report["update"]["optimizer_steps"], label)
             self.assertIn("dual_clipped_tokens", report["update"]["clip_check"][0], label)
             self.assertEqual(report["update"]["settings"]["dual_clip_ratio"], real["update"].get("dual_clip_ratio"), label)
-            # Evaluated every third iteration, case by case against the baseline.
-            if iteration < 2:
+            # Evaluated at the config's interval (every third iteration in the C1 runs), case by case against the baseline.
+            if (iteration + 1) % int(real["evaluate_every"]):
                 self.assertIn("skipped", evaluation, label)
             else:
                 self.assertEqual(evaluation["against_baseline"]["cases_in_both"], 2, label)
@@ -938,6 +1156,24 @@ class ConfigDryRunTests(unittest.TestCase):
             self.assertLessEqual(deterrence["rows"], deterrence["candidates"] - deterrence["below_min_prob"])
             staged += deterrence["candidates"]
         self.assertGreater(staged, 0)  # greedy episodes that end well have branches far below them
+
+
+    def test_the_accuracy_arm_forks_every_case_tries_the_states_runner_up_and_evaluates_every_iteration(self) -> None:
+        reports = self._dry_run("rl_stage_c2_accuracy.json")
+        staged = beams = 0
+        for rollout, report, evaluation in reports:
+            totals = rollout["forks"]["totals"]
+            # With deterrence rows on, no case is left out of the forks, and every state is asked for its beam.
+            self.assertEqual(totals.get("cases_skipped_as_unbeatable", 0), 0)
+            self.assertEqual(rollout["forks"]["cases_forked"], 2)
+            beams += totals.get("branches_beam", 0)
+            self.assertNotIn("skipped", evaluation)
+            staged += (report["rows"].get("fork_deterrence") or {}).get("candidates", 0)
+        # The stand-in's runner-up (a look at the breakers) is a call no forced branch makes: it runs as a branch.
+        self.assertGreater(beams, 0)
+        self.assertGreater(staged, 0)
+        first_report = reports[0][1]
+        self.assertGreater(first_report["rows"]["one_step_forks"]["rows"], 0)  # a forced repair is taught
 
 
 #: The deterrence arm's settings on the driver's stand-ins: the forks with the deterrence rows (every branch far
@@ -1086,7 +1322,11 @@ class StatusTests(unittest.TestCase):
         # The reader of what the runs from stage B read: before anything is there, mid-pass, and when both are written.
         self.assertEqual((empty.returncode, partial.returncode, full.returncode), (0, 0, 0), empty.stderr + partial.stderr + full.stderr)
         self.assertIn("training pass of stage B's adapter: not started", empty.stdout)
-        self.assertIn("taken as the baseline: not written yet", empty.stdout)
+        self.assertIn("stage B's evaluation of the adapter, taken as the baseline: not written yet", empty.stdout)
+        # What the accuracy arm reads is listed beside it, from folders of its own.
+        for printed_pass in (empty.stdout, partial.stdout, full.stdout):
+            self.assertIn("training pass of the first arm's adapter: not started", printed_pass)
+            self.assertIn("the first arm's evaluation of the adapter, taken as the baseline: not written yet", printed_pass)
         self.assertIn("training pass of stage B's adapter: 1 episodes written, no summary yet", partial.stdout)
         self.assertIn("training pass of stage B's adapter: 2 cases, repaired 1, left unrepaired 1; adapter the adapter of stage B", full.stdout)
         self.assertRegex(full.stdout, r"stage B's evaluation of the adapter, taken as the baseline: solved \d of 2 cases, \d of the 1 a truth-built "
