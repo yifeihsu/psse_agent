@@ -6,7 +6,8 @@ CONTROL IS QUEUED FOR THREE ITERATIONS. The first-arm run `mrc-c1_from_sft` goes
 25169978 to 25169987) and `mrc-c1_deterrence` (jobs 25170072 to 25170087), submitted 2026-11-30 at 08:38 UTC, were
 CANCELLED on 2026-12-02 at 02:15 UTC in their fourth iteration, after one evaluation each. The control
 `mrc-control_noforks` was SUBMITTED at 02:16 UTC for three iterations (jobs 25374159 to 25374162): 17 optimizer
-steps and the evaluation of `iteration_002`. The training pass of stage B's adapter (`mrc-train-pass`, jobs
+steps and the evaluation of `iteration_002`; it is COMPLETE since 13:27 UTC, at 207 of the 247 solvable
+development cases. The training pass of stage B's adapter (`mrc-train-pass`, jobs
 25135862 to 25135866) is COMPLETE since 2026-11-30, 05:05 UTC, and the deterrence smoke
 (`mrc-c1_deterrence_smoke`, job 25154254) since 08:31 UTC. The source on the cluster is at 64c23b8 (redeployed
 2026-11-30 with stage B's seed in the first arm)** (section 10). Both smokes (jobs 25123218 and 25154254) ran to
@@ -121,6 +122,17 @@ is stage B's without the 27 fork rows; after that one step it repairs 99 of 256 
 the line to watch, where stage B read 96 and 85 and the first arm 96 and 87. The control's evaluation after 17
 steps may close at about 14:00 UTC, and the first arm's after 65 steps between midnight and 01:00 UTC on
 2026-12-03; the first arm has been preempted twelve times (section 10).
+
+**Read 2026-12-02, 13:29 to 13:45 UTC: the control's evaluation after 17 steps.** Stage B's config without the
+forks solves 207 of the 247 solvable development cases, 15 gained and 6 lost against the supervised model's 198
+(p 0.08), every one declared resolved. Stage B with the forks had 208 at the same 17 steps and the first arm 215;
+one pass separates the control from neither (14 cases against 13, and 17 against 9, p 0.17). The forks show in
+which cases are solved, not in how many. On the 63 cases the rule expert does not solve, the control gains 3 and
+loses 2 against the supervised model, where stage B gained 7 and the first arm 10 and neither lost one; the first
+arm stands 10 cases against 1 above the control there (p 0.012). On the 184 cases the rule expert solves, the
+control has 169, stage B 164 and the first arm 168. The control takes 4.41 actions an episode and calls `undo`
+26 times, the supervised model's level (4.45 and 27); the two runs with forks take 4.97 and call it 67 and 75
+times. The control's run is complete after 10.7 card-hours (section 10).
 
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
@@ -287,6 +299,7 @@ Estimates from the card time stages A and B took (GPU samples of their jobs), ex
 | `c1_from_stageb` and `c1_deterrence`, measured: all they ran, to their cancellation in the forks of iteration 3 (2026-12-02, 02:15 UTC) | 39.6 in 13 stints and 41.3 in 7 stints (33.9 and 40.4 on Blackwell cards, 5.7 and 0.8 on H200s): three iterations with one evaluation, a fourth rollout sampled and 14 and 5 of its cases forked |
 | `c1_from_sft`, measured: to the seventh step of its seventh update (2026-12-02, 02:19 UTC) | 46.0 in 11 stints (40.0 on Blackwell cards, 6.0 on H200s) |
 | `control_noforks`, three iterations with one evaluation (submitted 2026-12-02) | about 10 to 15: a rollout without forks at stage A's 1.2 to 2.0 an iteration, an update at the first arm's 1.5 to 2.3 (its first three, which hold fork rows the control does not have), one evaluation at 1.6 |
+| `control_noforks`, measured: three iterations with one evaluation (job 25374159, 2026-12-02) | 10.7 in three stints on Blackwell cards (two preemptions): a rollout 1.2 to 1.4, an update 1.6 to 1.7 on 369 to 402 rows, the evaluation 1.3 |
 | The accuracy arm (section 11): the training pass of the first arm's adapter, its smoke, and three iterations with three evaluations | about 41 to 47: the pass 8 (stage B's adapter took 8.1), the smoke about 3, and about 10 to 12 an iteration (sampling 2, forks of every case with a beam about 4.4, an update of 600 to 800 rows about 3, an evaluation 1.6) |
 
 The workplan counts the skip of cases no branch can beat as about 60% of the fork time. On stage B's stored fork
@@ -446,6 +459,7 @@ Settled by the user on 2026-12-02, after the first evaluations of the two runs f
 Open, all the user's:
 
 1. Whether the control goes on past its third iteration (`submit_cell.sh control 9` goes on from its manifest).
+   Since its evaluation (section 10) that would say whether the cases lost beyond 17 steps need the forks.
 2. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
 3. The accuracy arm (section 11): whether its smoke and its run are submitted after the deploy and the training
    pass (which have the user's word since 2026-12-02), and the five choices its draft makes.
@@ -2470,6 +2484,96 @@ stopped at 07:43 UTC on the first arm's rollout summary: 58 of 96 on the line to
   preemptions.
 - The watch runs again since 07:50 UTC for the two evaluations, with the first arm's iterations 6 and 7 marked
   as reported. The wait for the cell's queue to empty goes on beside it (section 11).
+
+**The control's evaluation after 17 optimizer steps, read 2026-12-02, 13:29 to 13:45 UTC: 207 of the 247
+solvable development cases.** `control_noforks` is stage B's config with the forks off, with stage B's seed.
+
+| | Supervised model | `control_noforks`, 17 steps | Stage B, 17 steps | `c1_from_sft`, 17 steps |
+| --- | ---: | ---: | ---: | ---: |
+| Forks | | none | stage B's | C1's |
+| Solved of 247 | 198 | **207** | 208 | 215 |
+| Strict | 198 | 206 | 205 | 211 |
+| Solved and declared resolved | 198 | 207 | 208 | 215 |
+| Gained / lost against the supervised model (p) | | 15 / 6 (0.08) | 18 / 8 (0.08) | 24 / 7 (0.003) |
+| Of the 184 cases the rule expert solves | 161 | 169 | 164 | 168 |
+| Of the 63 cases only a truth-built sequence repairs | 37 | 38 | 44 | 47 |
+| Two-breaker cases, of 35 | 15 | 22 | 23 | 27 |
+| False resolved, of 300 | 72 | 63 | 61 | 53 |
+| Declared unresolved, of 300 | 27 | 30 | 27 | 29 |
+| Out of actions, of 300 | 3 | 0 | 4 | 3 |
+| Episodes with a damaged healthy object | 27 | 23 | 32 | 23 |
+| `undo` calls | 27 | 26 | 67 | 75 |
+| Mean actions | 4.45 | 4.41 | 4.97 | 4.97 |
+| Substation solves | 2,907 | 3,042 | 3,159 | 3,213 |
+| Parameter fits | 431 | 414 | 515 | 493 |
+
+- **One pass does not separate the control from either run with forks.** Stage B solves 14 cases the control
+  does not and the control 13 that stage B does not (p 1.0); the first arm 17 and the control 9 (p 0.17). The
+  control shares 194 solved cases with stage B and 198 with the first arm.
+- **The forks show in which cases are solved.** On the 63 cases the rule expert does not solve: the control
+  gains 3 and loses 2 against the supervised model; stage B gained 7 and the first arm 10, and neither lost one
+  (p 0.016 and 0.002). The first arm stands 10 cases against 1 above the control there (p 0.012), stage B 8
+  against 2 (p 0.11). On the 184 cases the rule expert solves: the control gains 12 and loses 4 against the
+  supervised model (p 0.08); stage B stands 6 against 11 beside the control and the first arm 7 against 8.
+- **The second look is learned without forks too**: 22 of the 35 two-breaker cases after 15, with 24 of those 35
+  episodes looking at the breakers twice (the supervised model 17, stage B 26, the first arm 30).
+- **What the forks bring besides.** Episodes that correct a healthy object: 27 for the control (the supervised
+  model 33), 61 for stage B and 53 for the first arm, on the 247 cases. Solved episodes that take a correction
+  back: 8 (10), 35 and 33. Unsolved cases with every error repaired and a healthy object damaged: 1 (1), 7 and
+  1. Cases lost to a refused call repeated to the action limit: none (2), 3 and 3. Unsolved cases where a wrong
+  object is never the target of a correction: 32 (41), 25 and 23.
+- **Against the first arm's 32 unsolved cases**: the control solves 9 of them, all cases of the kind other
+  adapters solve too: the two with the misspelled breaker name, the refused call repeated to the limit, the two
+  where a healthy breaker is opened first, three that fit another line, and the refitted healthy line
+  (`r0_566f34094a8a`, `r0_c83a69b4802b`, `r0_c19207e4273d`, `r0_02d0e946f124`, `r0_5ece9cbee024`,
+  `r0_7449ca0d5cd6`, `r0_9f52b7579104`, `r0_a7014fc5a4e1`, `r0_c2b40c5df2b0`). The first arm solves 17 of the
+  control's 40 unsolved cases, 13 of them in classes with a breaker error. The cases either adapter solves: 224.
+
+| Class (its solvable cases) | Supervised model | `control_noforks` | Stage B, 17 steps | `c1_from_sft`, 17 steps |
+| --- | ---: | ---: | ---: | ---: |
+| `cb2_dangling` (14) | 6 | 8 | 11 | 12 |
+| `cb2_mixed` (11) | 4 | 5 | 4 | 6 |
+| `cb2_split` (10) | 5 | 9 | 8 | 9 |
+| `control_cb` (12) | 12 | 12 | 11 | 12 |
+| `control_meter` (12) | 11 | 11 | 9 | 10 |
+| `control_rx` (11) | 11 | 11 | 10 | 10 |
+| `meter_on_rx` (16) | 13 | 15 | 14 | 15 |
+| `meter_rx2` (20) | 15 | 16 | 17 | 17 |
+| `rx2_adjacent` (26) | 20 | 22 | 22 | 22 |
+| `rx2_distant` (24) | 21 | 20 | 20 | 21 |
+| `rx_cb_distant` (30) | 26 | 24 | 29 | 29 |
+| `rx_cb_meter` (29) | 25 | 25 | 24 | 23 |
+| `rx_cb_same_line` (18) | 18 | 18 | 18 | 18 |
+| `rx_cb_shared_bus` (14) | 11 | 11 | 11 | 11 |
+
+**The control's three rollouts and updates.** The same cases as stage B and the first arm in every iteration
+(one seed, one split).
+
+| Sampled by the adapter after | 0 steps | 1 step | 9 steps |
+| --- | ---: | ---: | ---: |
+| `control_noforks`: repaired of 256; line to watch of 96; repaired on the other 20 cases, of 160 | 99; 90; 9 | 99; 86; 13 | 120; 94; 26 |
+| Stage B | 99; 90; 9 | 96; 85; 11 | 140; 91; 49 |
+| `c1_from_sft` | 102; 90; 12 | 96; 87; 9 | 140; 85; 55 |
+| `control_noforks`: rows of the update that follows (stage B; the first arm) | 402 (429; 436) | 392 (467; 458) | 369 (530; 506) |
+
+- In sampling, the forks show on the cases the starting adapter leaves unrepaired: after nine steps the control
+  repairs 26 of their 160 sampled episodes, stage B 49 and the first arm 55. On the twelve cases it already
+  repairs the control holds 94 of 96.
+- The three updates passed every integrity check: one step on 402 rows, then eight steps on 392 and on 369 (no
+  fork row in any; KL to the supervised model 0.002 to 0.093 and 0.001 to 0.070 by step).
+- **The job**: 25374159 ran from 02:33 to 13:27 UTC on Blackwell cards, 10.7 card-hours in three stints. It was
+  preempted at 05:39 UTC, inside its first update, and at 09:25 UTC, inside its third rollout, and was back
+  within ten minutes each time. The evaluation took 1.3 hours (12:08 to 13:27 UTC). Of its three spare links,
+  25374160 started at 13:27:49 UTC and left at once; 25374161 and 25374162 wait.
+- **With this evaluation there are sixteen** (the count above had fifteen): 234 of the 247 are still solved by
+  at least one and 13 by none; 140 are solved by all sixteen.
+
+Reading: at 17 steps the forks add no solved case to stage B's settings in the count; they change which cases
+are solved. They are what reaches the cases beyond the rule expert, and they come with corrections of healthy
+objects that are taken back, which later iterations turn into loops. The run without forks keeps the supervised
+model's short episodes. Whether it holds beyond 17 steps is not known: the control stopped at its third
+iteration on the user's word, and stage A, the earlier run without forks, fell to 198 and 187 after 41 and 65
+steps under other update settings.
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
