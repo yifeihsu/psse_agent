@@ -2,6 +2,8 @@
 # Deploy the cell of stage C1 (the workplan of 2026-11-28) on torch from the Windows checkout.  Submits nothing.
 #
 #   bash research/hpc/minimal_rl_20261128/deploy_from_windows.sh <commit40>
+#   DEPLOY_BESIDE="RUN ..." DEPLOY_BESIDE_READ="PATH ..." bash .../deploy_from_windows.sh <commit40>
+#       (the second form moves the source beside queued or running jobs of the named runs: see the queue check)
 #
 # The cell gets a work directory and a source of its own: stage B's source is cloned there (same objects, fast) and
 # never moved, because stage B's run reads it at every phase.  Then the incremental git bundle goes in through ssh
@@ -90,12 +92,60 @@ wsl -- ssh -o NumberOfPasswordPrompts=0 torch "echo ssh_ok" || { echo "no SSH ma
 # A job of this cell reads the source at every phase: the source is not moved under one that is queued or running.
 # A list without the marker after it is no answer (the scheduler timed out, or the connection dropped), and the
 # deploy stops there: an empty list would read as an empty queue.
+#
+# DEPLOY_BESIDE names runs whose jobs (mrc-<run>) may stay queued or running while the source moves, for a deploy
+# that changes nothing those runs read.  The script cannot judge that.  It lists every changed file a job of such
+# a run reads and stops unless DEPLOY_BESIDE_READ names each one: the word of whoever read those diffs.  A job
+# of any other run of the cell stops the deploy as before, and so does every job when DEPLOY_BESIDE is not set.
 listed=$(wsl -- ssh torch "/opt/slurm/bin/squeue -h -u yx3882 -o %j && echo squeue_answered" || true)
 [[ "$listed" == *squeue_answered* ]] || { echo "squeue gave no answer on torch: the queue is not known, and nothing is deployed" >&2; exit 2; }
-queued=$(grep -c '^mrc-' <<<"$listed" || true)
+# jobs_of_the_cell LISTED RUNS: how many jobs of the cell are of other runs than RUNS, and how many of RUNS.
+jobs_of_the_cell() {
+  local name others=0 named=0
+  while IFS= read -r name; do
+    [[ "$name" == mrc-* ]] || continue
+    if [[ " $2 " == *" ${name#mrc-} "* ]]; then named=$((named + 1)); else others=$((others + 1)); fi
+  done <<<"$1"
+  echo "$others $named"
+}
+# changes_a_job_reads CHANGED RUNS: of the changed files (one a line), those a queued or running job of RUNS reads:
+# the settings its stage sources, its config, the two files it compares with stage B's source, and the code (every
+# Python file that is not a test, and everything else under psse_env/ and research/minimal_env/).  The stage's own
+# script is not among them: the scheduler keeps the copy a job was submitted with.
+changes_a_job_reads() {
+  local path run config
+  while IFS= read -r path; do
+    case "$path" in
+      ""|test_*.py|*/test_*.py) continue ;;
+      "$CELL_REL/cell.env"|*.py|psse_env/*|research/minimal_env/*) echo "$path"; continue ;;
+      research/hpc/minimal_rl_20261116/train_truth_sequences.json|research/hpc/minimal_sft_20261115/dev300_reference.json) echo "$path"; continue ;;
+    esac
+    for run in $2; do
+      [[ "$run" == control_noforks ]] && config=rl_control_noforks.json || config=rl_stage_$run.json
+      [[ "$path" != "$CELL_REL/$config" ]] || echo "$path"
+    done
+  done <<<"$1"
+}
+read -r queued beside <<<"$(jobs_of_the_cell "$listed" "${DEPLOY_BESIDE:-}")"
 [[ "$queued" == 0 ]] || { echo "$queued job(s) of this cell are queued or running on torch: the source is not moved under them" >&2; exit 2; }
 wsl -- ssh torch "set -e; mkdir -p $WORK/logs $WORK/out; if [ ! -d $WORK/source/.git ]; then git clone -q $SOURCE_CELL/source $WORK/source; fi; echo source_ready"
 REMOTE_HEAD=$(wsl -- ssh torch "git -C $WORK/source rev-parse HEAD")
+if (( beside > 0 )); then
+  git cat-file -e "$REMOTE_HEAD^{commit}" 2>/dev/null || { echo "torch source is at $REMOTE_HEAD, which this repository does not have" >&2; exit 2; }
+  changed=$(git diff --name-only "$REMOTE_HEAD" "$COMMIT")
+  unread=0
+  while IFS= read -r path; do
+    [[ -n "$path" ]] || continue
+    if [[ " ${DEPLOY_BESIDE_READ:-} " == *" $path "* ]]; then
+      echo "beside $DEPLOY_BESIDE: $path differs, and is named as read"
+    else
+      echo "beside $DEPLOY_BESIDE: $path differs between ${REMOTE_HEAD:0:7} and $SHORT and is not named in DEPLOY_BESIDE_READ" >&2
+      unread=$((unread + 1))
+    fi
+  done <<<"$(changes_a_job_reads "$changed" "$DEPLOY_BESIDE")"
+  (( unread == 0 )) || { echo "$unread file(s) a job of $DEPLOY_BESIDE reads differ: the source is not moved under its $beside job(s)" >&2; exit 2; }
+  echo "$beside job(s) of $DEPLOY_BESIDE stay queued or running: the source moves beside them"
+fi
 if [[ "$REMOTE_HEAD" == "$COMMIT" ]]; then
   echo "source already at $SHORT"
 else

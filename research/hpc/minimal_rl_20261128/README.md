@@ -19,6 +19,9 @@ on this branch. Nothing of it is on the cluster, and each step toward a run need
 **The deploy, the arm's training pass and its smoke have that word since 2026-12-02, in that order once the first
 arm has finished; the run `c2-accuracy 3` waits for the smoke's readout. `control 9` has it too, for the time when
 the training pass has finished and the smoke is queued** (section 11, the user's instructions for the night).
+**Since about 22:50 UTC on 2026-12-02, on the user's word ("start the deploy, training pass and smoke now beside
+the first arm"), those three steps go out while the first arm is still in its last update; the first arm is not
+touched and goes on to its evaluation after 65 steps** (section 11).
 
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
@@ -386,7 +389,9 @@ groups (section 10).
 
 ## 8. Local checks
 
-- `research/hpc/minimal_rl_20261128/test_cell.py` (34 tests since the accuracy arm was added; 29 before): the
+- `research/hpc/minimal_rl_20261128/test_cell.py` (35 tests: 34 since the accuracy arm was added, 29 before, and
+  one since 2026-12-02 for a deploy beside a queued run, which counts the cell's jobs by run and lists what a
+  queued job reads of a change): the
   accuracy arm's config against the deterrence arm's, leaf by leaf, and its smoke against it; its three submit
   commands and what each waits for; its stage on stand-ins, with one worker on a card of 80 GB and two on one of
   96 GB; its training pass, which writes to folders of its own and nothing to the first arm's iteration; and a dry
@@ -488,6 +493,14 @@ Settled by the user on 2026-12-02, about 14:35 UTC (section 11 has the instructi
    and its spare links are cleared; the smoke's readout is reported before `c2-accuracy 3` is launched.
 4. **The control goes on to nine iterations** (`control 9`), submitted when the training pass has finished and
    the smoke is queued.
+
+Settled by the user on 2026-12-02, about 22:50 UTC ("start the deploy, training pass and smoke now beside the
+first arm"; section 11):
+
+1. **The accuracy arm's deploy, training pass and smoke go out now, beside the first arm**, which goes on to
+   its evaluation after 65 steps. The rest of the order of 14:35 UTC stands: the smoke's readout is reported
+   before `c2-accuracy 3`, `control 9` follows once the training pass has finished and the smoke is queued, and
+   the first arm's waiting links are cancelled when its evaluation has closed.
 
 Open, all the user's:
 
@@ -2922,3 +2935,32 @@ What was done on them by 14:46 UTC, and the order for the night:
   10, the first arm's ninth rollout).
 - All of it runs from this session: its waiters end if the session or the cluster sign-in ends, and the order
   is then picked up from where the cluster stands.
+
+**The user's word of about 22:50 UTC on 2026-12-02: "start the deploy, training pass and smoke now beside the
+first arm".** It answers the choice put at 22:45 UTC (section 10, the first arm's ninth rollout): the first
+arm's last update gets stints of half an hour, its evaluation may be a day away, and the order of 14:35 UTC put
+the deploy after it.
+
+- **What changes**: the deploy, `train-pass-c1` and `accuracy-smoke` go out now. The first arm is not touched and
+  goes on to its evaluation after 65 steps.
+- **What stands**: each step is read before the next; `control 9` is submitted once the training pass has
+  finished and the smoke is queued; the smoke's readout is reported and nothing further is submitted
+  (`c2-accuracy 3` has no go-ahead); the first arm's waiting links are cancelled when its evaluation has closed.
+- **How the deploy goes out beside a queued run.** The deploy's queue check stopped whenever a job of the cell
+  was queued or running. It now takes two settings: `DEPLOY_BESIDE` names the runs whose jobs may stay, and
+  `DEPLOY_BESIDE_READ` names every changed file a job of those runs reads (the settings its stage sources, its
+  config, the two files it compares with stage B's source, and the code). The script lists those files from the
+  difference between the cluster's commit and the new one and stops if one is not named; a job of any other run
+  stops it as before, and with neither setting the check is what it was.
+- **What a job of the first arm reads of this change, and what was read in it**: two files.
+  `research/hpc/minimal_rl_20261128/cell.env` gains five settings (`C1_BEST_ITERATION`, `C1_BEST_ADAPTER`,
+  `TRAIN_PASS_C1_BEST`, `DEV_PASS_C1_BEST`, `RL_TWO_WORKERS_FROM_MIB_BEAM`) and comment lines; no setting or
+  function a job of the first arm uses is changed. `research/minimal_env/rl_train.py` differs in the
+  `kl_reference` field of the `check` report, which now names `kl_reference_adapter` when a config has one; the
+  first arm's config has none, so its report is the same, and no other line of the driver differs. The first
+  arm's config, the library under `psse_env/` and the two compared files are the same in both commits. The
+  stage's script differs, and a queued job runs the copy the scheduler took when it was submitted; that copy
+  sources `cell.env`, reads `rl_stage_c1_from_sft.json` and runs the driver, and pins no commit.
+- **The risk that is left**: the source moves with a `git checkout` of the new commit, which rewrites the
+  changed files in place. A job of the first arm that starts a Python process in that second could read a file
+  half written and end; the chain's next link would go on from the manifest.

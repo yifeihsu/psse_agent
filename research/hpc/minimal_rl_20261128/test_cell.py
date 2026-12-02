@@ -497,7 +497,8 @@ class SubmitAndDeployTests(unittest.TestCase):
             self.assertIn(needle, (REPO / path).read_text(encoding="utf-8"), needle)
             self.assertIn(needle, deploy, needle)
         self.assertIn("the source is not moved under them", deploy)  # not under a queued or running job of the cell
-        self.assertIn("grep -c '^mrc-'", deploy)
+        self.assertIn('read -r queued beside <<<"$(jobs_of_the_cell "$listed" "${DEPLOY_BESIDE:-}")"', deploy)
+        self.assertIn('[[ "$queued" == 0 ]] || { echo "$queued job(s) of this cell are queued or running on torch', deploy)
         # A queue that could not be read is not an empty queue: the list must end with the marker the same call prints.
         self.assertIn('-o %j && echo squeue_answered" || true)', deploy)
         self.assertIn('[[ "$listed" == *squeue_answered* ]] || { echo "squeue gave no answer on torch', deploy)
@@ -507,6 +508,56 @@ class SubmitAndDeployTests(unittest.TestCase):
         for line in deploy.splitlines():
             if "$STAGE_B" in line or "$SOURCE_CELL" in line:
                 self.assertNotRegex(line, r"(^|\s|;)(rm|mv|cp|mkdir|touch|tee)\s+[^;]*\$(STAGE_B|SOURCE_CELL)", line)
+
+    def test_the_deploy_moves_the_source_beside_named_runs_only(self) -> None:
+        deploy = (CELL / "deploy_from_windows.sh").read_text(encoding="utf-8")
+
+        def function(name: str) -> str:
+            start = deploy.index(f"\n{name}() {{\n") + 1
+            return deploy[start:deploy.index("\n}\n", start) + 3]
+
+        # Jobs of the cell by run: those of the named runs may stay, any other stops the deploy.  A name is a whole
+        # run's name, and a job of another cell or user is not counted.
+        counts = function("jobs_of_the_cell")
+        listed = r"mrc-c1_from_sft\nmrc-c1_from_sft\nmrp-forks\nmrc-control_noforks\nmrc-train-pass-c1best\nsqueue_answered"
+        for named, expected in (("", "4 0"), ("c1_from_sft", "2 2"), ("c1_from_sft control_noforks", "1 3"), ("c1_from", "4 0"),
+                                ("from_sft", "4 0")):
+            found = _bash(f"{counts}\njobs_of_the_cell \"$(printf '{listed}')\" \"{named}\"")
+            self.assertEqual((found.returncode, found.stdout.strip()), (0, expected), (named, found.stderr))
+        found = _bash(f"{counts}\njobs_of_the_cell \"$(printf 'squeue_answered')\" \"c1_from_sft\"")
+        self.assertEqual((found.returncode, found.stdout.strip()), (0, "0 0"), found.stderr)
+        # What a queued job reads of a change: the settings, its own config, the two compared files and the code;
+        # not the stage scripts (the scheduler keeps a job's copy), the other scripts, the tests, another run's
+        # config or the notes.
+        reads = function("changes_a_job_reads")
+        cell = f"research/hpc/{CELL.name}"
+        changed = [f"{cell}/README.md", f"{cell}/cell.env", f"{cell}/deploy_from_windows.sh", f"{cell}/rl_stage_c2_accuracy.json",
+                   f"{cell}/rl_stage_c1_from_sft.json", f"{cell}/rl_control_noforks.json", f"{cell}/stage_rl.sbatch",
+                   f"{cell}/stage_train_pass.sbatch", f"{cell}/status_cell.sh", f"{cell}/submit_cell.sh", f"{cell}/test_cell.py",
+                   "research/minimal_env/rl_train.py", "research/minimal_env/test_rl_train.py", "psse_env/minimal/forks.py",
+                   "psse_env/minimal/templates/system.txt", "psse_env/rl/test_update.py", "tools/audit.py", "test_top.py",
+                   "docs/note.md", "research/hpc/minimal_sft_20261115/dev300_reference.json",
+                   "research/hpc/minimal_rl_20261116/train_truth_sequences.json"]
+        code = [f"{cell}/cell.env", "research/minimal_env/rl_train.py", "psse_env/minimal/forks.py", "psse_env/minimal/templates/system.txt",
+                "tools/audit.py", "research/hpc/minimal_sft_20261115/dev300_reference.json",
+                "research/hpc/minimal_rl_20261116/train_truth_sequences.json"]
+        for runs, configs in (("c1_from_sft", [f"{cell}/rl_stage_c1_from_sft.json"]), ("control_noforks", [f"{cell}/rl_control_noforks.json"]),
+                              ("c1_from_sft control_noforks", [f"{cell}/rl_stage_c1_from_sft.json", f"{cell}/rl_control_noforks.json"])):
+            found = _bash(f"CELL_REL={cell}\n{reads}\nchanges_a_job_reads \"$(printf '%s\\n' {' '.join(changed)})\" \"{runs}\"")
+            self.assertEqual(found.returncode, 0, found.stderr)
+            self.assertEqual(sorted(found.stdout.split()), sorted(code + configs), runs)
+        found = _bash(f"CELL_REL={cell}\n{reads}\nchanges_a_job_reads \"\" \"c1_from_sft\"")
+        self.assertEqual((found.returncode, found.stdout), (0, ""), found.stderr)
+        # Each such file must be named as read before anything is uploaded or moved, and the queue check is unchanged
+        # when no run is named.
+        check = deploy[deploy.index("if (( beside > 0 )); then"):deploy.index('if [[ "$REMOTE_HEAD" == "$COMMIT" ]]; then')]
+        self.assertIn('changed=$(git diff --name-only "$REMOTE_HEAD" "$COMMIT")', check)
+        self.assertIn('if [[ " ${DEPLOY_BESIDE_READ:-} " == *" $path "* ]]; then', check)
+        self.assertIn('done <<<"$(changes_a_job_reads "$changed" "$DEPLOY_BESIDE")"', check)
+        self.assertIn('(( unread == 0 )) || { echo "$unread file(s) a job of $DEPLOY_BESIDE reads differ', check)
+        self.assertIn("exit 2; }", check[check.index("(( unread == 0 ))"):])
+        self.assertLess(deploy.index("(( unread == 0 ))"), deploy.index("git bundle create"))
+        self.assertLess(deploy.index("(( unread == 0 ))"), deploy.index("checkout -q --detach FETCH_HEAD"))
 
 
 #: A stand-in for the driver, for the stage's control flow alone: it keeps a manifest, records every call and
