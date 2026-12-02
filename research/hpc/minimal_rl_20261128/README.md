@@ -2186,6 +2186,47 @@ we have the direct 17-step no-fork ablation beside c1_from_sft's 215 and Stage B
   iteration 6 marked as reported) and `control_noforks` (its evaluation of iteration 2; floor 80). It ends with
   the session.
 
+**What any stored evaluation has solved on the development cases (read 2026-12-02, 03:39 UTC).** Fifteen
+evaluations of the 300 cases are on the cluster: the supervised model's and fourteen of RL adapters (this cell's
+four, stage B's three, stage A's three, and four of the first RL cell, `minimal_rl_20261116`). On the 247
+solvable cases:
+
+| Evaluation | Solved | Solved and declared resolved | Mean actions |
+| --- | ---: | ---: | ---: |
+| Supervised model | 198 | 198 | 4.45 |
+| `c1_from_sft`, `iteration_002` | 215 | 215 | 4.97 |
+| `c1_from_sft`, `iteration_005` | 208 | 205 | 5.38 |
+| `c1_from_stageb`, `iteration_002` | 210 | 183 | 6.54 |
+| `c1_deterrence`, `iteration_002` | 213 | 198 | 6.65 |
+| Stage B (`forks`), `iteration_002` / `005` / `008` | 208 / 213 / 208 | 208 / 211 / 181 | 4.97 / 5.22 / 6.45 |
+| Stage A (`steps`), `iteration_002` / `005` / `008` | 205 / 198 / 187 | 205 / 198 / 187 | 4.45 / 4.69 / 4.87 |
+| First RL cell, `focus`, `iteration_000` / `001` / `002` | 199 / 200 / 202 | 199 / 200 / 202 | 4.51 / 4.52 / 4.57 |
+| First RL cell, `ieee14`, `iteration_000` | 202 | 202 | 4.36 |
+
+- **234 of the 247 are solved by at least one of the fifteen** (232 solved and declared resolved by at least
+  one), 141 by all fifteen, and 13 by none. Among this cell's and stage B's seven adapters alone: 232 by at
+  least one, 178 by all seven.
+- **Cases by the number of evaluations that solve them**: none 13; one to four 13 (3, 1, 3 and 6); five to nine
+  22; ten to fourteen 58; all fifteen 141. So 221 cases are solved by five or more, and 210 by eight or more.
+- **The 13 no evaluation solves**: `rx2_adjacent` 4, `rx2_distant` 2, `meter_rx2` 2, `rx_cb_shared_bus` 2, and
+  one each of `cb2_dangling`, `cb2_split` and `rx_cb_meter`. The rule expert solves 3 of them
+  (`r0_34bc891080a4`, `r0_da130a141d41`, `r0_e4795a2919c4`). The other ten: `r0_1646218543f6`,
+  `r0_220e9e133e72`, `r0_270fcc1c6800`, `r0_61ff59be19e0`, `r0_72c33dbda5f8`, `r0_8c4965543d5c`,
+  `r0_d17f8671b359`, `r0_da58f3ffd54e`, `r0_e916c7abf277`, `r0_fec4957bd714`. Why each fails was not read.
+- **The 32 cases the best adapter (`c1_from_sft`, `iteration_002`) leaves unsolved**: those 13, and 19 that some
+  other evaluation solves, 11 of them in one to four of the other fourteen and 8 in five or more. The rule
+  expert solves 16 of the 32 and the supervised model 7. They end declared unresolved in 16, with a false claim
+  in 13 and out of actions in 3 (`correct_topology` repeated to the action limit). One error is left in 20, two
+  in 11, and in one every error is repaired and a healthy object is damaged.
+- **The 215 it solves**: 74 are unsolved in at least one other evaluation, 34 in three or more, 16 in half or
+  more.
+- Reading: one adapter above 230 would have to solve all but three of the cases any adapter has ever solved.
+  From the best adapter that is 16 of its 32 misses with no case lost, where 13 of the 32 have no solved episode
+  in any evaluation. The fork probe's upper bound for the supervised model was 237 (39 of its 49 unsolved cases
+  repaired by one forced step, 14 of them after a refused call too; `research/hpc/minimal_rl_20261122`). Stage
+  C2 has no setting that aims at more solved cases: its targets are fewer actions and solver calls with at most
+  one case lost (the workplan, section 3).
+
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
 spelling (`precision`, `prompt_limits`), which is what `adopt_evaluation.py` reads. `research/minimal_env/evaluate.py`
