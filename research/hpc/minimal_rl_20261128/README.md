@@ -113,6 +113,15 @@ Its result is to stand beside the first arm's 215 and stage B's 208 of 247 at th
 separate those two (11 cases against 4, p 0.12). Its first link waits for a card (section 10).
 
 
+**Read 2026-12-02, 07:44 to 07:50 UTC.** The first arm's eighth rollout, sampled by its adapter after 49 steps,
+repairs 58 of 96 episodes on the line to watch, after 72 and 90; stage B's same rollout read 63, its lowest. Its
+greedy episodes now lose two of those twelve cases (stage B's lose three), and it repairs 122 of 256 sampled
+episodes against stage B's 134. The control's first rollout is stage B's number for number, and its first update
+is stage B's without the 27 fork rows; after that one step it repairs 99 of 256 sampled episodes and 86 of 96 on
+the line to watch, where stage B read 96 and 85 and the first arm 96 and 87. The control's evaluation after 17
+steps may close at about 14:00 UTC, and the first arm's after 65 steps between midnight and 01:00 UTC on
+2026-12-03; the first arm has been preempted twelve times (section 10).
+
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -2408,6 +2417,59 @@ against this reading and the code.**
   guards against (a), (b) and (c); the order cases set aside. For those a search two steps deep is not the only
   way: the truth-built sequence starts with the other line (20 before 17), which a fork that tries another
   object of the own tool makes in one forced step.
+
+**The first arm's eighth rollout and the control's first two (read 2026-12-02, 07:44 to 07:50 UTC).** The watch
+stopped at 07:43 UTC on the first arm's rollout summary: 58 of 96 on the line to watch, below its floor of 80.
+
+| Sampled episodes | `c1_from_sft`, seventh rollout (adapter after 41 steps) | `c1_from_sft`, eighth (after 49 steps) | Stage B, the eighth's iteration |
+| --- | ---: | ---: | ---: |
+| Repaired, of 256 | 126 | 122 | 134 |
+| Repaired and declared resolved | 118 | 110 | 112 |
+| Repaired and handed off | 8 | 12 | 22 |
+| False resolved | 29 | 45 | 38 |
+| Declared unresolved | 108 | 96 | 97 |
+| Out of actions | 1 | 5 | 9 |
+| Line to watch: repaired, of 96 | 72 | 58 | 63 |
+| Repaired on the 20 cases the start leaves unrepaired, of 160 | 54 | 64 | 71 |
+| Episodes with a damaged healthy object | 67 | 75 | 68 |
+| Mean actions | 6.73 | 7.41 | 7.64 |
+| `undo` calls an episode | 0.87 | 0.96 | 1.07 |
+| Greedy episodes repaired, of the 32 cases | 19 | 20 | 21 |
+| Greedy episodes repaired, of the twelve cases on the line | 12 | 10 | 9 |
+
+- **The line to watch reads 58 of 96, after 72 and 90**, five below stage B's same rollout, which was stage B's
+  lowest. Of the 58, 50 are declared resolved (stage B: 51 of 63). By case the first arm is behind stage B in six
+  of the twelve and ahead in three: `r0_ca80d9750da3` 4 of 8 against 8, `r0_4da49beaaf65` 2 against 4,
+  `r0_e4422500c0ac` 5 against 2. `r0_aca2b8c4ee06` has no repaired sample in either run.
+- **Its greedy episodes lose two of the twelve cases for the first time** (stage B's lose three in this
+  rollout) and repair 20 of the 32 drawn cases, all 20 declared resolved (stage B 21).
+- **It hands off less than stage B did and claims falsely more**: 12 repaired episodes handed off against 22,
+  and 45 false claims against 38.
+- The first arm is on stage B's late path at the same iteration. Stage B's evaluation two updates on read 208
+  of 247 with 181 declared resolved.
+- **Preemptions**: four more since 02:19 UTC (04:40, 05:15, 06:29 and 07:06 UTC, three of them about half an
+  hour into a stint on an H200 or H100), twelve in all for this run. The rollout's forks were finished on gh012
+  (an H100 of 80 GB) and the eighth update began at 07:43:53 UTC; its row count is not read yet.
+
+- **The control's first rollout is stage B's, number for number** (the same seed, the same adapter): 99 of 256
+  episodes repaired, 90 false claims, 52 declared unresolved, 15 out of actions, 314 tool errors, 5.45 actions,
+  90 of 96 on the line to watch and 9 of 160 on the other cases.
+- **Its first update is stage B's without the 27 fork rows**: one step on 402 rows (348 sampled and 54
+  preservation rows; the same 15,664 completion tokens), the same distance of the first step from the sampler
+  (0.00078, 0.0094 on the uncertain tokens, 11 tokens beyond the threshold), and every integrity check passed.
+  A preemption cut it once; it went on from row 352.
+- **Its second rollout, after that one step** (closed 07:16 UTC): 99 of 256 repaired, 102 false claims, 50
+  declared unresolved, 4.93 actions, 86 of 96 on the line to watch and 13 of 160 on the other cases. Stage B after
+  its first step, which had the fork rows: 96, 113, 41, 4.98, 85 and 11. The first arm: 96, 109, 48, 4.84, 87
+  and 9. The control's second update holds 392 rows (stage B 467, the first arm 458) and was in its third step
+  at 07:46 UTC.
+- **When the evaluations may come.** The control's, after 17 steps: about 14:00 UTC if it is not preempted
+  again (the rest of this update, a rollout of about 1.4 hours, an update of about 1.8 and an evaluation of
+  1.6). The first arm's, after 65 steps: between midnight and 01:00 UTC on 2026-12-03 (this update, about five
+  hours at stage B's 1,353 rows; a rollout with forks; another update; the evaluation), later with more
+  preemptions.
+- The watch runs again since 07:50 UTC for the two evaluations, with the first arm's iterations 6 and 7 marked
+  as reported. The wait for the cell's queue to empty goes on beside it (section 11).
 
 **What the deploy settles for the baseline of the runs from stage B** (section 2). `iteration_005/evaluation` holds
 `episodes/` and no `evaluation.json`, and the iteration's `evaluation.json` records its settings in the driver's
