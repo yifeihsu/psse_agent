@@ -16,8 +16,9 @@ their end and show every point section 5 lists for them.
 **An accuracy arm is DRAFTED and NOT DEPLOYED (2026-12-02, on the user's word "Yes, draft it"): `c2_accuracy`,
 from the first arm's adapter after 17 optimizer steps, with its config, a smoke, three submit commands and tests
 on this branch. Nothing of it is on the cluster, and each step toward a run needs the user's word** (section 11).
-**The deploy and the arm's training pass have that word since 2026-12-02 ("Yes, deploy"), for the time when the
-first arm's chain and the control's have ended; the smoke and the run do not have it yet.**
+**The deploy, the arm's training pass and its smoke have that word since 2026-12-02, in that order once the first
+arm has finished; the run `c2-accuracy 3` waits for the smoke's readout. `control 9` has it too, for the time when
+the training pass has finished and the smoke is queued** (section 11, the user's instructions for the night).
 
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
@@ -456,13 +457,20 @@ Settled by the user on 2026-12-02, after the first evaluations of the two runs f
 3. **The control runs for three iterations**: 17 optimizer steps and the evaluation of `iteration_002`, the
    run without forks to set beside the first arm's 215 and stage B's 208 at 17 steps.
 
+Settled by the user on 2026-12-02, about 14:35 UTC (section 11 has the instructions as given):
+
+1. **The spare links of a run that has reached its target may be cancelled**, once its manifest stands at the
+   target and the target's evaluation is written.
+2. **The first arm finishes its ninth iteration**, for the whole curve at 17, 41 and 65 steps.
+3. **The accuracy arm's deploy, training pass and smoke go out in that order** once the first arm has finished
+   and its spare links are cleared; the smoke's readout is reported before `c2-accuracy 3` is launched.
+4. **The control goes on to nine iterations** (`control 9`), submitted when the training pass has finished and
+   the smoke is queued.
+
 Open, all the user's:
 
-1. Whether the control goes on past its third iteration (`submit_cell.sh control 9` goes on from its manifest).
-   Since its evaluation (section 10) that would say whether the cases lost beyond 17 steps need the forks.
-2. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
-3. The accuracy arm (section 11): whether its smoke and its run are submitted after the deploy and the training
-   pass (which have the user's word since 2026-12-02), and the five choices its draft makes.
+1. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
+2. The accuracy arm's run (`c2-accuracy 3`), after the smoke's readout, and the five choices its draft makes.
 
 ## 10. Cluster record
 
@@ -2705,3 +2713,43 @@ the first arm's chain and the control's have ended, with the draft's five choice
   target leaves its spare links in the queue; each has to start once to see that nothing is left and end, so
   the queue empties some time after the last evaluation. I asked the user whether those spare links may be
   cancelled then.
+
+**The user's instructions for the night (2026-12-02, about 14:35 UTC), in the user's words but for the
+punctuation.**
+
+- "Spare links: Yes, whenever any run has reached its target iteration in `manifest.json` (with its target
+  evaluation written), you may cancel its remaining spare chain links immediately (including `control_noforks`'s
+  two waiting spare links right now, and `c1_from_sft`'s spare links as soon as its 65-step evaluation closes
+  tonight)."
+- "`c1_from_sft`: Let it finish its 9th iteration (65-step evaluation tonight) rather than cancelling early, so we
+  have the complete 17 / 41 / 65-step curve."
+- "Overnight sequence for the accuracy arm: Once `c1_from_sft` finishes and its spare links are cleared tonight,
+  you have my word to run three steps in order: Deploy the branch, Submit and finish `train-pass-c1`, and Submit
+  and finish `accuracy-smoke`, then stop and report its readout (peak GPU memory, any `no_call` beam refusals,
+  and `branches_beam` vs `states` / how often rank-2 yields a new target object) before we launch
+  `c2-accuracy 3`."
+- "Continuing `control_noforks` to 9 iterations: Yes, please also submit `control 9` (~24 card-hours) so we get
+  the matched 41-step and 65-step no-fork evaluations, but submit `control 9` only after `train-pass-c1` has
+  finished and `accuracy-smoke` is queued, so `control` does not compete with `train-pass-c1`'s four parallel
+  jobs."
+
+What was done on them by 14:46 UTC, and the order for the night:
+
+- **The control's spare links needed no cancelling.** At 14:40 UTC its manifest stood at iteration 3 with the
+  evaluation of `iteration_002` written (300 cases, 207 solved), and no job of its name was in the queue: the two
+  links that waited had started and left by themselves. Nothing was cancelled. The queue held the first arm's
+  chain alone (job 25135798 running, seven links waiting).
+- **The order for the night**, each step read before the next:
+  1. The first arm's evaluation of `iteration_008` closes and its manifest reaches iteration 9: the evaluation
+     is read and recorded, and the links of its chain that still wait are cancelled.
+  2. With no job of the cell in the queue: `deploy_from_windows.sh` at the branch's tip.
+  3. `train-pass-c1`, and the wait until both the pass's evaluation and the adopted development evaluation are
+     written.
+  4. `accuracy-smoke`; once it is queued, `control 9`.
+  5. When the smoke's log says the run is complete: its readout, as the user listed it, and nothing further.
+     `c2-accuracy 3` is not submitted.
+- **When.** The first arm has been preempted fifteen times and is in the last step of its eighth update (1,290
+  rows) at 14:32 UTC. Its ninth iteration and the evaluation may take until 03:00 to 05:00 UTC on 2026-12-03;
+  the training pass about three hours after the deploy, the smoke about three more.
+- All of it runs from this session: its waiters end if the session or the cluster sign-in ends, and the order
+  is then picked up from where the cluster stands.
