@@ -24,8 +24,11 @@ the first arm"), those three steps go out while the first arm is still in its la
 touched and goes on to its evaluation after 65 steps** (section 11).
 **The deploy went out on 2026-12-02 from 23:14 to 23:24 UTC, beside the first arm's eight waiting jobs, and the
 training pass of the first arm's adapter was SUBMITTED at 23:25 UTC (`mrc-train-pass-c1best`, jobs 25469466 to
-25469469, and the closing job 25469470). `accuracy-smoke` follows when the pass has closed, and `control 9` when
-the smoke is queued; `c2-accuracy 3` is not submitted** (section 10).
+25469469, and the closing job 25469470). It is COMPLETE since 2026-12-03, 08:17 UTC: the adapter repairs 1,731 of
+the 2,093 training cases (the supervised model 1,591, stage B's adapter 1,747) and leaves 362, the arm's pool.
+`accuracy-smoke` was SUBMITTED at 08:20 UTC (`mrc-c2_accuracy_smoke`, job 25507702) and `control 9` right after
+it (`mrc-control_noforks`, jobs 25507721 to 25507723 and 25507725 to 25507727, from iteration 3 to 9);
+`c2-accuracy 3` is not submitted** (section 10).
 
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
@@ -186,6 +189,19 @@ rows, 525 of the 1,318 in all. No traceback and no integrity stop; four more pre
 turned into work. Of the training pass, part 25469466 started at 01:59:54 UTC, 2 h 34 min after its submission,
 and had written 396 episodes by 03:51 UTC; the other three parts and the closing job have waited 4 h 50 min
 (reason `Priority`). Section 10 has the read and the watch.
+
+**2026-12-03, 08:17 to 08:24 UTC: the training pass of the first arm's adapter is closed, and the smoke and
+`control 9` are queued, both on the user's word.** The adapter after 17 steps repairs 1,731 of the 2,093
+training cases a truth-built sequence repairs: 208 gained and 68 lost against the supervised model's 1,591, and
+16 fewer than stage B's adapter after 41 steps (1,747), in 4.77 actions an episode against 4.41 and 5.12. The
+362 cases it leaves unrepaired are the pool the accuracy arm draws from. The closing job adopted the first
+arm's own evaluation of the adapter as the arm's baseline: 215 of the 247 solvable development cases, all 215
+declared resolved. The pass took 10.4 card-hours on RTX PRO 6000 Blackwell cards and closed 8 h 52 min after
+its submission: the parts waited 2 h 34 min to 6 h 15 min for a card, two were preempted once, and no log has a
+traceback. `accuracy-smoke` was submitted at 08:20:10 UTC (job 25507702) and `control 9` at 08:20:45 UTC (six
+links from iteration 3, jobs 25507721 to 25507723 and 25507725 to 25507727); both wait for a card. The first
+arm is in the seventh of the eight steps of its last update, at 32 preemptions; its evaluation after 65 steps
+may close between about 12:30 and 14:00 UTC. `c2-accuracy 3` is not submitted (section 10).
 
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
@@ -355,6 +371,7 @@ Estimates from the card time stages A and B took (GPU samples of their jobs), ex
 | `control_noforks`, three iterations with one evaluation (submitted 2026-12-02) | about 10 to 15: a rollout without forks at stage A's 1.2 to 2.0 an iteration, an update at the first arm's 1.5 to 2.3 (its first three, which hold fork rows the control does not have), one evaluation at 1.6 |
 | `control_noforks`, measured: three iterations with one evaluation (job 25374159, 2026-12-02) | 10.7 in three stints on Blackwell cards (two preemptions): a rollout 1.2 to 1.4, an update 1.6 to 1.7 on 369 to 402 rows, the evaluation 1.3 |
 | The accuracy arm (section 11): the training pass of the first arm's adapter, its smoke, and three iterations with three evaluations | about 41 to 47: the pass 8 (stage B's adapter took 8.1), the smoke about 3, and about 10 to 12 an iteration (sampling 2, forks of every case with a beam about 4.4, an update of 600 to 800 rows about 3, an evaluation 1.6) |
+| The training pass of the first arm's adapter (2,093 cases), measured (jobs 25469466 to 25469470, 2026-12-03) | 10.4 on four RTX PRO 6000 Blackwell cards with two workers each, two of the parts in two stints: 17.8 s of card time a case (stage B's adapter on H200s: 13.9 s) |
 
 The workplan counts the skip of cases no branch can beat as about 60% of the fork time. On stage B's stored fork
 records the states that skip covers took 28% to 63% of the branch time, by iteration (measured 2026-11-28).
@@ -2912,6 +2929,121 @@ user's word** ("Could you set up a watcher for the job status?"):
   waiting, a dependency that cannot be met, a new job, a job gone while the accounting lags, and a read on
   which the accounting does not answer.
 
+**The training pass of the first arm's adapter closed 2026-12-03, 08:17 UTC** (read at 08:19 and 08:24 UTC). No
+traceback in any of its five jobs, and two preemptions.
+
+- **The four parts** ran on RTX PRO 6000 Blackwell cards (gr103, gr105 and gr106), two shards at a time each.
+  Part 25469466 ran from 01:59:54 to 04:33:07 UTC in one stint. Part 25469467 started at 04:33:19 UTC, was
+  preempted at 05:29:35 UTC after 56 minutes, started again at 06:09:27 UTC and ended at 07:49:16 UTC. Part
+  25469468 started at 04:45:21 UTC, was preempted at 05:39:34 UTC after 54 minutes, started again at 05:54:43
+  UTC and ended at 07:36:34 UTC. Part 25469469 ran from 05:41:05 to 08:16:14 UTC in one stint. They waited 2 h
+  34 min, 5 h 07 min, 5 h 19 min and 6 h 15 min for their first card. A part that starts again skips the cases
+  whose episode file is written: the two that did took 2.60 card-hours each, the two that did not 2.55 and 2.59.
+- **Cost**: 10.36 card-hours for the 2,093 cases (17.8 s of card time a case; stage B's pass took 8.1
+  card-hours on H200s, 13.9 s a case), at 95% to 100% mean utilization and 67.3 GB at the peak. The pass closed
+  8 h 52 min after its submission and 6 h 18 min after its first start; stage B's closed after 2 h 12 min.
+- **The closing job** (25469470) ran from 08:16:41 to 08:17:54 UTC on gr103, 27 seconds after the last part
+  ended. Its first step adopted the first arm's evaluation of the adapter: 300 episodes copied to
+  `out/eval_dev300_c1_best`, and the totals of the copy are the totals the first arm's driver wrote (compared
+  after the job: equal). That is 215 of the 247 development cases a truth-built sequence repairs (168 of the
+  184 the rule expert solves, 47 of the 63 only the truth-built sequence repairs), 211 strict, all 215 declared
+  resolved, 53 false claims and 4.97 actions an episode. It then wrote the pass's summary. Nothing was written
+  in the first arm's `iteration_002`.
+
+The first arm's adapter (`iteration_002`, 17 steps) beside the supervised model and stage B's adapter
+(`iteration_005`, 41 steps) on the 2,093 training cases with a truth-built sequence, all three greedy under the
+same settings:
+
+| | Supervised model | Stage B's adapter | The first arm's adapter |
+| --- | ---: | ---: | ---: |
+| Repaired | 1,591 | 1,747 | 1,731 |
+| Left unrepaired (the pool a run from the adapter draws from) | 502 | 346 | 362 |
+| Gained / lost against the supervised model | | 248 / 92 | 208 / 68 |
+| Strict | 1,564 | 1,691 | 1,687 |
+| Repaired and declared resolved | 1,590 | 1,681 | 1,716 |
+| Repaired, then declared unresolved | 1 | 66 | 15 |
+| False resolved | 267 | 149 | 171 |
+| Declared unresolved on an unrepaired case | 217 | 175 | 181 |
+| Budget exhausted | 18 | 22 | 10 |
+| Episodes with a damaged healthy object (objects damaged) | 160 (302) | 171 (265) | 188 (330) |
+| Tool errors (episodes with one) | 643 (279) | 667 (239) | 425 (219) |
+| True errors repaired, of 4,450 | 3,877 | 4,092 | 4,051 |
+| Mean actions | 4.41 | 5.12 | 4.77 |
+
+Repaired cases by class:
+
+| Class | Cases | Supervised model | Stage B's adapter | The first arm's adapter | Its difference to the supervised model |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `cb2_dangling` | 120 | 53 | 106 | 98 | +45 |
+| `cb2_mixed` | 90 | 40 | 74 | 77 | +37 |
+| `cb2_split` | 90 | 44 | 70 | 77 | +33 |
+| `meter_rx2` | 201 | 131 | 160 | 146 | +15 |
+| `rx_cb_distant` | 273 | 211 | 212 | 222 | +11 |
+| `rx_cb_shared_bus` | 114 | 81 | 88 | 91 | +10 |
+| `meter_on_rx` | 130 | 110 | 118 | 116 | +6 |
+| `rx_cb_meter` | 254 | 194 | 212 | 199 | +5 |
+| `rx2_distant` | 201 | 158 | 167 | 160 | +2 |
+| `control_cb` | 100 | 98 | 93 | 99 | +1 |
+| `rx_cb_same_line` | 150 | 150 | 147 | 147 | -3 |
+| `control_rx` | 93 | 90 | 88 | 86 | -4 |
+| `rx2_adjacent` | 177 | 142 | 143 | 136 | -6 |
+| `control_meter` | 100 | 89 | 69 | 77 | -12 |
+
+- The three two-breaker classes hold 115 of the net gain of 140: 137 of their 300 cases were repaired before
+  and 252 are now (stage B's adapter: 250). The three single-error classes lose 15 (277 of 293 before, 262 now;
+  stage B's adapter: 250), 12 of them in `control_meter`.
+- Against stage B's adapter the first arm's repairs 16 cases fewer in 0.35 actions an episode less: 92 cases
+  only the first arm's repairs and 108 only stage B's; 1,463 are repaired by all three models and 222 by none.
+  Stage B's adapter is ahead in `meter_rx2` (160 against 146), `rx_cb_meter` (212 against 199) and
+  `cb2_dangling` (106 against 98); the first arm's in `rx_cb_distant` (222 against 212), `control_meter` (77
+  against 69), `cb2_split` (77 against 70) and `control_cb` (99 against 93).
+- It hands off fewer repaired cases than stage B's adapter (15 against 66) and makes more false claims (171
+  against 149; the supervised model 267). Its 2,093 episodes hold 397 `undo` calls and 425 tool errors.
+- This is not a held-out score. The first arm's three updates up to this adapter drew 96 of these cases (60 the
+  supervised model leaves unrepaired and 36 it repairs), and the adapter repairs 60 of the 96. On the other
+  1,997 cases it repairs 1,671 against the supervised model's 1,555 (182 gained, 66 lost). The held-out score
+  is the development evaluation above: 215 against 198.
+- What the accuracy arm reads is there: a pool of 362 unrepaired and 1,731 repaired cases
+  (`out/train_pass_c1_best`), of which it draws 16 and 16 an iteration, and the baseline of 215
+  (`out/eval_dev300_c1_best`). `submit_cell.sh` no longer refuses `accuracy-smoke` and `c2-accuracy`.
+
+**`accuracy-smoke` and `control 9` submitted 2026-12-03, 08:20 UTC, on the user's word** (the order of 14:35 UTC
+on 2026-12-02 as changed at 22:50 UTC, section 11: the smoke when the pass has finished, `control 9` once the
+smoke is queued). Both went through the session's wrapper with the deployed `submit_cell.sh`, source da9e404.
+
+| Command | Submitted (UTC) | Jobs |
+| --- | --- | --- |
+| `submit_cell.sh accuracy-smoke` | 08:20:10 | `mrc-c2_accuracy_smoke`: job 25507702, one job with a four-hour limit |
+| `submit_cell.sh control 9` | 08:20:45 | `mrc-control_noforks`: six links from iteration 3 to 9, jobs 25507721, 25507722, 25507723, 25507725, 25507726 and 25507727, each after the one before, 12 hours each |
+
+- **The smoke** is two small iterations of the accuracy arm (2 unrepaired and 3 repaired cases by 2 samples, 8
+  development cases) from the first arm's adapter after 17 steps, with a state beam of two in the forks. It is
+  read for what section 5 lists, and its readout goes to the user before anything further: peak card memory,
+  the states where a beam was refused (`no_call`), the beam candidates that ran against the states, and how
+  often the runner-up names a new object. The estimate is about 3 card-hours.
+- **The control** goes on from its manifest (iteration 3, phase rollout; 207 of 247 after 17 steps) to nine
+  iterations, with evaluations after 41 and 65 steps (`iteration_005` and `iteration_008`), the points the
+  first arm and stage B have. The estimate is about 24 card-hours for the six iterations; its first three took
+  10.7 with one evaluation.
+- **Both wait for a card** at 08:24 UTC (reason `Priority`). Each asks for one card, 16 CPUs and 96 GB and is
+  put back in the queue after a preemption. The scheduler's guess for both starts was 11:00 UTC; its guesses
+  moved all night, and the pass's parts waited 2.5 to 6 hours.
+- **Three waits run in the session** (read-only, one read every five minutes each): the smoke until its log
+  says the run is complete; the first arm until its evaluation after 65 steps and the control until its
+  evaluation after 41 steps, with the line to watch of both at a floor of 80 of 96; and the watch on every
+  job's status, which reported the parts' first starts and ends in the conversation as they came.
+- **`c2-accuracy 3` is not submitted**: it waits for the user after the smoke's readout.
+
+**The first arm from 04:18 to 08:24 UTC on 2026-12-03** (from the watch's record of every stint and the run's
+files; nothing written there). Six more preemptions (04:40, 05:22, 05:55, 06:45, 07:25 and 08:05 UTC), each
+after 30 to 54 minutes on a card, and a card again 2 to 9 minutes after each: 32 preemptions for the run, 30
+starts of this link (job 25135798) and about 69 card-hours. The ninth update closed its fourth, fifth and sixth
+steps and holds 96 rows of its seventh at 08:23 UTC; no traceback and no integrity stop. Since 03:20 UTC it has
+secured about 120 rows an hour of the clock. About 250 rows are left, two hours at that pace, and then the
+evaluation (1.6 card-hours for the 300 cases in the third iteration, and six to seven minutes of start-up
+after each preemption). So the evaluation after 65 steps may close between about 12:30 and 14:00 UTC, earlier
+than the 17:00 UTC read at 04:17 UTC, because the waits between stints have been short since 04:40 UTC.
+
 ## 11. The accuracy arm (drafted 2026-12-02, deployed 2026-12-02 at 23:18 UTC)
 
 **Why.** The user's aim since 2026-12-02 is accuracy ("We aim at improving the accuracy right now"), and asked for
@@ -3099,6 +3231,10 @@ What was done on it by 23:26 UTC (section 10 has the record):
 - **`train-pass-c1` was submitted at 23:25:39 UTC**: parts 25469466 to 25469469 and the closing job 25469470.
 - **By 04:17 UTC on 2026-12-03** one part of the pass ran (since 01:59:54 UTC) and three waited for a card; the
   first arm had started five times under da9e404 and its update had gone on without a fault (section 10).
-- **Still to come, in this order**: the pass closes; `accuracy-smoke`; `control 9` once the smoke is queued; the
-  smoke's readout, reported; nothing further. The first arm's waiting links are cancelled when its evaluation
-  after 65 steps has closed, whenever that falls in this order.
+- **The pass closed at 08:17:54 UTC on 2026-12-03**: the adapter repairs 1,731 of the 2,093 training cases and
+  leaves 362 unrepaired, the pool this arm draws 16 cases an iteration from, and the baseline of 215 of 247 is
+  adopted (section 10).
+- **`accuracy-smoke` was submitted at 08:20:10 UTC** (job 25507702) and **`control 9` at 08:20:45 UTC** (six
+  links, jobs 25507721 to 25507723 and 25507725 to 25507727), in the order the user set.
+- **Still to come, in this order**: the smoke's readout, reported; nothing further. The first arm's waiting
+  links are cancelled when its evaluation after 65 steps has closed, whenever that falls in this order.
