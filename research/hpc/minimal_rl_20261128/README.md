@@ -259,6 +259,16 @@ handed off (3 and 2). And the cases only a truth-built sequence repairs stay whe
 supervised model 37; the first arm 42, after 47 at 17 steps; stage B 45). The control goes on to its evaluation
 after 65 steps, and the accuracy arm is in the forks of its first rollout (section 10).
 
+**2026-12-03, 22:08 UTC: the accuracy arm's first forks are closed, and the beam wrote 2 of their 26 rows.** All
+32 cases were forked in 3 h 13 min on the 96 GB card: 163 states, 1,023 branches, no beam refused, 84,594 MiB at
+the peak with two workers. A beam candidate ran at 63 of the 163 states: another object of the policy's own tool
+at 38 of the 82 states where its own call is a correction, another tool at 5 states, a malformed look at 13 and
+`undo` with or without a version at 7. Seven of them end repaired, in six of the 16 cases the starting adapter
+leaves unrepaired. Two became rows: the neighbouring breaker in `r0_f5d7f3f5e205`, the one branch that repairs
+that case, and the fit of line 11 in `r0_23e0833cd758`. In the other four cases a forced call at a later state
+repairs the case as well, and the row rule gives the row to that state. With the beam the forks repair 12 of
+the 16 unrepaired cases, without it 11. The update, one optimizer step, runs since 22:06 UTC (section 10).
+
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -627,6 +637,10 @@ Settled by the user on 2026-12-03, about 15:35 UTC ("Yes, submit it", in answer 
 Open, all the user's:
 
 1. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
+2. Where a fork row goes when a repairing call comes early. In the accuracy arm's first forks a beam candidate
+   ended in a repair in six unrepaired cases and wrote the row in two; in the other four the row went to a
+   later state that repairs as well (section 10). Whether a later arm should prefer the earlier state is not
+   decided, and the running arm is not changed.
 
 ## 10. Cluster record
 
@@ -3404,6 +3418,114 @@ nothing was written on the cluster.
 - **The watch on the runs** is set again: the control's evaluation after 65 steps (floor 80 of 96 on its line
   to watch), the arm's first rollout summary and the arm's first evaluation.
 
+**The accuracy arm's first forks, and what the beam's candidates did (`c2_accuracy`, `iteration_000`; read
+2026-12-03, 22:10 to 22:18 UTC).** The watch on the runs ended at 22:08 UTC on the arm's rollout summary,
+written at 22:05:42 UTC; the update began at 22:06:11 UTC. Read with the session's read-only scripts from the 32
+fork files, the rollout summary, the card's one-minute samples (in UTC for this chain) and the log. The rule of
+`better_branches` was applied a second time to each case's branches without the beam's, to see which rows the
+beam changed; with the beam's branches kept it gives the stored rows in all 32 cases. Nothing was written on the
+cluster.
+
+| | The run's first rollout (32 cases) | The smoke, both iterations (10 cases) |
+| --- | --- | --- |
+| Cases forked; states; branches | 32 of 32; 163; 1,023 (2 of them invalid calls, the rest ran) | 10 of 10; 52; 328 (all ran) |
+| Branches by who wrote the call: a forced tool with the policy's arguments; `finish` given whole; the beam | 670; 290; 63 | 213; 93; 22 |
+| States where the beam was refused (`no_call`) | 0 | 0 |
+| States with a beam candidate that ran; its rank | 63 of 163; rank 1, the runner-up, at 61 and rank 0 at 2 | 22 of 52; rank 1 each time |
+| Beam candidates: the policy's own tool with other arguments; another tool | 58; 5 | 22; 0 |
+| Beam candidates that are corrections; of them naming an object no other call at the state names | 43; 43 | 12; 12 |
+| Beam candidates the environment carried out; refused | 44; 19 | 12; 10 |
+| Beam candidates ending repaired; where the policy's own episode does not | 20; 7 | 6; 1 |
+| Rows the forks teach (better branches); from a beam candidate | 26 (`finish` 12, `correct_topology` 6, `correct_parameters` 4, `undo` 3, `inspect` 1); 2 | 6; 0 |
+| Unrepaired cases that a branch repairs; without the beam's branches | 12 of 16; 11 of 16 | 3 of 4; 3 of 4 |
+| Harmful branches; from a beam candidate | 151; 4 | 70; 2 |
+| Deterrence rows in the update, of the harmful branches | 6 of 151, none of them the beam's | 2 of 70, neither the beam's |
+| Fork time: worker-seconds; a branch; a case (the longest) | 21,608; 21.1 s; 675 s (1,614 s) | 6,336; 19.3 s; 634 s (1,595 s) |
+| Forced prefixes canonical, of those checked | 668 of 668 | 213 of 213 |
+| Card memory at the peak of the fork phase, two workers | 84,594 MiB | 82,434 MiB |
+
+- **The sampled part stands as read at 19:15 UTC**: 126 of 256 episodes repaired (122 of them declared
+  resolved), 107 of 128 on the line to watch, 19 of 128 on the 16 cases of the unrepaired pool, 5.60 actions an
+  episode; 31 of the 32 groups carry an advantage.
+- **No beam was refused** (`no_call` 0 at all 163 states), and `prompt_limit` is 0 in the rollout. The forks ran
+  whole on the third card (gr102, 97,887 MiB, two workers), from 18:52 to 22:05 UTC without a preemption; the
+  stints on the H200 and the H100 ended in the sampling. So the rule of one worker under 90,000 MiB has held in
+  sampling (33,657 MiB at the peak on the H100, against 67,047 and 66,550 MiB with two workers) and has not met
+  a fork phase yet.
+- **Peak card memory: 84,594 MiB of 97,887 MiB**, in the forks from 21:01 to 21:06 UTC, 2,160 MiB above the
+  smoke's peak; the fork phase's mean is 78,624 MiB, and 161 of its 194 one-minute samples lie above 80,000 MiB.
+  The beam adds about 18,000 MiB to two workers' sampling (the smoke: about 16,000); 13,293 MiB stayed free.
+- **Where a beam candidate ran**, by the policy's own call at the state:
+
+| The policy's own call at the state | States | A beam candidate ran | What it was | Carried out |
+| --- | --- | --- | --- | --- |
+| `correct_topology` | 20 | 19 | another breaker | 16 |
+| `correct_parameters` | 41 | 15 | another line 12 times, a breaker 3 times | 13 |
+| `correct_measurements` | 21 | 8 | another set of meters 7 times, a line fit once | 8 |
+| `inspect` | 40 | 13 | the look at the breakers with a `flip` list added | 0: each list names things that are no breaker and is refused |
+| `undo` | 9 | 7 | `undo` without a version where the own call names one (6), or with one where it names none (1) | 7 |
+| `finish` | 32 | 1 | a line fit | 0 |
+
+  So the runner-up is another object of the policy's own tool at 38 of the 82 states where its own call is a
+  correction (breakers 19 of 20, lines 12 of 41, meters 7 of 21; the smoke: 12 of 25), and it is another tool at
+  5 states, which the smoke did not show: a breaker where the policy fits a line (3), a line fit where it
+  corrects a meter (1) or finishes (1). All 43 corrections name an object that no other call at the state
+  names; the environment carried out 37 and refused 6. Twice the candidate that ran is the beam's first, not
+  its second (`r0_3a27bf8c143a` state 6, `r0_7dbba063a660` state 2): the best whole call under the beam was not
+  the call the policy's greedy decoding wrote. Neither repaired.
+- **In the 16 cases the own episode leaves unrepaired, 35 candidates ran, 22 of them corrections, and seven end
+  repaired, in six cases:**
+
+| Case (class) | The policy's own call at the state | The beam's candidate | Return, against the own | The row the forks keep |
+| --- | --- | --- | --- | --- |
+| `r0_f5d7f3f5e205` (`rx_cb_shared_bus`) | state 1: opens `CB_2R3_2R4` | opens `CB_2R2_2R3` | 0.96 against -1.10 | the beam's, at state 1 (margin 1.56, the rollout's largest); no other branch repairs the case |
+| `r0_23e0833cd758` (`rx2_adjacent`) | states 2 and 3: fits lines 16 and 18, both end in an error | fits line 11 | 0.96 and 0.93 against -0.09 | the beam's, at state 3; without the beam, a forced look at the breakers there (0.92) |
+| `r0_1726e94c6745` (`meter_rx2`) | state 2: fits line 20 | fits line 19 | 0.95 against -0.56 | a forced line fit at state 4, which decodes line 19 (0.93) |
+| `r0_38e333c59278` (`rx_cb_meter`) | state 1: fits line 3 | opens `CB_12_B1_L1213` | 0.95 against -0.17 | a forced breaker call at state 3, which decodes that breaker (0.92), and a forced look at state 7 |
+| `r0_c3dd0dd56d37` (`cb2_dangling`) | state 1: opens `CB_5_L52_B1` | opens `CB_12_B1_L1213` | 0.95 against -0.56 | a forced breaker call at state 3, which decodes that breaker (0.93) |
+| `r0_d1ddf2bb1e4c` (`rx2_distant`) | state 4: `undo` to version 0 | `undo` without a version | 0.90 against -0.08 | a forced line fit at state 5 (line 17, 0.90) |
+
+  In four of the six the beam names the right call at the state where the policy took another object or another
+  tool, and the row still goes to a later state. `better_branches` keeps a state's branch only when it beats
+  what a branch kept at a later state reaches by more than `min_gain` (0.1), and repairing one or two states
+  sooner is worth 0.00 to 0.03. The other 16 corrections of the beam in these cases repair nothing: one is
+  refused (`CB_19`, no breaker), one ends better without a repair (line 1 in `r0_6cd5e5abefc5`, -0.34 against
+  -0.59), four end level and ten worse, by 0.01 to 0.63. Seven of the 16 fall in the four cases no branch
+  repairs (`r0_1d03fff5b5ee`, `r0_3db3c2b006c7`, `r0_626a19a6f6d5`, `r0_6cd5e5abefc5`).
+- **In the 16 cases the own episode repairs, 28 candidates ran, 21 of them corrections, and none earns a row**:
+  the best gains 0.03 (`CB_4_N6_B2` in `r0_cc2828550bb8`, 0.95 against 0.92). Twelve end repaired at a return
+  between 0.13 lower and 0.03 higher, five are refused, and four are carried out and harmful (`CB_1_N1_N2`,
+  -0.31 against 0.97; `CB_4_B1_N3`, -0.35 against 0.95 and -0.39 against 0.97; line 2, -0.69 against 0.96).
+  Those four are the beam's share of the 151 harmful branches; none of them is among the update's six
+  deterrence rows (probabilities 0.072 to 0.189 under the policy, in six of the repaired cases).
+- **The 26 rows.** All lie in the 16 unrepaired cases: 12 are `finish` given whole with the outcome unresolved,
+  12 a forced tool with the policy's own arguments (`correct_topology` 5, `correct_parameters` 3, `undo` 3,
+  `inspect` 1) and 2 the beam's. Thirteen repair, in 12 of the 16 cases; 12 sit at the last state of the own
+  episode. The five forced breaker calls decode one breaker, `CB_12_B1_L1213`, in five cases where the own
+  episode fits line 19 and does not look at the breakers again (`r0_3317daa4ec93`, `r0_38e333c59278`,
+  `r0_728f512c1209`, `r0_8b7a55d67684`, `r0_c3dd0dd56d37`). The margins run from 0.11 to 1.56, with the median
+  at 0.50 and 14.32 of their total of 18.58 in the 13 rows that repair.
+- **What it says.** The beam does at scale what the smoke showed in small: it decodes at every state, fits two
+  workers on the 96 GB card, and its runner-up is a new object at nearly half the correction states (19 of 20
+  for breakers). New here: in five of the 16 unrepaired cases the beam's candidate, at the state where the policy
+  takes another object, ends in a repair, which is the miss this arm is after; in a sixth an `undo` does. The
+  beam changes the rows of two cases: one gets its only repair, one gets the line in place of a look. The other
+  four calls teach nothing, because the row rule prefers the latest state that still repairs: there the forks
+  teach how to get back from the wrong object, not to take the right one first. So this update differs from one
+  without the beam by 2 of its 26 fork rows, and the first evaluation, after one step, is unlikely to show the
+  beam by itself. Whether a later arm should give the row to the earlier state is open and the user's (section
+  9); the running arm is not changed.
+- **The control at 22:17 UTC.** Its link was preempted a second time at 20:04 UTC, after 40 minutes on gh114,
+  and runs on gr105 again since 20:07 UTC. The seventh rollout reads 163 of 256 sampled episodes repaired, 91 of
+  96 on the line to watch, 72 of 160 on the other 20 cases and 5.70 actions an episode; the seventh update (533
+  rows) began at 21:13 UTC and has three of its eight steps. Two iterations follow before its evaluation after
+  65 steps.
+- **What comes next for the arm.** The first update is one optimizer step over all its rows, the fork rows (26
+  kept) and the deterrence rows (6 selected) among them, and the evaluation of the 300 cases follows: at about
+  02:00 to 03:00 UTC on 2026-12-04 at the earliest, later with a preemption.
+- **The watch on the runs** is set again for the arm's first evaluation and the control's after 65 steps, with
+  the arm's floor on the line to watch at 95 of 128.
+
 ## 11. The accuracy arm (drafted 2026-12-02, deployed 2026-12-02 at 23:18 UTC, submitted 2026-12-03 at 15:37 UTC)
 
 **Why.** The user's aim since 2026-12-02 is accuracy ("We aim at improving the accuracy right now"), and asked for
@@ -3611,5 +3733,8 @@ What was done on it by 23:26 UTC (section 10 has the record):
 - **The first link got a card at 17:03 UTC on 2026-12-03.** By 19:15 UTC the first rollout is sampled: 107 of
   128 episodes repaired on the 16 cases the start repairs, 19 of 128 on the 16 it leaves unrepaired; the forks
   have begun (section 10).
-- **Still to come**: what the beam's candidates did in the first rollout's forks, then the three evaluations
-  against the start's 215.
+- **The first forks closed at 22:05 UTC on 2026-12-03** (section 10): no beam refused, 84,594 MiB at the peak,
+  a beam candidate at 63 of 163 states, another object of the own tool at 38 of the 82 correction states. Seven
+  candidates repair, in six of the 16 unrepaired cases; 2 of the 26 rows are the beam's, and the forks repair
+  12 of the 16 with it against 11 without.
+- **Still to come**: the three evaluations against the start's 215.
