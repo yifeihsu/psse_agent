@@ -241,6 +241,16 @@ in place. The control is in the rollout of its sixth iteration (27 of 32 groups 
 update passed its checks, and the rollout before it read 96 of 96 on the line to watch), with its evaluation
 after 41 steps next (section 10).
 
+**2026-12-03, 19:15 UTC (read on the user's request): the accuracy arm is in the forks of its first rollout, and
+the control is 49 cases from its evaluation after 41 steps.** The arm's first link got a card at 17:03 UTC, 1 h
+25 min after its submission. It was preempted twice in its first hour and a half (after 35 minutes on an H200
+and 31 on an H100, where it ran one worker, as section 11 sets) and runs on a 96 GB card since 18:34 UTC. Its
+32 cases are sampled: 126 of the 256 episodes are repaired, 107 of 128 on the 16 cases the starting adapter
+repairs (the line to watch, before any update) and 19 of 128 on the 16 it leaves unrepaired, with a repaired
+sample in 9 of those. Two of the 32 cases are forked. The control closed its sixth update (8 steps on 468
+rows) and had evaluated 251 of the 300 cases when its job was preempted at 19:10 UTC, after 10 h 26 min on its
+card; it waits for one (section 10).
+
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -3289,6 +3299,50 @@ the user at 11:10 and 12:10 UTC was "should I submit `c2-accuracy 3` as drafted?
   first evaluation, floor 107 of 128); the watch on the status of every job reports a first start, an end and
   trouble. They end with the session.
 
+**The accuracy arm's first hours, and the control, at 19:15 UTC on 2026-12-03** (read from 19:14 to 19:18 UTC on
+the user's request, "Check the job status."; nothing written on the cluster).
+
+- **The session restarted at about 16:08 UTC and both watches ended with it.** They were set again at 19:14 and
+  19:17 UTC, with the sign-in to the cluster in place again. The job watch's first read gave what had happened in
+  between: the arm's first start and three preemptions.
+- **The arm's first link (job 25538557) got a card at 17:03:13 UTC**, 1 h 25 min after its submission, and has
+  started three times: on gh115 (an H200 of 143,771 MiB, two workers) until a preemption at 17:38:37 UTC, after
+  35 minutes; on gh012 (an H100 of 81,559 MiB, **one worker**, the rule of section 11 at work for the first
+  time) from 17:55:00 to 18:25:43 UTC, 31 minutes; on gr102 (an RTX PRO 6000 Blackwell of 97,887 MiB, two
+  workers) since 18:34:35 UTC. 1.8 card-hours by 19:15 UTC, no traceback. The baseline was adopted in 9 seconds
+  (215 of 247; nothing is evaluated a second time).
+- **Its first rollout is sampled: 126 of the 256 episodes repaired, 5.60 actions an episode** (groups written
+  from 17:11 to 19:05 UTC, across both preemptions). On the 16 cases the starting adapter repairs, **107 of 128
+  episodes are repaired**, with a repaired sample in each of the 16: the line to watch, before any update. On the
+  16 cases it leaves unrepaired, 19 of 128, with a repaired sample in 9 of the 16. The first rollouts of the
+  other starts read: the supervised model 90 of 96 and 12 of 160 (a repaired sample in 6 of its 20 cases), stage
+  B's adapter 87 of 96 and 38 of 160 (in 13 of its 20).
+- **The line to watch starts lower than the other runs' did**: 84%, where the first arm's start read 94% (90 of
+  96) and the runs from stage B's adapter 91% (87 of 96). The episodes are the starting adapter's own, sampled at
+  temperature 1 on cases its greedy episode repairs, so the reading is the level this run's later rollouts are
+  compared with, not a drift. The watch's floor of 107 of 128 was set before the run had a reading (the share
+  the first arm's 80 was of 96); for the later rollouts it is 95, the share of the start that the first arm's
+  floor was of its own (80 of 90).
+- **The forks began at 19:04 UTC**: 2 of the 32 cases are written by 19:13 UTC, about nine minutes apart with
+  two workers, and the card stands at 80,854 MiB (the smoke's fork phase peaked at 82,434 MiB). At that pace the
+  forks close at about 22:00 UTC on an uninterrupted card; the update, one step over all its rows, takes about
+  three hours and the evaluation about two, so the first evaluation falls at about 03:00 UTC on 2026-12-04 at
+  the earliest, and later with preemptions like the two of the first hour and a half.
+- **The card samples of the arm's chain are written in UTC**, those of the cell's other jobs in the nodes' local
+  time (UTC-5): the chain was submitted from a shell that had `TZ=UTC` set for the queue's printout, and
+  `--export=ALL` hands it to the jobs. The stage's script and the driver ask for UTC by name and read no local
+  time (searched in the code a run executes), so nothing else changes; a read that sets the samples against the
+  log's phase times takes this chain's without the shift of five hours.
+- **The control** closed the rollout of its sixth iteration at 15:46 UTC (151 of 256 sampled episodes repaired,
+  90 of 96 on the line to watch, 61 of 160 on the other 20 cases, 5.07 actions an episode) and its sixth update
+  at 17:58 UTC (8 steps on 468 rows in 2.18 hours, the integrity checks passed). Its evaluation after 41 steps
+  began at 17:58:55 UTC and held 251 of the 300 cases when job 25507721 was preempted at 19:10:21 UTC, after
+  10 h 26 min on gr105 (10.4 card-hours, its first preemption). The job waits for a card; the episodes written
+  are kept, so 49 cases are left.
+- **The watches**: the one on the runs now ends at the control's evaluation after 41 steps, at the arm's first
+  rollout summary (written when its forks close) or at the arm's first evaluation; the one on the status of
+  every job is set again.
+
 ## 11. The accuracy arm (drafted 2026-12-02, deployed 2026-12-02 at 23:18 UTC, submitted 2026-12-03 at 15:37 UTC)
 
 **Why.** The user's aim since 2026-12-02 is accuracy ("We aim at improving the accuracy right now"), and asked for
@@ -3493,5 +3547,8 @@ What was done on it by 23:26 UTC (section 10 has the record):
 - **The user's word on the run came on 2026-12-03 at about 15:35 UTC: "Yes, submit it"**, in answer to "should
   I submit `c2-accuracy 3` as drafted?". The chain was submitted at 15:37:34 UTC: `mrc-c2_accuracy`, jobs
   25538557 to 25538561, three iterations with the draft's five choices as they are (section 10).
-- **Still to come**: the first rollout's line to watch and what the beam's candidates did in its forks, then
-  the three evaluations against the start's 215.
+- **The first link got a card at 17:03 UTC on 2026-12-03.** By 19:15 UTC the first rollout is sampled: 107 of
+  128 episodes repaired on the 16 cases the start repairs, 19 of 128 on the 16 it leaves unrepaired; the forks
+  have begun (section 10).
+- **Still to come**: what the beam's candidates did in the first rollout's forks, then the three evaluations
+  against the start's 215.
