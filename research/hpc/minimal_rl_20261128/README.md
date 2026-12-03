@@ -26,9 +26,12 @@ touched and goes on to its evaluation after 65 steps** (section 11).
 training pass of the first arm's adapter was SUBMITTED at 23:25 UTC (`mrc-train-pass-c1best`, jobs 25469466 to
 25469469, and the closing job 25469470). It is COMPLETE since 2026-12-03, 08:17 UTC: the adapter repairs 1,731 of
 the 2,093 training cases (the supervised model 1,591, stage B's adapter 1,747) and leaves 362, the arm's pool.
-`accuracy-smoke` was SUBMITTED at 08:20 UTC (`mrc-c2_accuracy_smoke`, job 25507702) and `control 9` right after
-it (`mrc-control_noforks`, jobs 25507721 to 25507723 and 25507725 to 25507727, from iteration 3 to 9);
-`c2-accuracy 3` is not submitted** (section 10).
+`accuracy-smoke` was SUBMITTED at 08:20 UTC (`mrc-c2_accuracy_smoke`, job 25507702) and is COMPLETE since 10:47
+UTC: no beam refused, 82,434 MiB at the peak with two workers, the runner-up another object at 12 of the 25
+states where the policy's own call is a correction, and no row taught by the beam in 10 forked cases.
+`control 9` was submitted right after the smoke (`mrc-control_noforks`, jobs 25507721 to 25507723 and 25507725
+to 25507727, from iteration 3 to 9) and runs. `c2-accuracy 3` is not submitted: it waits for the user**
+(section 10).
 
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
@@ -203,6 +206,20 @@ links from iteration 3, jobs 25507721 to 25507723 and 25507725 to 25507727); bot
 arm is in the seventh of the eight steps of its last update, at 32 preemptions; its evaluation after 65 steps
 may close between about 12:30 and 14:00 UTC. `c2-accuracy 3` is not submitted (section 10).
 
+**2026-12-03, 10:47 UTC: the accuracy arm's smoke is complete and read; nothing further is submitted.** One
+stint of 2.08 card-hours on a 96 GB card with two workers, no preemption, no traceback, the integrity checks
+passed in both updates. The three things the user asked it for: the card peaked at 82,434 MiB of 97,887 MiB in
+the fork phase (66,330 to 66,490 MiB in the phases of the same job that decode no beam), no beam was refused at
+any of the 52 states (`no_call` 0), and the beam's runner-up ran as a branch at 22 of them (10 of 26 and 12 of
+26). Every runner-up is the policy's own tool with other arguments: another object at 12 of the 25 states where
+the own call is a correction, a look with a `flip` list of unknown names at 7 of the 14 looks (all refused),
+`undo` without a version at the 3 undos, nothing new at a `finish`. None of the 12 other objects repaired a case
+the policy's own episode leaves unrepaired, and the six rows the forks taught all come from the forced calls the
+first arm already has. In one two-breaker case the runner-up is the right breaker five actions before the
+policy reaches it: 0.05 of return, under `min_gain`. The first arm is in its evaluation after 65 steps (161 of
+the 300 cases at 10:56 UTC, 35 preemptions), and the control is in its fourth update. `c2-accuracy 3` waits
+for the user (section 10).
+
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -372,6 +389,7 @@ Estimates from the card time stages A and B took (GPU samples of their jobs), ex
 | `control_noforks`, measured: three iterations with one evaluation (job 25374159, 2026-12-02) | 10.7 in three stints on Blackwell cards (two preemptions): a rollout 1.2 to 1.4, an update 1.6 to 1.7 on 369 to 402 rows, the evaluation 1.3 |
 | The accuracy arm (section 11): the training pass of the first arm's adapter, its smoke, and three iterations with three evaluations | about 41 to 47: the pass 8 (stage B's adapter took 8.1), the smoke about 3, and about 10 to 12 an iteration (sampling 2, forks of every case with a beam about 4.4, an update of 600 to 800 rows about 3, an evaluation 1.6) |
 | The training pass of the first arm's adapter (2,093 cases), measured (jobs 25469466 to 25469470, 2026-12-03) | 10.4 on four RTX PRO 6000 Blackwell cards with two workers each, two of the parts in two stints: 17.8 s of card time a case (stage B's adapter on H200s: 13.9 s) |
+| The accuracy arm's smoke, measured (job 25507702, 2026-12-03) | 2.1 in one stint on an RTX PRO 6000 Blackwell (the estimate was about 3): the two rollouts with forks 0.59 and 0.64, the two updates 0.25 and 0.30, the three evaluations of 8 cases 0.09 each; 20.7 and 17.9 s a branch |
 
 The workplan counts the skip of cases no branch can beat as about 60% of the fork time. On stage B's stored fork
 records the states that skip covers took 28% to 63% of the branch time, by iteration (measured 2026-11-28).
@@ -3044,6 +3062,110 @@ evaluation (1.6 card-hours for the 300 cases in the third iteration, and six to 
 after each preemption). So the evaluation after 65 steps may close between about 12:30 and 14:00 UTC, earlier
 than the 17:00 UTC read at 04:17 UTC, because the waits between stints have been short since 04:40 UTC.
 
+**The accuracy arm's smoke is complete (job 25507702; read 2026-12-03, 10:49 to 10:54 UTC).** One stint on an RTX
+PRO 6000 Blackwell card (gr104, 97,887 MiB) from 08:43:17 to 10:47:59 UTC, 23 minutes after its submission:
+2.08 card-hours (the estimate was about 3; the deterrence smoke took 2.5), no preemption, no traceback, the log
+ends `mrc-c2_accuracy_smoke-complete` and the manifest is at iteration 2. Source da9e404, two workers, a prompt
+limit of 32,768 tokens, 2 unrepaired and 3 repaired cases by 2 samples an iteration, every case forked with
+`state_beam_size` 2. It was read with two read-only scripts of the session from the fork files, the update
+reports, the card's one-minute samples and the log; nothing was written on the cluster.
+
+| | Iteration 0 | Iteration 1 |
+| --- | --- | --- |
+| Phases (UTC): rollout with forks; update; evaluation | 08:50 to 09:26; to 09:41; to 09:47 | 09:47 to 10:25; to 10:43; to 10:48 |
+| Sampled episodes repaired, of 10; mean actions | 7; 5.7 | 7; 5.6 |
+| Cases forked; states; branches (all ran) | 5 of 5; 26; 166 | 5 of 5; 26; 162 |
+| Branches by who wrote the call: a forced tool with the policy's arguments; `finish` given whole; the beam | 109; 47; 10 | 104; 46; 12 |
+| States where the beam was refused (`no_call`) | 0 | 0 |
+| States with a beam candidate that ran; its rank | 10 of 26; rank 1, the runner-up, each time | 12 of 26; rank 1 each time |
+| Beam candidates: the policy's own tool with other arguments; another tool | 10; 0 | 12; 0 |
+| Beam candidates that are corrections; of them naming an object no other call at the state names | 4; 4 | 8; 8 |
+| Beam candidates the environment carried out; refused | 6; 4 | 6; 6 |
+| Beam candidates ending repaired; where the policy's own episode does not | 2; 1 | 4; 0 |
+| Rows the forks teach (better branches); from a beam candidate | 3 (`correct_parameters` 1, `finish` 2); 0 | 3 (`correct_topology` 2, `finish` 1); 0 |
+| Harmful branches; from a beam candidate | 21; 1 | 49; 1 |
+| Deterrence rows in the update, of the harmful branches; below the probability 0.05 | 0 of 21; 21 | 2 of 49; 47 |
+| Fork time: worker-seconds; a branch; a case (the longest) | 3,438; 20.7 s; 688 s (1,595 s) | 2,898; 17.9 s; 580 s (906 s) |
+| Update: optimizer steps; rows; seconds; KL by step | 1; 49; 761; 0.0 | 4; 49; 822; 0.0019, 0.0004, 0.0031, 0.0008 |
+| Forced prefixes canonical, of those checked; integrity checks | 109 of 109; passed, no warning | 104 of 104; passed, no warning |
+| Evaluation of the 8 development cases: solved (the starting adapter: 6); mean actions | 6; 5.75 | 6; 5.75 |
+| Card memory, peak by phase: rollout with forks; update; evaluation | 82,434 MiB; 39,261 MiB; 66,330 MiB | 77,734 MiB; 40,045 MiB; 66,490 MiB |
+
+- **Peak card memory: 82,434 MiB of the card's 97,887 MiB, with two workers, in the fork phase of iteration 0**
+  (19 of the 125 one-minute samples lie above 80,000 MiB, all in that phase; the second fork phase peaked at
+  77,734 MiB). The phases of the same job that decode no beam peak at 66,330 to 66,490 MiB (the baseline and the
+  two evaluations), and the training pass peaked at 67,250 MiB. So the beam adds about 16,000 MiB for two
+  workers, where section 11 guessed up to 20,000; 15,453 MiB stayed free on this card. Two workers with a beam
+  would not fit an 80 GB card (81,559 MiB), so the stage's rule of one worker below 90,000 MiB is needed.
+- **No beam was refused**: `no_call` is 0 at all 52 states, for the prompt's length and for the card's memory
+  alike (a prompt the card cannot hold is refused by the same route), and `prompt_limit` is 0 in the rollouts
+  and the evaluations.
+- **Beam candidates against states: 10 of 26 and 12 of 26.** The beam's first candidate never ran as a branch:
+  each time it repeated a call already at the state, as the policy's own call does. Its second, the runner-up,
+  ran at 22 of the 52 states. At the other 30 it added nothing: it parsed to a call already at the state (the
+  policy's own, a `finish`, or what a forced tool writes) or to no valid call. The fork files do not record
+  which.
+- **How often the runner-up names a new object**, by the policy's own call at the state, both iterations:
+
+| The policy's own call at the state | States | The runner-up ran as a branch | What it was | Carried out |
+| --- | --- | --- | --- | --- |
+| `correct_topology` | 7 | 6 | another breaker | 5 |
+| `correct_parameters` | 13 | 5 | another line | 3 |
+| `correct_measurements` | 5 | 1 | another meter | 1 |
+| `inspect` | 14 | 7 | the look at the breakers with a `flip` list added | 0: every list names things that are no breaker (`line 1`, `17`, `CB_17_9_14`) and is refused as an unknown object |
+| `undo` | 3 | 3 | `undo` without a version | 3 |
+| `finish` | 10 | 0 | | |
+
+  So the runner-up is the policy's own tool on another object at 12 of the 25 states where its own call is a
+  correction (breakers 6 of 7, lines 5 of 13, meters 1 of 5), and it is never another tool. All 12 name an
+  object that no other call at the state names; the environment carried out 9 and refused 3.
+- **What the 12 other objects did.** None repaired a case the policy's own episode leaves unrepaired, and none
+  became a row. In the four cases the own episode leaves unrepaired the runner-up's line ended level or worse
+  twice (-0.82 against -0.59, -0.81 against -0.79), was refused once, and ended better once without a repair
+  (-0.34 against -0.59). Three of those four cases are repaired by the forced call of another tool, the branch
+  the first arm's forks already make (`correct_parameters` on line 17, `correct_topology` on `CB_6_L613_B1` and
+  on `CB_12_B1_L1213`); the three are rows. Two runner-up breakers were harmful in cases the own episode repairs
+  (-0.39 against 0.97, -0.33 against 0.95); both lie below the probability 0.05, so neither is a deterrence row
+  (the two rows of the second update are forced calls, at 0.075 and 0.062).
+- **One case shows what the arm is after.** In `r0_93fbd70075f6` (`cb2_split`) the policy opens `CB_3_L32_B2`,
+  takes it back, and reaches the right breaker `CB_3_L34_B2` five actions later. The runner-up at that first
+  correction is `CB_3_L34_B2`, and its branch ends repaired with 0.95 against the own 0.90. It teaches no row:
+  the own episode repairs the case, and a gain of 0.05 is under `min_gain` 0.1.
+- **The one beam branch that repairs where the own episode does not** is `undo` without a version in
+  `r0_d1ddf2bb1e4c` (0.90 against -0.08). The row kept in that case is the forced `correct_parameters` on line
+  17 one state later, which reaches the same return: a state before a later branch that is as good teaches
+  nothing (`better_branches`).
+- **The rest of what section 5 lists.** The stage chose two workers (the card has over 90,000 MiB). A branch
+  took 20.7 and 17.9 s against the deterrence smoke's 17 to 18 s, a forked case 688 and 580 s; a beam call the
+  environment refuses ends its branch in 0.13 s, and one it carries out runs like any branch (22 and 38 s in
+  the two that were read); the seconds of the beam's own decoding are not written. The first update took one
+  step and the second four with the
+  optimizer carried. The KL is 0.0 in the first step, as it must be when the reference is the adapter the run
+  starts from (`kl_reference` names `c1_from_sft/iteration_002/adapter`), and 0.0004 to 0.0031 after it. The
+  three evaluations of the 8 development cases agree in every count, which is what two updates of 49 rows
+  leave on 8 greedy episodes; the smoke is not read for a score.
+- **What this says for `c2-accuracy 3`.** Nothing technical holds the run: the beam decodes at every state, the
+  memory fits with two workers on the 96 GB and 141 GB cards, and the updates and checks behave as in the
+  deterrence smoke. What ten forked cases cannot settle is whether the beam earns rows. It taught none of the
+  six; the runner-up never changes the tool; at a look it is a malformed look; and a right runner-up in a case
+  the policy repairs anyway stays under `min_gain`. The run forks 32 cases an iteration, about 165 states at the
+  smoke's 5.2 a case and about 40 other objects at its 12 in 52, so its first iteration counts what the smoke
+  cannot. **`c2-accuracy 3` is not submitted: it waits for the user.**
+
+**The first arm and the control from 08:24 to 10:57 UTC on 2026-12-03** (the watch's record and the runs' files;
+nothing written there).
+
+- **The smoke and the control's first link (job 25507721) got a card at 08:43 UTC** (08:43:17 on gr104 and
+  08:43:40 on gr105), 23 and 22 minutes after their submission; the pass's parts had waited 2.5 to 6 hours.
+- **The first arm closed its ninth update** (8 steps on 1,318 rows, the integrity checks passed) and began its
+  evaluation after 65 steps at 09:51:01 UTC. Three more preemptions since 08:24 UTC (08:40:26, 10:19:17 and
+  10:55:50 UTC; 35 for the run), the second after 1 h 36 min on gr103. The evaluation keeps its episodes: 72 of
+  the 300 cases at 10:19 UTC and 161 at 10:56 UTC, after 31 minutes on an H100 (gh001). About 40 minutes of
+  work on a card are left.
+- **The control** closed the rollout of its fourth iteration with 94 of 96 on the line to watch (90, 86 and 94
+  before it) and is in the fourth of the eight steps of its update of 425 rows at 10:56 UTC, in its first stint
+  (2.1 card-hours by 10:48 UTC, no preemption since its start).
+
 ## 11. The accuracy arm (drafted 2026-12-02, deployed 2026-12-02 at 23:18 UTC)
 
 **Why.** The user's aim since 2026-12-02 is accuracy ("We aim at improving the accuracy right now"), and asked for
@@ -3124,7 +3246,9 @@ an evaluated episode is one greedy pass as before.
 one-minute samples on 2026-12-02). A beam of two holds a second copy of a prompt's cache while it decodes, about
 10 GB at the longest prompts, so two workers may reach 88 GB. The stage therefore runs this arm with two workers
 from 90,000 MiB of card memory (the 96 GB and 141 GB cards) and with one below it (the 80 GB cards). A beam that
-does not fit is refused at that state and counted (`no_call`); the job goes on.
+does not fit is refused at that state and counted (`no_call`); the job goes on. **Measured in the smoke on
+2026-12-03** (section 10): 82,434 MiB with two workers on a 97,887 MiB card, about 16,000 MiB over the phases
+without a beam, and no beam refused.
 
 **The user's go-ahead (2026-12-02, about 06:20 UTC).** I asked: "Should I deploy and start the training pass once
 both chains have ended, or do you want any of the five choices changed first?" The answer: "Yes, deploy". I read
@@ -3236,5 +3360,8 @@ What was done on it by 23:26 UTC (section 10 has the record):
   adopted (section 10).
 - **`accuracy-smoke` was submitted at 08:20:10 UTC** (job 25507702) and **`control 9` at 08:20:45 UTC** (six
   links, jobs 25507721 to 25507723 and 25507725 to 25507727), in the order the user set.
-- **Still to come, in this order**: the smoke's readout, reported; nothing further. The first arm's waiting
-  links are cancelled when its evaluation after 65 steps has closed, whenever that falls in this order.
+- **The smoke completed at 10:47:59 UTC on 2026-12-03** and its readout went to the user (section 10): 82,434
+  MiB at the peak with two workers, no beam refused, a runner-up branch at 22 of 52 states, another object at
+  12 of the 25 states where the policy's own call is a correction, and no row from the beam in 10 forked cases.
+- **Still to come**: the user's word on `c2-accuracy 3`; nothing is submitted without it. The first arm's
+  waiting links are cancelled when its evaluation after 65 steps has closed.
