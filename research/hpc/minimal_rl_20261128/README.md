@@ -251,6 +251,14 @@ sample in 9 of those. Two of the 32 cases are forked. The control closed its six
 rows) and had evaluated 251 of the 300 cases when its job was preempted at 19:10 UTC, after 10 h 26 min on its
 card; it waits for one (section 10).
 
+**2026-12-03, 19:37 UTC: the control's evaluation after 41 steps is in: 207 of the 247 solvable cases, all
+declared resolved, the same count as after 17 steps.** Five cases are gained and five lost since then; against
+the supervised model's 198 it gains 18 and loses 9. Without forks the episodes stay short and end cleanly: 4.65
+actions (the first arm 5.38 and stage B 5.22 at the same point), 42 `undo` calls (126 and 91), no solved case
+handed off (3 and 2). And the cases only a truth-built sequence repairs stay where they were: 39 of 63 (the
+supervised model 37; the first arm 42, after 47 at 17 steps; stage B 45). The control goes on to its evaluation
+after 65 steps, and the accuracy arm is in the forks of its first rollout (section 10).
+
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -3342,6 +3350,59 @@ the user's request, "Check the job status."; nothing written on the cluster).
 - **The watches**: the one on the runs now ends at the control's evaluation after 41 steps, at the arm's first
   rollout summary (written when its forks close) or at the arm's first evaluation; the one on the status of
   every job is set again.
+
+**The control's evaluation after 41 steps (`control_noforks`, `iteration_005`; read 2026-12-03, 19:39 to 19:41
+UTC).** Job 25507721 got a card again at 19:24:14 UTC (gh114, an H200), 13 minutes after its preemption,
+evaluated the 49 cases that were left and wrote `evaluation.json` at 19:37:37 UTC; it is in the rollout of its
+seventh iteration since 19:38 UTC. Read with the session's read-only scripts (the evaluation beside its baseline
+and stage B's, the pairs case by case, the pairs on solved and declared, the union of every stored evaluation);
+nothing was written on the cluster.
+
+| Evaluation, greedy, 300 cases | Solved of the 247 solvable | Gained; lost against the supervised model | Solved and declared resolved | Solved, then handed off | Strict | Mean actions | `undo` calls | False resolved | Episodes with a damaged healthy object |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| The supervised model (the baseline) | 198 | | 198 | 0 | 198 | 4.45 | 27 | 72 | 27 |
+| Control after 17 steps (`iteration_002`) | 207 | 15; 6 | 207 | 0 | 206 | 4.41 | 26 | 63 | 23 |
+| **Control after 41 steps (`iteration_005`)** | **207** | **18; 9** | **207** | **0** | 206 | 4.65 | 42 | 62 | 26 |
+| First arm after 17 steps | 215 | 24; 7 | 215 | 0 | 211 | 4.97 | 75 | 53 | 23 |
+| First arm after 41 steps | 208 | 21; 11 | 205 | 3 | 202 | 5.38 | 126 | 50 | 34 |
+| Stage B after 41 steps | 213 | 24; 9 | 211 | 2 | 211 | 5.22 | 91 | 51 | 23 |
+
+- **The count stays at 207.** From 17 to 41 steps 5 cases are gained and 5 lost, and 206 of the 247 episodes
+  make the same calls; against the supervised model the 18 gained and 9 lost give p 0.12. Against the first arm
+  after 41 steps: 13 gained and 14 lost; against stage B after 41 steps: 11 gained and 17 lost (p 0.34); against
+  the first arm after 17 steps: 8 gained and 16 lost (p 0.15). One pass does not tell these apart.
+- **How the solved cases end does not move either.** All 207 are declared resolved at both points and none is
+  handed off. The `undo` calls go from 26 to 42 (the first arm: 75 to 126), the mean actions from 4.41 to 4.65
+  (4.97 to 5.38); no episode has 12 or more actions (7 in the first arm after 41 steps) and none runs out of
+  its budget. Two episodes end with every error repaired and a healthy object damaged (1 after 17 steps; 7 in
+  the first arm after 41).
+- **The cases only a truth-built sequence repairs stay near the supervised model's count**: 39 of 63 (38 after
+  17 steps; the supervised model 37), where the first arm reads 47 and 42 and stage B 44 and 45 at the two
+  points. Of the 184 cases the rule expert solves: 168 (the first arm 166, stage B 168; the supervised model
+  161).
+- **By class, of the solvable cases** (the supervised model, then this adapter): the two-breaker classes 15 to
+  26 of 35 (`cb2_dangling` 6 to 11 of 14, `cb2_mixed` 4 to 6 of 11, `cb2_split` 5 to 9 of 10; 22 after 17
+  steps); the single-error classes 34 to 32 of 35 (`control_meter` 11 to 9 of 12); `rx_cb_distant` 26 to 24 of
+  30; `rx_cb_meter` 25 to 23 of 29; `meter_on_rx` 13 to 15 of 16; `meter_rx2` 15 to 16 of 20.
+- **What the 5 gained and the 5 lost are (17 against 41 steps).** Four of the gained are two-breaker cases now
+  solved by a second look at the breakers and the second breaker (`inspect`, `correct_topology`, `inspect`,
+  `correct_topology`, `finish` in three of them), where the episode after 17 steps fitted a line after the first
+  breaker and stopped. Of the lost, two are single-meter cases in which an `undo` now follows the first meter
+  correction and the episode ends with an error left or a healthy object damaged, and one makes the same tools'
+  calls and ends declared unresolved.
+- **The union of the stored evaluations** (18 with this one) stays at 236 of the 247 solvable cases solved by
+  at least one adapter and 11 by none: this adapter adds no case.
+- **What it says.** Without forks 24 further steps add no solved case and bring little of what the forked runs
+  showed at this point: no solved case is handed off, and the `undo` calls stand at 42 where the first arm had
+  75 after 17 steps and 126 after 41, though two of the five lost cases are a meter correction taken back. They
+  also leave the cases beyond the rule expert where the supervised model had them, while the two-breaker
+  classes rise from sampled episodes alone (15, 22, 26 of 35). Both halves of the reading of 2026-12-02, with a
+  second point: the forks are what reaches the truth-only cases, and what brings the `undo` habit.
+- **Cost.** Iterations 3 to 5 of the control: rollouts of 1.1 to 1.4 hours, updates of 1.2 to 2.2 hours on 290
+  to 468 rows, and the evaluation 1.4 card-hours in two stints. Link 25507721 had 10.4 card-hours at its first
+  preemption (19:10 UTC).
+- **The watch on the runs** is set again: the control's evaluation after 65 steps (floor 80 of 96 on its line
+  to watch), the arm's first rollout summary and the arm's first evaluation.
 
 ## 11. The accuracy arm (drafted 2026-12-02, deployed 2026-12-02 at 23:18 UTC, submitted 2026-12-03 at 15:37 UTC)
 
