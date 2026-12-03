@@ -220,6 +220,16 @@ policy reaches it: 0.05 of return, under `min_gain`. The first arm is in its eva
 the 300 cases at 10:56 UTC, 35 preemptions), and the control is in its fourth update. `c2-accuracy 3` waits
 for the user (section 10).
 
+**2026-12-03, 11:55 UTC: the first arm's evaluation after 65 steps is in, and its run is complete: 211 of the
+247 solvable cases, 189 of them declared resolved.** Against the supervised model's 198 it gains 27 cases and
+loses 14. The run's three evaluations stand at 215, 208 and 211 after 17, 41 and 65 steps, which one pass does
+not tell apart; what does move is how the solved cases end: 215, 205 and 189 are solved and declared resolved,
+22 solved cases are handed off after 65 steps (none after 17), the `undo` calls go from 75 to 126 to 200 and
+the mean actions from 4.97 to 5.38 to 5.99. Stage B at the same point: 208 solved, 181 declared, 6.45 actions.
+So the adapter after 17 steps stays the best evaluated one, and the accuracy arm's start stands. The run took
+about 72 card-hours through 35 preemptions. Its next link left at once, and the six links still waiting were
+cancelled at 11:59 UTC on the user's standing word (section 10).
+
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -390,6 +400,7 @@ Estimates from the card time stages A and B took (GPU samples of their jobs), ex
 | The accuracy arm (section 11): the training pass of the first arm's adapter, its smoke, and three iterations with three evaluations | about 41 to 47: the pass 8 (stage B's adapter took 8.1), the smoke about 3, and about 10 to 12 an iteration (sampling 2, forks of every case with a beam about 4.4, an update of 600 to 800 rows about 3, an evaluation 1.6) |
 | The training pass of the first arm's adapter (2,093 cases), measured (jobs 25469466 to 25469470, 2026-12-03) | 10.4 on four RTX PRO 6000 Blackwell cards with two workers each, two of the parts in two stints: 17.8 s of card time a case (stage B's adapter on H200s: 13.9 s) |
 | The accuracy arm's smoke, measured (job 25507702, 2026-12-03) | 2.1 in one stint on an RTX PRO 6000 Blackwell (the estimate was about 3): the two rollouts with forks 0.59 and 0.64, the two updates 0.25 and 0.30, the three evaluations of 8 cases 0.09 each; 20.7 and 17.9 s a branch |
+| `c1_from_sft`, measured: nine iterations with three evaluations (2026-11-30 to 2026-12-03) | about 72 through 35 preemptions, on three links of which two ended at their 12-hour limit (the estimate was 55 to 75); the last update, 8 steps on 1,318 rows, and the last evaluation, 1.9 in three stints, fell in a night of half-hour stints |
 
 The workplan counts the skip of cases no branch can beat as about 60% of the fork time. On stage B's stored fork
 records the states that skip covers took 28% to 63% of the branch time, by iteration (measured 2026-11-28).
@@ -3166,6 +3177,65 @@ nothing written there).
   before it) and is in the fourth of the eight steps of its update of 425 rows at 10:56 UTC, in its first stint
   (2.1 card-hours by 10:48 UTC, no preemption since its start).
 
+**The first arm's evaluation after 65 steps (`c1_from_sft`, `iteration_008`; read 2026-12-03, 11:59 to 12:01
+UTC).** The ninth update closed at 09:50 UTC (8 steps on 1,318 rows), the 300 development cases were evaluated
+from 09:52 to 11:54 UTC across two preemptions, and `evaluation.json` was written at 11:55:12 UTC. The manifest
+is at iteration 9, so the run is complete. Read with the session's read-only scripts (the evaluation beside its
+baseline and stage B's, the pairs case by case, the pairs on solved and declared, the union of every stored
+evaluation); nothing was written on the cluster but the cancellation below.
+
+| Evaluation, greedy, 300 cases | Solved of the 247 solvable | Gained; lost against the supervised model | Solved and declared resolved | Solved, then handed off | Strict | Mean actions | `undo` calls | False resolved | Episodes with a damaged healthy object |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| The supervised model (the baseline) | 198 | | 198 | 0 | 198 | 4.45 | 27 | 72 | 27 |
+| First arm after 17 steps (`iteration_002`) | 215 | 24; 7 | 215 | 0 | 211 | 4.97 | 75 | 53 | 23 |
+| First arm after 41 steps (`iteration_005`) | 208 | 21; 11 | 205 | 3 | 202 | 5.38 | 126 | 50 | 34 |
+| **First arm after 65 steps (`iteration_008`)** | **211** | **27; 14** | **189** | **22** | 202 | 5.99 | 200 | 41 | 31 |
+| Stage B after 41 steps | 213 | 24; 9 | 211 | 2 | 211 | 5.22 | 91 | 51 | 23 |
+| Stage B after 65 steps | 208 | 24; 14 | 181 | 27 | 206 | 6.45 | 307 | 30 | 16 |
+
+- **The count does not move: 215, 208 and 211 after 17, 41 and 65 steps.** From 17 to 65 steps 13 cases are
+  gained and 17 lost (sign test p 0.58), from 41 to 65 steps 13 gained and 10 lost (p 0.68); against the
+  supervised model the 27 gained and 14 lost give p 0.06. One pass does not rank adapters fewer than about ten
+  cases apart.
+- **How the solved cases end does move.** Solved and declared resolved: 215, 205, 189 (17 against 65 steps: 36
+  only the first, 10 only the second, p 0.0002). After 65 steps 22 solved cases end handed off, every one with an
+  `undo`, in 7.27 actions on average; there were none after 17 steps and 3 after 41. The `undo` calls go from 75
+  to 126 to 200, the episodes with one from 72 to 109 to 150, the mean actions from 4.97 to 5.38 to 5.99, and the
+  episodes of 12 or more actions from 3 to 7 to 18. Seven episodes end with every error repaired and a healthy
+  object damaged (1 after 17 steps, 7 after 41).
+- **What the 17 lost and the 13 gained are (17 against 65 steps).** Of the 17 lost, 11 make the solved episode's
+  calls and go on, usually with an `undo` and another correction, and 6 part from it after two or three shared
+  calls; they end declared unresolved 11 times, false resolved 4 and out of budget 2, and 6 of them have every
+  error repaired with a healthy object damaged. Of the 13 gained, three were the loops of one `correct_topology`
+  call to the end of the budget (`r0_566f34094a8a`, `r0_c83a69b4802b`, `r0_c19207e4273d`), solved now in four
+  to five calls and a `finish`; by class the gains are `cb2_mixed` 4, `rx_cb_meter` 3, `rx2_distant` 2 and
+  four single ones.
+- **By class, of the solvable cases** (the supervised model, then this adapter): the two-breaker classes 15 to
+  30 of 35 (`cb2_dangling` 6 to 12 of 14, `cb2_mixed` 4 to 10 of 11, `cb2_split` 5 to 8 of 10); the single-error
+  classes 34 to 30 of 35 (`control_meter` 11 to 8 of 12, `control_rx` 11 to 10 of 11); `rx_cb_same_line` 18 to
+  16 of 18; `meter_rx2` 15 to 18 of 20; `rx2_distant` 21 to 23 of 24. By reference: 165 of the 184 cases the
+  rule expert solves (161; 168 after 17 steps) and 46 of the 63 only a truth-built sequence repairs (37; 47).
+- **Against stage B at the same point**: 211 against 208 solved (17 gained, 14 lost, p 0.72), 189 against 181
+  declared, 5.99 against 6.45 actions, 200 against 307 `undo` calls, 5 against 20 episodes out of budget. The
+  same drift with a milder slope: in both runs the adapter after 65 steps declares fewer solved cases resolved
+  than any earlier one, and neither is above its run's best in the count (215 and 213).
+- **The union of the stored evaluations** (17 now, with the control's and this one): 236 of the 247 solvable
+  cases are solved by at least one adapter and 11 by none (234 and 13 with the 15 of 2026-12-02). This adapter
+  is the only one that solves `r0_34bc891080a4` and `r0_d17f8671b359`.
+- **What it says.** The adapter after 17 steps (215, all declared resolved, 4.97 actions) stays the best one
+  evaluated, and it is where the accuracy arm starts. Forty-eight further steps of the same training repaired
+  more errors in all (541 of 643 against 520 for the supervised model) and solved two cases nothing else
+  solves, and paid for it in solved cases taken back or handed off: the reading of 2026-12-02 for the 41-step
+  adapter, with a second point.
+- **Cost.** About 72 card-hours for the nine iterations through 35 preemptions, on three links (jobs 25135796
+  to 25135798; the last had 33 starts and 42.2 card-hours). The evaluation took 1.9 card-hours in three stints.
+- **The spare links.** Job 25135799 started at 11:55:50 UTC and left after 38 seconds, the target being
+  reached. The six links still waiting (jobs 25135800 to 25135805) were cancelled at 11:59:46 UTC with the
+  session's script, which first read the manifest (iteration 9) and the evaluation (300 cases, 211 solved):
+  the user's word of 14:35 UTC on 2026-12-02 for a run that has reached its target. Nothing of
+  `mrc-c1_from_sft` is in the queue. The control runs on (job 25507721, in its fourth update; five links wait
+  behind it), and its waiter is set again for its evaluation after 41 steps.
+
 ## 11. The accuracy arm (drafted 2026-12-02, deployed 2026-12-02 at 23:18 UTC)
 
 **Why.** The user's aim since 2026-12-02 is accuracy ("We aim at improving the accuracy right now"), and asked for
@@ -3225,7 +3295,8 @@ the cases gained and lost, and solved and declared resolved. Beside them the gua
 and then handed off, repaired at some state and then undone, every error repaired with a healthy object damaged
 (1 in the starting adapter; 12 in the first arm's own adapter 24 steps on). Also `undo` calls (75), mean actions
 (4.97), and of each rollout how many beam candidates ran and how many taught a row. The first arm's own run from
-this adapter is the comparison: 208 solved, 205 declared, 5.38 actions after 24 further steps. One pass does not
+this adapter is the comparison: 208 solved, 205 declared, 5.38 actions after 24 further steps, and 211 solved,
+189 declared, 5.99 actions after 48 (read 2026-12-03, section 10). One pass does not
 rank adapters fewer than about ten cases apart, so three evaluations a few cases apart say nothing by themselves.
 
 **The choices the draft makes, each one line of the config.**
@@ -3363,5 +3434,7 @@ What was done on it by 23:26 UTC (section 10 has the record):
 - **The smoke completed at 10:47:59 UTC on 2026-12-03** and its readout went to the user (section 10): 82,434
   MiB at the peak with two workers, no beam refused, a runner-up branch at 22 of 52 states, another object at
   12 of the 25 states where the policy's own call is a correction, and no row from the beam in 10 forked cases.
-- **Still to come**: the user's word on `c2-accuracy 3`; nothing is submitted without it. The first arm's
-  waiting links are cancelled when its evaluation after 65 steps has closed.
+- **The first arm's evaluation after 65 steps closed at 11:55 UTC on 2026-12-03** (211 of 247, 189 declared
+  resolved; section 10), and its six waiting links were cancelled at 11:59 UTC. The adapter after 17 steps
+  stays the best evaluated one, so the arm's start stands.
+- **Still to come**: the user's word on `c2-accuracy 3`; nothing is submitted without it.
