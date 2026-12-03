@@ -175,6 +175,18 @@ the deploy. `submit_cell.sh train-pass-c1` then queued four parts (jobs 25469466
 sequence repairs, whose unrepaired cases become the pool the accuracy arm draws from. Stage B's pass of this size
 took 8.1 card-hours, and two hours on the clock without a preemption (section 10).
 
+**2026-12-03, 04:17 UTC: the first arm runs on under the new source, one of the training pass's four parts has a
+card, and a watch on every job's status runs in the session (the user asked for it).** The first arm's job
+25135798 got a card at 00:04 UTC, two hours after its preemption, and has started five times under da9e404; its
+log names the commit at each start. The ninth update went on from the 64 rows saved under the old source: its
+first three steps of eight closed before the preemptions of 00:37, 02:36 and 03:15 UTC, and the fourth holds 64
+rows, 525 of the 1,318 in all. No traceback and no integrity stop; four more preemptions (26 for the run, about
+65.5 card-hours). About 6.5 to 7 card-hours of work are left, so its evaluation after 65 steps closes about
+11:00 UTC at the earliest and around 17:00 UTC at the night's pace, in which a little over half of the clock
+turned into work. Of the training pass, part 25469466 started at 01:59:54 UTC, 2 h 34 min after its submission,
+and had written 396 episodes by 03:51 UTC; the other three parts and the closing job have waited 4 h 50 min
+(reason `Priority`). Section 10 has the read and the watch.
+
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -2868,6 +2880,38 @@ in the two). The source moved from 64c23b8 to da9e404 at 23:18 UTC by a bundle o
 - **The submission went through a wrapper of the session** that takes `train-pass-c1`, `accuracy-smoke` and
   `control 9` and refuses every other command, `c2-accuracy` among them.
 
+**Read 2026-12-03, 04:07 to 04:18 UTC (nothing written there), and a watch on every job's status set up on the
+user's word** ("Could you set up a watcher for the job status?"):
+
+- **The first arm resumed under the new source without a fault.** Job 25135798 got a card at 00:04:30 UTC, 2 h
+  03 min after its preemption, and has started five times since the deploy (00:04, 01:13, 02:04, 02:44 and 03:46
+  UTC, after waits of 2 h 03 min, 36, 6, 8 and 30 minutes). Each of the five starts logs `source da9e404...`,
+  the 19 before them in this link's log `source 64c23b8...`. The ninth update went on from the 64 rows saved
+  under the old source: step 1 (162 rows), step 2 (138) and step 3 (161) closed before the preemptions of 00:37,
+  02:36 and 03:15 UTC, and at 04:17 UTC step 4 of 8 holds 64 rows, 525 of the 1,318 in all. No traceback, no
+  integrity stop, manifest at iteration 8, phase update. Four preemptions since the deploy, after 31 to 45
+  minutes each: 26 for the run and about 65.5 card-hours.
+- **What is left of the first arm**: 793 rows of the update and the evaluation, about 6.5 to 7 card-hours. Since
+  00:04 UTC a little over half of the clock turned into work (397 rows in 3 h 11 min, against 15 seconds a row
+  in the eighth update), so the evaluation after 65 steps closes about 11:00 UTC at the earliest and around
+  17:00 UTC if the night's pace holds.
+- **One part of the training pass runs.** Part 25469466 got a card at 01:59:54 UTC (gr106, partition `rtx6000`),
+  2 h 34 min after the submission, and runs since without a preemption: 46, 186, 304 and 396 episode files at
+  02:12, 02:46, 03:18 and 03:51 UTC, of its quarter of the 2,093 cases (shards 0 and 1 of 8). Parts 25469467 to
+  25469469 and the closing job have waited 4 h 50 min at 04:16 UTC (reason `Priority`). The scheduler's guess
+  for their start, when it gives one, moved from 04:55 to 05:10 UTC within ten minutes.
+- **The watch on the jobs' status** (a third tool of the session, read-only, one read every five minutes): the
+  queue and the accounting rows of every job of the user, one row a stint, with the cluster's times in UTC. It
+  writes each job's status and the changes of the last 24 hours to a file of the session, and it ends, which
+  brings a report in the conversation, at a job's first start, a job's end (completed, failed, cancelled, time
+  limit, out of memory), a job that left the queue for good, and a job held or with a dependency that cannot be
+  met. A preemption and a restart after one are written down and not reported one by one, as the first arm's
+  job alone has had 23 of each on this link. It is set again after every report, and what it has seen is kept
+  in a file, so nothing is reported twice or missed in between. It was checked on the read of 04:07 UTC and on
+  changes made to that read by hand: a first start, a preemption, a restart, an end, a cancellation while
+  waiting, a dependency that cannot be met, a new job, a job gone while the accounting lags, and a read on
+  which the accounting does not answer.
+
 ## 11. The accuracy arm (drafted 2026-12-02, deployed 2026-12-02 at 23:18 UTC)
 
 **Why.** The user's aim since 2026-12-02 is accuracy ("We aim at improving the accuracy right now"), and asked for
@@ -3053,6 +3097,8 @@ What was done on it by 23:26 UTC (section 10 has the record):
 - **The deploy went out from 23:14 to 23:24 UTC** with `DEPLOY_BESIDE=c1_from_sft` and the two files named. The
   source moved at 23:18 UTC while the first arm's job waited for a card, so the risk above did not arise.
 - **`train-pass-c1` was submitted at 23:25:39 UTC**: parts 25469466 to 25469469 and the closing job 25469470.
+- **By 04:17 UTC on 2026-12-03** one part of the pass ran (since 01:59:54 UTC) and three waited for a card; the
+  first arm had started five times under da9e404 and its update had gone on without a fault (section 10).
 - **Still to come, in this order**: the pass closes; `accuracy-smoke`; `control 9` once the smoke is queued; the
   smoke's readout, reported; nothing further. The first arm's waiting links are cancelled when its evaluation
   after 65 steps has closed, whenever that falls in this order.
