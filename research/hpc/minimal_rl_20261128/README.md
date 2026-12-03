@@ -30,8 +30,9 @@ the 2,093 training cases (the supervised model 1,591, stage B's adapter 1,747) a
 UTC: no beam refused, 82,434 MiB at the peak with two workers, the runner-up another object at 12 of the 25
 states where the policy's own call is a correction, and no row taught by the beam in 10 forked cases.
 `control 9` was submitted right after the smoke (`mrc-control_noforks`, jobs 25507721 to 25507723 and 25507725
-to 25507727, from iteration 3 to 9) and runs. `c2-accuracy 3` is not submitted: it waits for the user**
-(section 10).
+to 25507727, from iteration 3 to 9) and runs. The arm's run, `c2-accuracy 3`, was SUBMITTED on 2026-12-03 at
+15:37 UTC on the user's word ("Yes, submit it"): `mrc-c2_accuracy`, jobs 25538557 to 25538561, three iterations
+with an evaluation after each** (section 10).
 
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
@@ -229,6 +230,16 @@ the mean actions from 4.97 to 5.38 to 5.99. Stage B at the same point: 208 solve
 So the adapter after 17 steps stays the best evaluated one, and the accuracy arm's start stands. The run took
 about 72 card-hours through 35 preemptions. Its next link left at once, and the six links still waiting were
 cancelled at 11:59 UTC on the user's standing word (section 10).
+
+**2026-12-03, 15:37 UTC: the accuracy arm's run is submitted, on the user's word.** I had asked "should I
+submit `c2-accuracy 3` as drafted?"; the answer: "Yes, submit it". The chain is `mrc-c2_accuracy`, five links
+of 12 hours (jobs 25538557 to 25538561), for three iterations from the first arm's adapter after 17 steps,
+each with an evaluation of the 300 development cases; the first link waits for a card. Read before the call:
+the source on the cluster at da9e404 with no tracked file changed, no folder of the run, the config's leaves as
+drafted, the training pass (2,093 cases, 1,731 repaired) and the adopted baseline (215 of 247, 300 episodes)
+in place. The control is in the rollout of its sixth iteration (27 of 32 groups at 15:38 UTC; its fifth
+update passed its checks, and the rollout before it read 96 of 96 on the line to watch), with its evaluation
+after 41 steps next (section 10).
 
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
@@ -589,10 +600,15 @@ first arm"; section 11):
    before `c2-accuracy 3`, `control 9` follows once the training pass has finished and the smoke is queued, and
    the first arm's waiting links are cancelled when its evaluation has closed.
 
+Settled by the user on 2026-12-03, about 15:35 UTC ("Yes, submit it", in answer to "should I submit
+`c2-accuracy 3` as drafted?"; section 11):
+
+1. **The accuracy arm's run goes out as drafted** (`c2-accuracy 3`): three iterations from the first arm's
+   adapter after 17 steps, the draft's five choices as they are. Submitted at 15:37 UTC (section 10).
+
 Open, all the user's:
 
 1. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
-2. The accuracy arm's run (`c2-accuracy 3`), after the smoke's readout, and the five choices its draft makes.
 
 ## 10. Cluster record
 
@@ -3236,7 +3252,44 @@ evaluation); nothing was written on the cluster but the cancellation below.
   `mrc-c1_from_sft` is in the queue. The control runs on (job 25507721, in its fourth update; five links wait
   behind it), and its waiter is set again for its evaluation after 41 steps.
 
-## 11. The accuracy arm (drafted 2026-12-02, deployed 2026-12-02 at 23:18 UTC)
+**`c2-accuracy 3` is submitted (2026-12-03, 15:37 UTC; the user's word: "Yes, submit it").** The question put to
+the user at 11:10 and 12:10 UTC was "should I submit `c2-accuracy 3` as drafted?".
+
+- **Read before the call (15:37 UTC, read-only).** The source on the cluster is at da9e404 with no tracked file
+  changed; this branch's tip differs from it in this README alone. The run had no folder and no log. The
+  deployed config reads as drafted: start `c1_from_sft/iteration_002/adapter` (262,373,216 bytes of weights), no
+  other KL reference, seed 20261202, 8 samples a case, 16 unrepaired and 16 repaired cases an iteration from
+  `out/train_pass_c1_best` (2,093 cases, 1,731 repaired, 2,093 episode files), the baseline
+  `out/eval_dev300_c1_best` (215 of the 247 solvable, 300 episode files), an evaluation every iteration,
+  learning rate 1.5e-5, 8 steps a batch and 1 in the first, `forks.min_gain` 0.1, `state_beam_size` 2,
+  `tool_beam_size` 1, deterrence weight 0.5.
+- **The call** (15:37:33 to 15:38:11 UTC): the deployed `submit_cell.sh c2-accuracy 3`, through a script of the
+  session that takes this one command and stops if the source is not at da9e404 or the run has a folder. Its
+  record: `mrc-c2_accuracy from=0 target=3 links=25538557 25538558 25538559 25538560 25538561 source=da9e404
+  submitted_at=2026-12-03T15:37:34Z`. Five links of 12 hours, each after the one before (three iterations at 12
+  hours each, 11 hours counted a link, plus one spare); one card, 16 CPUs and 96 GB of host memory a link,
+  requeued after a preemption. The first link waits for a card (`Priority`), the four others for the link
+  before them.
+- **What it will cost.** About 10 to 12 card-hours an iteration, so about 30 to 36 for the three (section 6);
+  with the pass (10.4) and the smoke (2.1) the arm comes to about 43 to 49. A card of 90,000 MiB or more runs
+  two workers and a smaller one runs one (section 11), so the phases that run episodes take longer on an 80 GB
+  card.
+- **What is read, and when.** After the first rollout: the line to watch (episodes repaired of 128 on the 16
+  cases the starting adapter repairs; the watch's floor is 107, the share the first arm's 80 of 96 was), and of
+  the forks how many beam candidates ran, how many named another object and how many taught a row, which the
+  smoke's ten forked cases could not settle. After each evaluation: solved of 247 against the start's 215 with
+  the cases gained and lost, solved and declared resolved, and the guard counts of section 11. The first
+  update holds one optimizer step, so the first evaluation is of an adapter one step from the start.
+- **The control at 15:38 UTC**: its fifth update (8 steps on 290 rows) passed its checks, the rollout before it
+  read 96 of 96 on the line to watch (90, 86, 94 and 94 before), and the rollout of its sixth iteration has 27
+  of its 32 groups written. Its evaluation after 41 steps follows that iteration's update. Job 25507721 runs on
+  gr105 since 08:43 UTC without a preemption (6.9 card-hours).
+- **The watches**, both read-only, one read of the cluster every five minutes each: the watch on the runs now
+  covers the control (its evaluation after 41 steps, floor 80 of 96) and the arm (its first update and its
+  first evaluation, floor 107 of 128); the watch on the status of every job reports a first start, an end and
+  trouble. They end with the session.
+
+## 11. The accuracy arm (drafted 2026-12-02, deployed 2026-12-02 at 23:18 UTC, submitted 2026-12-03 at 15:37 UTC)
 
 **Why.** The user's aim since 2026-12-02 is accuracy ("We aim at improving the accuracy right now"), and asked for
 this draft ("Yes, draft it"). The read of the 32 cases the best adapter leaves unsolved (section 10) says what an
@@ -3437,4 +3490,8 @@ What was done on it by 23:26 UTC (section 10 has the record):
 - **The first arm's evaluation after 65 steps closed at 11:55 UTC on 2026-12-03** (211 of 247, 189 declared
   resolved; section 10), and its six waiting links were cancelled at 11:59 UTC. The adapter after 17 steps
   stays the best evaluated one, so the arm's start stands.
-- **Still to come**: the user's word on `c2-accuracy 3`; nothing is submitted without it.
+- **The user's word on the run came on 2026-12-03 at about 15:35 UTC: "Yes, submit it"**, in answer to "should
+  I submit `c2-accuracy 3` as drafted?". The chain was submitted at 15:37:34 UTC: `mrc-c2_accuracy`, jobs
+  25538557 to 25538561, three iterations with the draft's five choices as they are (section 10).
+- **Still to come**: the first rollout's line to watch and what the beam's candidates did in its forks, then
+  the three evaluations against the start's 215.
