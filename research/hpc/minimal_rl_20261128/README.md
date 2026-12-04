@@ -32,7 +32,9 @@ the policy's own call is a correction, and no row taught by the beam in 10 forke
 right after the smoke (`mrc-control_noforks`, jobs 25507721 to 25507723 and 25507725 to 25507727, from iteration 3
 to 9) and is COMPLETE since 2026-12-04, 09:07 UTC, at 216 of the 247 solvable cases after 65 steps. The arm's run,
 `c2-accuracy 3`, was SUBMITTED on 2026-12-03 at 15:37 UTC on the user's word ("Yes, submit it"): `mrc-c2_accuracy`,
-jobs 25538557 to 25538561, three iterations with an evaluation after each** (section 10).
+jobs 25538557 to 25538561, three iterations with an evaluation after each. `control 15` was SUBMITTED on 2026-12-04
+at 14:58 UTC on the user's word ("Yes, submit it"): the control goes on from iteration 9 to 15 (jobs 25665731,
+25665732 and 25665734 to 25665737), with evaluations after 89 and 113 steps** (section 10).
 
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
@@ -302,6 +304,17 @@ of 63 (39 after 41 steps; the first arm 47 after 17), and of the cases the rule 
 arm 168). The stored evaluations still solve 237 of the 247 between them. Job 25507721 completed at 09:07 UTC after
 23.0 card-hours; four spare links left at once and the one still waiting was cancelled at 09:11 UTC on the user's
 standing word. The accuracy arm is in its second update (section 10).
+
+**2026-12-04, 14:58 UTC: the control goes on to fifteen iterations, on the user's word.** The report of its
+evaluation after 65 steps closed with the question "Should I submit the control for six more iterations (about 23
+card-hours)?", and the user answered "Yes, submit it". `control 15` went out with the deployed script at 14:58:04
+UTC: six links of `mrc-control_noforks` from iteration 9 (jobs 25665731, 25665732 and 25665734 to 25665737; source
+da9e404), the first waiting for a card. The run goes on from its own manifest and adapter, the one that solves 216
+of the 247, with the same config and nothing redeployed: six more iterations and evaluations of `iteration_011` and
+`iteration_014`, after 89 and 113 optimizer steps. It is read for whether the count holds or rises past 216 with the
+episodes still clean, or turns down with more steps as the earlier run without forks did (stage A: 205, 198, 187).
+The accuracy arm runs beside it and is closing its evaluation after 9 steps (296 of the 300 cases at 15:00 UTC)
+(section 10).
 
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
@@ -682,6 +695,12 @@ Settled by the user on 2026-12-03, about 15:35 UTC ("Yes, submit it", in answer 
 1. **The accuracy arm's run goes out as drafted** (`c2-accuracy 3`): three iterations from the first arm's
    adapter after 17 steps, the draft's five choices as they are. Submitted at 15:37 UTC (section 10).
 
+Settled by the user on 2026-12-04, about 14:55 UTC ("Yes, submit it", in answer to "Should I submit the control for
+six more iterations (about 23 card-hours)?"; section 10):
+
+1. **The control goes on to fifteen iterations** (`control 15`): six more from its manifest at iteration 9, with
+   evaluations after 89 and 113 optimizer steps. Submitted at 14:58 UTC (section 10).
+
 Open, all the user's:
 
 1. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
@@ -696,12 +715,11 @@ Open, all the user's:
    that end repaired before a kept row (8 in the first forks, section 12), and not a runner-up call that repeats a
    call the forks had already run at the state (a forced tool in the policy's own decoding, an outcome of `finish`).
    Such a repeat is marked from this change on (`state_beam_rank`), so the next forks can be read both ways.
-4. What follows from the control's evaluation after 65 steps (section 10: 216 of 247 without forks, level with the
-   best forked adapters, with the cleanest episodes). Two things could be run, and neither is prepared or submitted:
-   the control past nine iterations (`control N` continues it from its manifest; six more iterations, with
-   evaluations after 89 and 113 steps, would cost about what its last link did, 23 card-hours), and a run with forks
-   or a beam from the control's adapter in place of the first arm's after 17 steps (that needs a training pass of
-   the adapter first).
+4. What else follows from the control's evaluation after 65 steps (section 10: 216 of 247 without forks, level with
+   the best forked adapters, with the cleanest episodes). Of the two things that could be run, the control past nine
+   iterations is settled and submitted (`control 15`, above). The other is open, and neither prepared nor submitted:
+   a run with forks or a beam from the control's adapter in place of the first arm's after 17 steps (that needs a
+   training pass of the adapter first).
 
 ## 10. Cluster record
 
@@ -3769,6 +3787,38 @@ evaluations. One thing was changed on the cluster: a waiting spare link of the c
   after 9 steps follows that update.
 - **The watch** is set again on the arm's second evaluation (floor 95 of 128 on its line to watch) and on the jobs'
   status.
+
+**`control 15` submitted 2026-12-04, 14:58 UTC, on the user's word.** The report of the control's evaluation after
+65 steps closed with the question "Should I submit the control for six more iterations (about 23 card-hours)?", and
+the user answered "Yes, submit it". The call went through the session's wrapper with the deployed `submit_cell.sh`,
+source da9e404; nothing was redeployed and no file of the run was changed.
+
+| Command | Submitted (UTC) | Jobs |
+| --- | --- | --- |
+| `submit_cell.sh control 15` | 14:58:04 | `mrc-control_noforks`: six links from iteration 9 to 15, jobs 25665731, 25665732, 25665734, 25665735, 25665736 and 25665737, each after the one before, 12 hours each |
+
+- **Before the call** the wrapper read, and would have stopped on any of them: the source at da9e404 with no tracked
+  file changed; the manifest at iteration 9, phase rollout; the evaluation of `iteration_008` written with its 300
+  cases (216 of the 247 solvable); nine iteration folders; the adapter of `iteration_008` (262,373,216 bytes); no
+  job of the run's name in the queue. It takes no command but `control 15`.
+- **What runs.** The control's config as it was (`rl_control_noforks.json`: no forks, eight optimizer steps an
+  update with the optimizer carried, learning rate 2e-5), from the run's own manifest and adapter. Six more
+  iterations, 9 to 14, with evaluations of `iteration_011` and `iteration_014`, after 89 and 113 optimizer steps. An
+  iteration draws 20 unrepaired and 12 repaired training cases from the same seeded order as before; the supervised
+  model's pass leaves 502 and 1,591 of them, so no case comes twice in fifteen iterations.
+- **The links.** Six, by the script's rule for six iterations at eight hours each (11 hours of each 12-hour link,
+  plus one spare). The request is the one `control 9` made: one card, 16 CPUs, 96 GB, 12 hours, requeued after a
+  preemption. The estimate is about 23 card-hours, what iterations 3 to 8 took with their two evaluations.
+- **What it is read for.** Whether the count holds or rises past 216 with the episodes still clean (solved cases
+  declared resolved, `undo` calls, actions), or turns down with more steps, as the earlier run without forks did
+  (stage A: 205, 198, 187) and as both forked runs did after their best point. One pass told 216 from 207 and not
+  from 215, so two more points on the same curve are what shows whether the rise is real. Each evaluation is read
+  case by case against the supervised model's 198, the control's own 216 and the other stored adapters.
+- **At 15:00 UTC** the first link waits for a card (reason: Resources) and the five others each for the link before
+  them. The accuracy arm runs beside it (job 25538558 on gr102, 7 h 43 min into its 12 hours): its second update
+  closed with eight steps on 861 rows and the integrity checks passed, and its evaluation after 9 steps holds 296 of
+  the 300 cases. The watch is set on the control's evaluation after 89 steps (floor 80 of 96 on its line to watch),
+  on the arm's second evaluation (floor 95 of 128) and on the jobs' status.
 
 ## 11. The accuracy arm (drafted 2026-12-02, deployed 2026-12-02 at 23:18 UTC, submitted 2026-12-03 at 15:37 UTC)
 
