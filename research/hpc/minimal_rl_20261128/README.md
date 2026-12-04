@@ -675,7 +675,9 @@ Open, all the user's:
    in a repair in six unrepaired cases and wrote the row in two; in the other four the row went to a later state
    that repairs as well (section 10). An option that also teaches the beam's candidate at the earlier state is
    drafted on the user's word (`forks.earlier_beam_rows`, section 12): off by default, not deployed, the running arm
-   not changed. Whether an arm uses it is not decided.
+   not changed. Whether an arm uses it is not decided: asked on 2026-12-04 whether to prepare one with the option
+   switched on (config, submit command and tests on this branch, nothing on the cluster), the user answered
+   "Not now", so none is prepared.
 3. Which other calls at an earlier state should be taught under that option. As drafted, none: not the forced calls
    that end repaired before a kept row (8 in the first forks, section 12), and not a runner-up call that repeats a
    call the forks had already run at the state (a forced tool in the policy's own decoding, an outcome of `finish`).
@@ -3985,4 +3987,6 @@ to true beside a state beam; the accuracy arm's config with that one line is the
 deploy of this branch, which changes two files every job of a running arm reads (`psse_env/minimal/forks.py` and
 `research/minimal_env/rl_train.py`), so it goes out when no run is queued or through the deploy's opt-in, after what
 a queued job reads of the change is listed. And a run. None of it is prepared: no config, no command of the cell and
-no cost.
+no cost. Asked on 2026-12-04 whether to prepare such an arm on this branch (nothing on the cluster), the user
+answered "Not now": the option stays as drafted, off by default, and the question is not put again unless the user
+raises it.
