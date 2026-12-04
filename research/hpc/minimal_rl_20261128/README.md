@@ -279,7 +279,7 @@ evaluations now solve 237 of the 247 between them (236 before) and leave 10 to n
 fork rows and 6 deterrence rows among them, and passed its checks. The arm is in its second rollout, with the
 evaluations after 9 and 17 steps to come; the control is in the update of its eighth iteration (section 10).
 
-**2026-12-04, 03:40 UTC: a row option for the beam's candidate at an earlier state is drafted, on the user's word
+**2026-12-04, 03:35 UTC: a row option for the beam's candidate at an earlier state is drafted, on the user's word
 ("Yes, draft it"): code and tests on this branch, off by default, nothing on the cluster.** With
 `forks.earlier_beam_rows`, a state the row rule leaves without a row also teaches the state beam's best candidate,
 when that candidate returns more than going on can still reach and more than the own episode by `min_gain`. The
