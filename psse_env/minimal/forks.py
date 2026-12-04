@@ -24,6 +24,18 @@ stopping at once costs fewer actions than the own failed episode.  The two lesso
 state is compared with the best of the own return and the branches kept at later states: before a later, better
 branch the own action is the right one, since it leads there.
 
+The beam's candidate at an earlier state (``earlier_beam_rows``; the accuracy arm's first forks, 2026-12-03).
+With a state beam the forks hold the call the policy ranks next at every state, often another object of its own
+tool.  Where that call repairs a case at the state the own episode went wrong, a forced call a state or two
+later usually repairs it too, and the comparison above gives the row to the later state: taking the better call
+first is worth the actions of the detour it saves and no more, which is less than ``min_gain``.  The forks then
+teach the way back and never the better call first.  With the option such a state teaches its best beam
+candidate as well, when that candidate returns more than going on can still reach, by however little, and more
+than the own episode by ``min_gain``; its weight is its excess over the own return.  The rows of the comparison
+above stay as they are.  Only the beam's candidates are read this way: they are the policy's own next calls,
+where a forced tool is the harness's choice, and the outcomes of ``finish`` judged against the own return are
+the contradiction described above.
+
 What it is not.  Nothing here says which states or tools matter: the forks are at every state and over every
 tool, and the truth enters only through the reward, as in every sampled episode.  A forced step is an
 intervention of the harness, not a choice of the policy: the steps after it are never training rows.  And the
@@ -124,6 +136,11 @@ class ForkSettings:
     #: Optional scalar return floor required of any kept branch (e.g., ``0.55`` in an efficiency arm so action-saving
     #: rows are kept only on high-return trajectories without reading hidden truth booleans).
     min_target_return: float | None = None
+    #: Also teach the state beam's best candidate at a state the comparison with what going on can still reach
+    #: leaves without a row, when it returns more than going on can still reach and more than the own episode by
+    #: ``min_gain``; its weight is its excess over the own return (``better_branches``).  Needs ``state_beam_size``
+    #: above 0 and no per-tool beam, whose candidates are forced tools under the same label.
+    earlier_beam_rows: bool = False
     #: Optional probability-gated deterrence weight on executed branches whose scalar return drops at least
     #: ``deterrence_harm_margin`` below ``own_return`` (when ``own_return >= deterrence_min_own_return``) and to which
     #: the policy itself assigns sequence probability ``>= deterrence_min_prob`` (0.0: off).
@@ -175,9 +192,12 @@ class ForkSettings:
             raise ValueError("forks.tool_beam_size must be a positive integer")
         if self.state_beam_size > 0 and self.own_tool_samples > 0:
             raise ValueError("use state_beam_size instead of legacy own_tool_samples")
-        for name in ("stop_on_refused_call", "ignore_noop_inspect", "skip_unbeatable_cases"):
+        for name in ("stop_on_refused_call", "ignore_noop_inspect", "skip_unbeatable_cases", "earlier_beam_rows"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"forks.{name} must be true or false")
+        if self.earlier_beam_rows and not (self.state_beam_size > 0 and self.tool_beam_size == 1):
+            raise ValueError("forks.earlier_beam_rows reads the state beam's candidates: it needs state_beam_size "
+                             "above 0 and tool_beam_size 1")
         cap = self.max_consecutive_refused_states
         if cap is not None and (isinstance(cap, bool) or not isinstance(cap, int) or cap < 0):
             raise ValueError("forks.max_consecutive_refused_states must be a nonnegative integer when set")
@@ -413,7 +433,8 @@ def run_branch(root: Mapping[str, Any], *, env: MinimalDiagnosisEnv, policy: Any
 
 
 def better_branches(
-    record: Mapping[str, Any], min_gain: float = 0.0, *, min_target_return: float | None = None
+    record: Mapping[str, Any], min_gain: float = 0.0, *, min_target_return: float | None = None,
+    earlier_beam_rows: bool = False,
 ) -> list[dict[str, Any]]:
     """Per state of the own episode, the branch to teach there, where there is one.
 
@@ -426,9 +447,18 @@ def better_branches(
     better branch teaches nothing, because the own action there leads to that branch.  ``margin`` is that excess
     and the weight of the state's training row; ``ahead`` is what it was measured against; ``gain`` is the
     excess over the own return.  With ``min_gain`` 0 the margins of a case add up to its best return less the own.
+
+    ``earlier_beam_rows`` adds rows and changes none of those.  A state left without a row then teaches its best
+    beam candidate (the same conditions; the earlier of two equal ones), when that candidate's return exceeds
+    what going on can still reach, by any amount, and the own return by more than ``min_gain``.  Here what going
+    on can still reach counts the rows of this kind at later states too, so every row of a case returns more than
+    every row after it.  Such a row carries ``earlier_beam``.  It is measured against the own return: ``ahead`` is
+    the own return, and ``margin``, its weight, is its ``gain``; ``reach`` is what going on could still reach.
+    The margins of a case then add up to more than its best return less the own.
     """
     own = float(record["own"]["return"])
     best: dict[int, dict[str, Any]] = {}
+    best_of_the_beam: dict[int, dict[str, Any]] = {}
     for position, branch in enumerate(record.get("branches") or []):
         if branch.get("status") != STATUS_RAN or not branch.get("executed") or branch.get("noop"):
             continue
@@ -436,24 +466,38 @@ def better_branches(
         if min_target_return is not None and branch_return < float(min_target_return) - _GAIN_TOLERANCE:
             continue
         state = int(branch["state"])
-        held = best.get(state)
-        if held is None or branch_return > held["return"] + _GAIN_TOLERANCE:
-            best[state] = {
-                "state": state, "branch": position, "tool": branch["tool"], "action": copy.deepcopy(branch["action"]),
-                "arguments": branch.get("arguments"), "return": branch_return,
-                "solved": bool(branch["solved"]), "actions": int(branch["actions"]),
-                **({"beam_rank": int(branch["beam_rank"])} if "beam_rank" in branch else {}),
-            }
+        tables = [best]
+        if earlier_beam_rows and branch.get("arguments") == ARGUMENTS_BEAM:
+            tables.append(best_of_the_beam)
+        for table in tables:
+            held = table.get(state)
+            if held is None or branch_return > held["return"] + _GAIN_TOLERANCE:
+                table[state] = {
+                    "state": state, "branch": position, "tool": branch["tool"], "action": copy.deepcopy(branch["action"]),
+                    "arguments": branch.get("arguments"), "return": branch_return,
+                    "solved": bool(branch["solved"]), "actions": int(branch["actions"]),
+                    **({"beam_rank": int(branch["beam_rank"])} if "beam_rank" in branch else {}),
+                }
     kept: list[dict[str, Any]] = []
-    ahead = own
+    ahead = own  # what the rows kept by the comparison make reachable from here on
+    reach = own  # the same with the beam's rows at earlier states counted
     for state in sorted(best, reverse=True):
         item = best[state]
         margin = item["return"] - ahead
-        if not margin > float(min_gain) + _GAIN_TOLERANCE:
+        if margin > float(min_gain) + _GAIN_TOLERANCE:
+            item.update({"gain": item["return"] - own, "margin": margin, "ahead": ahead})
+            kept.append(item)
+            # More than ``min_gain`` above ``ahead``, and no beam row since then is: it tops them all.
+            ahead = reach = item["return"]
             continue
-        item.update({"gain": item["return"] - own, "margin": margin, "ahead": ahead})
-        kept.append(item)
-        ahead = item["return"]
+        candidate = best_of_the_beam.get(state)
+        if candidate is None:
+            continue
+        gain = candidate["return"] - own
+        if gain > float(min_gain) + _GAIN_TOLERANCE and candidate["return"] > reach + _GAIN_TOLERANCE:
+            candidate.update({"gain": gain, "margin": gain, "ahead": own, "reach": reach, "earlier_beam": True})
+            kept.append(candidate)
+            reach = candidate["return"]
     return sorted(kept, key=lambda item: item["state"])
 
 
@@ -552,6 +596,8 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
         own_tool = own_action.get("tool") if isinstance(own_action, Mapping) else None
         tools = offered_tools(state["observation"])
         seen = {signature(own_action)}
+        first_branch_of_the_state = len(branches)
+        state_beam_ranks: dict[str, int] = {}  # every valid call the state beam proposed here, by its rank
         # Every other tool with a call the policy writes; ``finish`` with each of its outcomes as a whole call.
         # Tuple layout: (tool, arguments_kind, sample_idx, beam_rank, given_action, forced_generation_info).
         plan: list[tuple[str, str, int | None, int | None, dict[str, Any] | None, dict[str, Any] | None]] = []
@@ -586,6 +632,7 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
                     if cand_action.get("tool") not in tools:
                         continue
                     cand_tool = str(cand_action["tool"])
+                    state_beam_ranks.setdefault(signature(cand_action), beam_rank)
                 else:
                     if cand_action.get("tool") != beam_tool:
                         continue
@@ -642,6 +689,14 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
                     except ValueError:
                         branch["prefix_canonical"] = False
             branches.append(branch)
+        # A call the state beam proposed that another branch of the state had run already (a forced tool in the
+        # policy's own decoding, an outcome of ``finish``) is not run twice: that branch carries the beam's rank,
+        # so the record says which of its calls were the policy's own next ones.  Nothing reads the mark yet.
+        for branch in branches[first_branch_of_the_state:]:
+            if branch["status"] == STATUS_RAN and branch.get("arguments") != ARGUMENTS_BEAM:
+                rank = state_beam_ranks.get(signature(branch["action"]))
+                if rank is not None:
+                    branch["state_beam_rank"] = int(rank)
     score = own["score"]
     record: dict[str, Any] = {
         "contract": FORK_CONTRACT,
@@ -668,7 +723,8 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
     if skipped_unbeatable:
         record["skipped_unbeatable"] = True
     record["better"] = better_branches(
-        record, settings.min_gain, min_target_return=settings.min_target_return
+        record, settings.min_gain, min_target_return=settings.min_target_return,
+        earlier_beam_rows=settings.earlier_beam_rows,
     )
     kept_states = set(states_above_the_own_return(record))
     if float(settings.deterrence_weight) > 0.0:
@@ -784,6 +840,8 @@ def summarize(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             totals[f"branches_{branch['status']}"] += 1
             if branch.get("arguments") == ARGUMENTS_BEAM:
                 totals["branches_beam"] += 1
+            if "state_beam_rank" in branch:
+                totals["branches_the_state_beam_also_proposed"] += 1
             if branch["status"] == STATUS_RAN and not branch.get("executed"):
                 totals["forced_calls_the_environment_refused"] += 1
             if branch.get("noop"):
@@ -825,6 +883,10 @@ def summarize(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             margin_of_repairs += float(item["margin"]) if repairs else 0.0
             totals["better_branches_that_repair_an_unrepaired_case"] += int(repairs)
             totals["better_branches_at_the_last_state"] += int(item["state"] == int(record["states"]) - 1)
+            if item.get("arguments") == ARGUMENTS_BEAM:
+                totals["better_branches_from_the_beam"] += 1
+            if item.get("earlier_beam"):
+                totals["better_branches_from_the_beam_at_an_earlier_state"] += 1
         seconds += float((record.get("seconds") or {}).get("total") or 0.0)
 
     def spread(values: list[float]) -> dict[str, Any]:

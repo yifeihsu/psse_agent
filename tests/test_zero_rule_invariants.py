@@ -3,9 +3,10 @@
 Enforces the governing contract of ``docs/minimal_rl_accuracy_efficiency_workplan_20261128.md``:
 1. No ``CORRECTION_TOOLS`` or numerical estimator threshold gates in fork selection, RL rows/update, or RL driver.
 2. ``is_noop_inspect`` may check ``flip_chi_square is not None`` for column presence only, never numerical comparisons.
-3. Fork selection (``better_branches``, ``harmful_branches``, ``states_above_the_own_return``, ``min_target_return``)
-   depends strictly on scalar ``return`` and execution status—flipping hidden truth booleans (``solved``,
-   ``strict_solved``) never alters selected actions, margins, harms, or state sets.
+3. Fork selection (``better_branches`` with and without ``earlier_beam_rows``, ``harmful_branches``,
+   ``states_above_the_own_return``, ``min_target_return``) depends strictly on scalar ``return`` and execution
+   status—flipping hidden truth booleans (``solved``, ``strict_solved``) never alters selected actions, margins,
+   harms, or state sets.
 4. ``MinimalDiagnosisEnv.observation()`` and ``state_digest()`` remain strictly free of trainer-only and audit keys.
 """
 from __future__ import annotations
@@ -157,6 +158,50 @@ def test_fork_selection_and_deterrence_are_strictly_independent_of_hidden_solved
     assert harmful_branches(base_record, harm_margin=0.25, min_own_return=0.5) == harmful_branches(
         flipped, harm_margin=0.25, min_own_return=0.5
     )
+
+
+def test_beam_rows_at_earlier_states_are_strictly_independent_of_hidden_solved_booleans() -> None:
+    # ``earlier_beam_rows``: the beam's call at the third state, the forced call that repairs two states later and
+    # the honest declaration at the last one.  The row added for the beam's call reads returns and execution alone.
+    def branch(state: int, tool: str, arguments: dict, writer: str, value: float, solved: bool, **more: Any) -> dict[str, Any]:
+        return {
+            "state": state,
+            "tool": tool,
+            "status": STATUS_RAN,
+            "executed": True,
+            "noop": False,
+            "action": {"tool": tool, "arguments": arguments},
+            "arguments": writer,
+            "return": value,
+            "solved": solved,
+            "strict_solved": solved,
+            "actions": 4,
+            **more,
+        }
+
+    base_record: dict[str, Any] = {
+        "own": {"return": -0.56, "solved": False, "strict_solved": False, "actions": 6},
+        "branches": [
+            branch(2, "correct_parameters", {"line": 19}, "beam", 0.95, True, beam_rank=1),
+            branch(4, "correct_parameters", {"line": 19}, "own_decoding", 0.93, True),
+            branch(5, "finish", {"outcome": "unresolved"}, "given", -0.06, False),
+        ],
+    }
+    flipped = copy.deepcopy(base_record)
+    flipped["own"]["solved"] = not flipped["own"]["solved"]
+    flipped["own"]["strict_solved"] = not flipped["own"]["strict_solved"]
+    for item in flipped["branches"]:
+        item["solved"] = not item["solved"]
+        item["strict_solved"] = not item["strict_solved"]
+
+    strip = lambda items: [{k: v for k, v in item.items() if k not in ("solved", "strict_solved")} for item in items]
+    for floor in (None, 0.55):
+        for min_gain in (0.0, 0.02, 0.10):
+            chosen_base = better_branches(base_record, min_gain=min_gain, min_target_return=floor, earlier_beam_rows=True)
+            chosen_flip = better_branches(flipped, min_gain=min_gain, min_target_return=floor, earlier_beam_rows=True)
+            assert strip(chosen_base) == strip(chosen_flip)
+    added = [item for item in better_branches(base_record, min_gain=0.10, earlier_beam_rows=True) if item.get("earlier_beam")]
+    assert [(item["state"], item["arguments"]) for item in added] == [(2, "beam")]
 
 
 def test_minimal_env_observation_exposes_no_trainer_or_audit_fields() -> None:

@@ -269,6 +269,26 @@ that case, and the fit of line 11 in `r0_23e0833cd758`. In the other four cases 
 repairs the case as well, and the row rule gives the row to that state. With the beam the forks repair 12 of
 the 16 unrepaired cases, without it 11. The update, one optimizer step, runs since 22:06 UTC (section 10).
 
+**2026-12-04, 03:12 UTC: the accuracy arm's first evaluation, after one optimizer step, is in: 212 of the 247
+solvable cases, against the start's 215.** Two cases are gained and five lost (sign test p 0.45), so the count does
+not separate the adapter from its start; its calls are the start's in 221 of the 247 cases. It declares 211 of its
+212 solved cases resolved, where the start declares all 215. On the solvable cases the episodes declared resolved
+with an error left go from 13 to 16 and those with a damaged healthy object from 16 to 20; an episode takes 4.98
+actions (4.97). One of the two gained cases, `r0_e916c7abf277`, is solved by no earlier evaluation: the 19 stored
+evaluations now solve 237 of the 247 between them (236 before) and leave 10 to none. The step trained 717 rows, 26
+fork rows and 6 deterrence rows among them, and passed its checks. The arm is in its second rollout, with the
+evaluations after 9 and 17 steps to come; the control is in the update of its eighth iteration (section 10).
+
+**2026-12-04, 03:40 UTC: a row option for the beam's candidate at an earlier state is drafted, on the user's word
+("Yes, draft it"): code and tests on this branch, off by default, nothing on the cluster.** With
+`forks.earlier_beam_rows`, a state the row rule leaves without a row also teaches the state beam's best candidate,
+when that candidate returns more than going on can still reach and more than the own episode by `min_gain`. The
+row's weight is its gain over the own return, and the other rows stay as they are. On the arm's stored first forks
+it adds four rows, each a call that repairs the case at the state where the policy took another object (three) or
+another tool (one): 26 rows become 30, the beam's rows 2 become 6, and the rows' weight 18.58 becomes 23.77. A fifth
+candidate of that kind ends level with what going on reaches and is not taught. The running arm does not have the
+option; using it takes a config, a deploy and a run, each on the user's word (section 12).
+
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -551,6 +571,20 @@ groups (section 10).
   5. Both files named: it prints "8 job(s) of c1_from_sft stay queued or running: the source moves beside them",
      builds the bundle (121,027 bytes) and reaches the upload, where the stand-in ends it.
   6. A queue that gives no answer: it stops as before ("squeue gave no answer on torch").
+- Run on 2026-12-04 for the row option (`forks.earlier_beam_rows`, section 12): `psse_env/minimal/test_forks.py`,
+  `research/minimal_env/test_rl_train.py`, `tests/test_streamlined_v2_forks_and_driver.py`,
+  `tests/test_minimal_candidates_beam.py`, `tests/test_zero_rule_invariants.py`, this file and
+  `test_cell_20261128.py` (105 passed together); the two cells whose tests borrow the driver's stand-ins,
+  `minimal_rl_20261122` (18 passed) and `minimal_rl_20261116` (24 passed); `research/minimal_env/test_fork_probe.py`
+  (4 passed) and `research/minimal_env/test_adopt_evaluation.py` (5 passed). Six tests are new and two are extended.
+  On records patterned on the first forks: the added row beside the unchanged rows, with its weight, and each case
+  where none is added (a return level with or below what going on reaches, a gain within `min_gain`, a candidate the
+  environment refused or a look that changes nothing, a forced call, the option off). On the real environment with a
+  stand-in policy: the runner-up taught at the first state beside the forced repair after it, and a runner-up that
+  repeats a forced call, which is marked on that branch and not taught. Through the driver: a stored case whose
+  added row reaches the update with its gain as its weight, and the check of the settings. And the gate on what the
+  selection reads: the added rows are the same with every `solved` flag flipped. The repository's whole suite was
+  not run again.
 - The repository's suite at 1f4b299 (2026-11-29, without the cells' `test_cell.py`, which run one file at a
   time): 3,100 passed, 20 skipped, 547 subtests passed, 1 failed. The one is
   `tests/test_hif_operating_point_regulation.py`, the OpenDSS divergence under load, which passes alone. Before
@@ -637,10 +671,15 @@ Settled by the user on 2026-12-03, about 15:35 UTC ("Yes, submit it", in answer 
 Open, all the user's:
 
 1. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
-2. Where a fork row goes when a repairing call comes early. In the accuracy arm's first forks a beam candidate
-   ended in a repair in six unrepaired cases and wrote the row in two; in the other four the row went to a
-   later state that repairs as well (section 10). Whether a later arm should prefer the earlier state is not
-   decided, and the running arm is not changed.
+2. Where a fork row goes when a repairing call comes early. In the accuracy arm's first forks a beam candidate ended
+   in a repair in six unrepaired cases and wrote the row in two; in the other four the row went to a later state
+   that repairs as well (section 10). An option that also teaches the beam's candidate at the earlier state is
+   drafted on the user's word (`forks.earlier_beam_rows`, section 12): off by default, not deployed, the running arm
+   not changed. Whether an arm uses it is not decided.
+3. Which other calls at an earlier state should be taught under that option. As drafted, none: not the forced calls
+   that end repaired before a kept row (8 in the first forks, section 12), and not a runner-up call that repeats a
+   call the forks had already run at the state (a forced tool in the policy's own decoding, an outcome of `finish`).
+   Such a repeat is marked from this change on (`state_beam_rank`), so the next forks can be read both ways.
 
 ## 10. Cluster record
 
@@ -3526,6 +3565,81 @@ cluster.
 - **The watch on the runs** is set again for the arm's first evaluation and the control's after 65 steps, with
   the arm's floor on the line to watch at 95 of 128.
 
+**The accuracy arm's first evaluation, after one optimizer step: 212 of the 247 solvable cases, against the start's
+215 (`c2_accuracy`, `iteration_000`; read 2026-12-04, 03:12 to 03:20 UTC).** The watch on the runs ended at 03:11
+UTC on the arm's `evaluation.json`, written at 03:10:30 UTC. Read with the session's read-only scripts: the
+evaluation beside the run's baseline (the first arm's adapter after 17 steps) and stage B's, the two paired case by
+case, the update's report and the union of the stored evaluations. Nothing was written on the cluster.
+
+| | The start (`c1_from_sft`, `iteration_002`) | After one step (`c2_accuracy`, `iteration_000`) |
+| --- | --- | --- |
+| Solved, of the 247 solvable cases | 215 | 212 (gained 2, lost 5; sign test p 0.45) |
+| Solved in the strict reading | 211 | 209 |
+| Solved and declared resolved; solved and handed off | 215; 0 | 211; 1 |
+| Unsolved, of the 247: declared resolved; declared unresolved; out of actions | 13; 16; 3 | 16; 16; 3 |
+| Episodes with a damaged healthy object, of the 247 (of all 300) | 16 (23) | 20 (26) |
+| Every error repaired and a healthy object damaged, of all 300 | 1 | 2 |
+| Errors repaired, of the 643 (of the 517 in the solvable cases) | 538 (475) | 536 (475) |
+| Cases only a truth-built sequence repairs, of 63 | 47 | 45 |
+| Cases the rule expert solves, of 184 | 168 | 167 |
+| Mean actions over the 300 (over the solved episodes) | 4.97 (4.47) | 4.98 (4.50) |
+| Episodes with an `undo`, of the 300 (of the 247) | 72 (50) | 75 (53) |
+| Mean reward over the 300 | 0.545 | 0.527 |
+
+- **The count does not separate the adapter from its start.** 210 cases are solved by both, 2 are gained and 5 lost
+  (p 0.45). The calls are the same in 221 of the 247 cases, and in 198 of the 210 solved by both; in those 210 the
+  episode is longer in 8 and shorter in 3, with more `undo` calls in 5 and fewer in 1, and all are declared resolved
+  in both.
+- **Gained 2.** `r0_e916c7abf277` (`rx_cb_meter`; only a truth-built sequence repairs it): the start fits two lines
+  first and hands off after seven calls with 1 of 3 errors repaired; now `inspect`, `correct_topology`,
+  `correct_parameters`, `correct_measurements`, `finish`: all 3 repaired, declared resolved. No earlier evaluation
+  solves this case. `r0_02d0e946f124` (`rx2_distant`; the rule expert solves it, and 14 of the 18 earlier
+  evaluations): the start takes a breaker first and leaves 0 of 2 repaired with four healthy objects damaged; now
+  four line fits with one `undo` between them, both errors repaired and nothing damaged, but declared unresolved:
+  the one solved case handed off.
+- **Lost 5**, three declared unresolved and two declared resolved, four of them with a healthy object damaged.
+  `r0_37d75bce0a1b` (`cb2_split`; truth only): after the first breaker it takes a second breaker without the look
+  between, and goes on for 11 calls with two `undo`, 1 of 2 repaired. `r0_8bb7615c144d` (`rx_cb_distant`; expert):
+  the start's six calls and then one more breaker call before `finish`; 1 of 2 repaired at the end.
+  `r0_a73e92f976d4` (`rx_cb_meter`; truth only): after the same three calls it looks again and hands off, where the
+  start corrected the meter; 1 of 3 repaired at the end. `r0_e11f8bc262e2` (`control_meter`; expert): after
+  `inspect`, `correct_measurements`, `undo` it fits a line before it corrects the meter again; the error is
+  repaired, a healthy object is damaged and the case is declared resolved. `r0_fad53590c254` (`cb2_mixed`; truth
+  only): after the first breaker it fits a line, where the start looked again and took the second breaker; 1 of 2
+  repaired, declared resolved.
+- **By class**, against the start: `rx2_distant` 22 (21); `cb2_mixed` 5 (6), `cb2_split` 8 (9), `control_meter` 9
+  (10), `rx_cb_distant` 28 (29); the other nine classes the same. Against stage B's best adapter (213 after 41
+  steps): gained 7, lost 8.
+- **The update behind it, one optimizer step** (report written at 01:37:42 UTC): 717 rows, each once: 680 policy
+  rows, 5 preservation rows and 32 supervised rows, which are the 26 fork rows (weights 0.11 to 1.56, 18.58 in all,
+  14.32 of it in the 13 rows whose branch repairs) and 6 deterrence rows (of the 151 harmful branches; 145 lie under
+  the probability floor of 0.05). 31 of the 32 groups carry an advantage; 713 shared steps are merged. Gradient norm
+  3.44 before the bound of 1.0, 14 of the 717 rows at the row bound; policy loss 0.054, supervised loss 0.167, KL 0
+  against the start adapter. Against the sampler's record the mean absolute log ratio is 0.0038 (limit 0.2), with
+  117 of 21,208 tokens beyond the clip range and none taken out by the dual clip. The integrity checks are applied
+  and pass. 12,118 s (3 h 22 min) on the 96 GB card.
+- **The clock.** Update 22:06:11 to 01:37:42 UTC, evaluation 01:38:12 to 03:10:30 UTC (1 h 32 min for the 300
+  cases), second rollout since 03:10:56 UTC. Link 25538557 runs on gr102 since 18:34:35 UTC without a preemption;
+  its 12 hours end at about 06:34 UTC, in the second rollout, where the next link takes over. About 9.9 card-hours
+  by 03:20 UTC.
+- **The union of the stored evaluations**, now 19 (18 RL adapters and the supervised model): 237 of the 247 solvable
+  cases are solved by at least one (236 before this one), 235 are declared resolved by at least one, 132 are solved
+  by every one and 10 by none. Of those 10 the rule expert solves 2; by class `rx2_adjacent` 3, `meter_rx2` 2,
+  `rx_cb_shared_bus` 2, `cb2_dangling` 1, `cb2_split` 1, `rx2_distant` 1.
+- **What it says.** One step from the best evaluated adapter changes the calls in 26 of the 247 cases and moves
+  seven across, two in and five out: a difference of three on seven is no signal (p 0.45). The guard counts move a
+  little the wrong way: 211 solved and declared against 215, 16 declared resolved with an error left against 13, 20
+  episodes with damage against 16. As the read of the forks said, this update differs from one without the beam by 2
+  of its 26 fork rows, so this evaluation says little about the beam. The evaluations after 9 and 17 steps are the
+  ones to read against the 215.
+- **The control at 03:20 UTC.** Its eighth rollout (23:58 to 01:01 UTC) reads 172 of 256 sampled episodes repaired,
+  88 of 96 on the line to watch, 84 of 160 on the other 20 cases and 5.23 actions an episode. The eighth update (426
+  rows) began at 01:01 UTC, was cut by preemptions at 01:46 and 02:46 UTC and was in the sixth of its eight steps at
+  03:12 UTC. The link is in its seventh stint, on gh103 since 03:03 UTC, with 17.3 card-hours used. One iteration
+  follows before the evaluation after 65 steps.
+- **The watch on the runs** is set again for the arm's second evaluation (floor 95 of 128 on its line to watch) and
+  the control's after 65 steps (floor 80 of 96).
+
 ## 11. The accuracy arm (drafted 2026-12-02, deployed 2026-12-02 at 23:18 UTC, submitted 2026-12-03 at 15:37 UTC)
 
 **Why.** The user's aim since 2026-12-02 is accuracy ("We aim at improving the accuracy right now"), and asked for
@@ -3737,4 +3851,138 @@ What was done on it by 23:26 UTC (section 10 has the record):
   a beam candidate at 63 of 163 states, another object of the own tool at 38 of the 82 correction states. Seven
   candidates repair, in six of the 16 unrepaired cases; 2 of the 26 rows are the beam's, and the forks repair
   12 of the 16 with it against 11 without.
-- **Still to come**: the three evaluations against the start's 215.
+- **The first evaluation, after one optimizer step, closed at 03:10 UTC on 2026-12-04** (section 10): 212 of 247
+  against the start's 215, gained 2 and lost 5 (p 0.45), 211 declared resolved, the start's calls in 221 of the 247
+  cases. One gained case, `r0_e916c7abf277`, is solved by no earlier evaluation. The step's 717 rows hold 26 fork
+  rows, 2 of them the beam's, and 6 deterrence rows.
+- **A row option for the beam's candidate at an earlier state is drafted** (`forks.earlier_beam_rows`, section 12),
+  on the user's word of 2026-12-03 ("Yes, draft it"): code and tests on this branch, off by default, not on the
+  cluster. This arm runs without it.
+- **Still to come**: the evaluations after 9 and 17 steps, against the start's 215.
+
+## 12. A row option for the beam's candidate at an earlier state (`forks.earlier_beam_rows`; drafted 2026-12-04, not deployed)
+
+Drafted on the user's word. After the read of the accuracy arm's first forks (2026-12-03, section 10) I asked
+"Should I draft a row option that also teaches the beam's candidate where it repairs and the policy's own call does
+not (code and tests here, nothing on the cluster)?", and the answer was "Yes, draft it". The option is code and
+tests on this branch. Nothing was deployed, submitted or changed on the cluster: the cluster's source (da9e404) does
+not hold it, and the accuracy arm runs on as it was submitted. Whether an arm uses it is the user's decision (the
+end of this section).
+
+**What the first forks showed.** With a state beam the forks hold, at every state, the call the policy ranks next:
+the beam's candidate. In six of the 16 cases the starting adapter leaves unrepaired, such a candidate ends in a
+repair. `better_branches` keeps a state's best branch only where its return lies more than `min_gain` (0.1) above
+what a branch kept at a later state reaches. In four of the six cases a forced call one or two states later repairs
+the case as well, and the better call taken first is worth the actions of the detour it saves, 0.02 to 0.03. So the
+row goes to the later state: the forks teach the way back from the wrong object and never the better call first. Two
+of the 26 rows are the beam's.
+
+**What the option does.** The rows of the comparison are kept as before, with their weights. Then, at each state
+they leave without a row, from the last state to the first, the state's best beam candidate is read: of the branches
+the state beam wrote, which ran, which the environment carried out and which are no look that changes nothing (and
+which meet `min_target_return` where one is set), the one with the highest return, the earlier of two equal ones. It
+becomes a row when both hold:
+
+1. its return lies more than `min_gain` above the own episode's return;
+2. its return lies above what going on can still reach, by any amount: the highest return among the rows at later
+   states, the added ones counted, or the own return where there is none.
+
+The row's weight is its gain over the own return. It carries `earlier_beam`, and `reach` for what going on could
+still reach. Every row of a case then returns more than every row after it.
+
+**What it reads, and what it does not.** A branch's return, its three execution flags and the label of who wrote its
+call. No truth field enters (a test flips every `solved` flag and gets the same rows), and no kind of tool. So
+"repairs where the policy's own call does not" is read through the return: the candidate ends more than 0.1 above
+the own episode and above everything a later row reaches. In a case the own episode repairs, a candidate that saves
+an action or two gains 0.01 to 0.03 and gets no row. A forced tool or an outcome of `finish` at an earlier state
+gets none either: a forced tool is the harness's choice and not the policy's next call, and the outcomes of `finish`
+judged against the own return are the contradiction the module's notes describe (in a failed episode, stopping at
+once scores above going on at every state). The option needs `state_beam_size` above 0 and `tool_beam_size` 1, since a
+per-tool beam writes forced tools under the same label, and the settings are refused otherwise.
+
+**The choices in it**, each tried against the stored first forks:
+
+- *Above what going on reaches by any amount, not by `min_gain`.* The actions of a detour are the whole difference
+  between the better call first and the way back, so a margin of `min_gain` there is the rule that leaves these rows
+  out.
+- *Above, not level.* A candidate that ends level with what going on reaches is no better than the own call, which
+  leads there. In `r0_d1ddf2bb1e4c` the beam's `undo` without a version returns 0.90, and so does the forced line
+  fit one state after the own `undo` to version 0: no row.
+- *Not within `min_gain` below it either.* That reading adds the fit of line 1 in `r0_6cd5e5abefc5` (-0.34, where a
+  later row reaches -0.33), a call that repairs nothing.
+- *The weight is the gain over the own return.* It is what the candidate is worth against the call the policy made
+  at that state, as for a row at the last state. Under `supervised_normalization` `groups`, which the arms use, a
+  row's weight is not shared out among the other rows, and `supervised_max_seq_logprob` ends the push on a call once
+  the policy gives it probability 0.75.
+- *The beam's candidates only.* They are the policy's own next calls at the state, the question this arm asks. What
+  a wider reading adds is listed after the tables: among it, at the first state of `r0_23e0833cd758`, a forced fit
+  of line 13 in place of the first look.
+
+**On the stored first forks.** The 32 fork records of `c2_accuracy`, `iteration_000` were copied without their
+observations (read-only; 1,023 branches), and the repository's `better_branches` was run on them with `min_gain`
+0.1. Without the option it gives the stored 26 rows in all 32 cases. With it, four rows are added and none is
+changed:
+
+| Case (class) | State; the policy's own call | The added row: the beam's candidate | Its return; the own; going on reaches | Weight | The rows after it, unchanged (weight) |
+| --- | --- | --- | --- | --- | --- |
+| `r0_1726e94c6745` (`meter_rx2`) | 2; fits line 20 | fits line 19 | 0.95; -0.56; 0.93 | 1.51 | state 4, a forced fit of line 19 (0.99); state 5, `finish` unresolved (0.50) |
+| `r0_23e0833cd758` (`rx2_adjacent`) | 2; fits line 16, which ends in an error | fits line 11 | 0.96; -0.09; 0.93 | 1.05 | state 3, the beam's fit of line 11 (1.02) |
+| `r0_38e333c59278` (`rx_cb_meter`) | 1; fits line 3 | opens `CB_12_B1_L1213` | 0.95; -0.17; 0.92 | 1.12 | state 3, a forced call on that breaker (0.11); state 7, a forced look at the breakers (0.98) |
+| `r0_c3dd0dd56d37` (`cb2_dangling`) | 1; opens `CB_5_L52_B1` | opens `CB_12_B1_L1213` | 0.95; -0.56; 0.93 | 1.51 | state 3, a forced call on that breaker (1.49) |
+
+| | Without the option | With it |
+| --- | --- | --- |
+| Rows | 26 | 30 |
+| Rows from a beam candidate | 2 | 6 |
+| Rows whose branch repairs an unrepaired case | 13 | 17 |
+| Unrepaired cases with a row that repairs, of 16 | 12 | 12 |
+| Unrepaired cases with a beam row that repairs, of the six with such a candidate | 2 | 5 |
+| Rows added in the 16 cases the own episode repairs | | 0 |
+| Weight of the rows | 18.58 | 23.77 |
+
+So the option adds no case to those the rows repair (12 of 16 either way). It changes what four of them teach: the
+better call at the state where the policy took another object or another tool, beside the way back. The sixth case
+with a repairing candidate, `r0_d1ddf2bb1e4c`, gets no row from it. The arm's first update would have held 36
+supervised rows in place of 32, of 721 rows in place of 717. What these rows do to an adapter is not known: that
+takes a run, and four rows an iteration are few.
+
+**What it leaves untaught, on the same forks.** A reading that takes the best call of any writer at an earlier
+state, under the same two conditions, adds 30 rows, the option's 4 among them, all in unrepaired cases. Eighteen are
+`finish` with the outcome unresolved, in five cases: they hand off a state sooner and repair nothing. Eight are
+forced tools with the policy's own arguments that end repaired, in seven cases, each before a kept row that repairs
+as well: a line fit three times (state 3 of `r0_1726e94c6745`, state 0 of `r0_23e0833cd758`, state 2 of
+`r0_d1ddf2bb1e4c`), the look at the breakers four times (states 4 and 6 of `r0_38e333c59278`, state 2 of
+`r0_532c55149920` and of `r0_8b7a55d67684`) and `undo` once (state 3 of `r0_3a27bf8c143a`). The option leaves those
+eight out, as the rows did before it: there the harness chose the tool, and with them one case would be taught the
+same repair at up to three states in a row. Whether they should be taught is open (section 9).
+
+**The weight of a case.** The rows of the comparison share a case's best gain among them. An added row comes on top:
+`r0_1726e94c6745` and `r0_c3dd0dd56d37` carry 3.00 with the option against 1.49 without, `r0_23e0833cd758` 2.07
+against 1.02 and `r0_38e333c59278` 2.21 against 1.09.
+
+**The limit.** A runner-up that is the very call another branch of the state has run (a forced tool whose arguments
+the policy's own decoding wrote, or an outcome of `finish`) is not run a second time, so no branch of that state
+carries the beam's label, and the option does not read that branch as the beam's. At 100 of the first forks' 163
+states no beam branch ran, and the stored records do not say at how many of them the runner-up was such a repeat.
+From this change on `fork_case` marks such a branch with the beam's rank (`state_beam_rank`; `summarize` counts them
+as `branches_the_state_beam_also_proposed`). Nothing reads the mark: it is there so that the next forks can be read
+both ways. Whether such a call should count is open (section 9).
+
+**What is in the code.**
+
+- `psse_env/minimal/forks.py`: the setting `ForkSettings.earlier_beam_rows` (off by default) and its check;
+  `better_branches(..., earlier_beam_rows=False)`; `fork_case` passes the setting on and marks the repeats;
+  `summarize` counts `better_branches_from_the_beam`, `better_branches_from_the_beam_at_an_earlier_state` and
+  `branches_the_state_beam_also_proposed`.
+- `research/minimal_env/rl_train.py`: `stored_forks` passes the setting on, and the fork rows' report counts
+  `rows_from_the_beam`, `rows_from_the_beam_at_an_earlier_state` and the weight of the latter. A row's weight was
+  the stored `margin` before, so an added row is weighted by its gain with no other change.
+- With the option off the rows are what they were: the tests compare them, and the stored 26 rows come out again.
+  The tests are in section 8.
+
+**What using it would take, each step on the user's word.** A config whose `forks` block sets `earlier_beam_rows`
+to true beside a state beam; the accuracy arm's config with that one line is the arm to set beside `c2_accuracy`. A
+deploy of this branch, which changes two files every job of a running arm reads (`psse_env/minimal/forks.py` and
+`research/minimal_env/rl_train.py`), so it goes out when no run is queued or through the deploy's opt-in, after what
+a queued job reads of the change is listed. And a run. None of it is prepared: no config, no command of the cell and
+no cost.

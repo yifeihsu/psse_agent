@@ -1113,13 +1113,62 @@ class ForkIterationTests(unittest.TestCase):
             self.assertEqual((row.sample_index, row.supervised, row.advantage, row.step), (FORK_SAMPLE, True, 0.0, 1))
             self.assertGreater(row.lifecycle_term, 0.0)
 
+    def test_a_beam_row_at_an_earlier_state_reaches_the_update_with_its_gain_as_its_weight(self) -> None:
+        from psse_env.minimal.forks import ARGUMENTS_BEAM, ARGUMENTS_GIVEN, ARGUMENTS_GREEDY, STATUS_RAN, ForkSettings
+        from psse_env.rl.rows import RowSettings
+
+        def branch(state: int, tool: str, arguments: dict, value: float, writer: str, **more) -> dict:
+            return {"state": state, "tool": tool, "status": STATUS_RAN, "executed": True, "return": value, "solved": value > 0.5,
+                    "actions": 4, "action": {"tool": tool, "arguments": arguments}, "arguments": writer, **more}
+
+        # A stored case as the accuracy arm's first forks left one (r0_1726e94c6745): the beam's line at the third
+        # state, the forced fit of the same line two states later, the honest declaration at the last state.
+        record = {"own": {"return": -0.56, "solved": False}, "states": 6, "branches": [
+            branch(2, "correct_parameters", {"line": 19}, 0.95, ARGUMENTS_BEAM, beam_rank=1),
+            branch(4, "correct_parameters", {"line": 19}, 0.93, ARGUMENTS_GREEDY),
+            branch(5, "finish", {"outcome": "unresolved"}, -0.06, ARGUMENTS_GIVEN)]}
+        observation = MinimalDiagnosisEnv(KERNEL).reset(ROOTS[0])
+        beam = {"enabled": True, "min_gain": 0.1, "state_beam_size": 2}
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            ForkStore(out / "forks").write("case", {"record": record, "observations": {str(state): observation for state in (2, 4, 5)}})
+            [plain] = rl_train.stored_forks(out, ForkSettings.from_mapping(beam))
+            [more] = rl_train.stored_forks(out, ForkSettings.from_mapping({**beam, "earlier_beam_rows": True}))
+        self.assertEqual([item["state"] for item in plain["better"]], [4, 5])
+        self.assertEqual([(item["state"], bool(item.get("earlier_beam"))) for item in more["better"]], [(2, True), (4, False), (5, False)])
+
+        def rows_of(payload: dict) -> tuple[list, dict]:
+            return rl_train.fork_rows([payload], weight=1.0, render_prompt=view.user_text, prompt_token_ids=_tokens,
+                                      render_target=lambda _observation, action: _answer_tokens(action), max_length=64,
+                                      required_side_inputs=(), settings=RowSettings(reject_truncated_prompts=True))
+
+        rows, report = rows_of(plain)
+        self.assertEqual((report["rows"], report["rows_from_the_beam"], report["rows_from_the_beam_at_an_earlier_state"]), (2, 0, 0))
+        self.assertAlmostEqual(report["weight_of_rows"], 0.99 + 0.50)
+        rows, report = rows_of(more)
+        # The added row is the beam's call on the prompt of its state, weighted by its return above the own episode's;
+        # the two rows of the comparison keep their weights.
+        self.assertEqual([(row.step, row.sample_index, row.supervised) for row in rows], [(3, FORK_SAMPLE, True), (5, FORK_SAMPLE, True), (6, FORK_SAMPLE, True)])
+        for row, weight in zip(rows, (1.51, 0.99, 0.50)):
+            self.assertAlmostEqual(row.lifecycle_term, weight)
+        self.assertEqual((report["candidates"], report["rows"], report["unrenderable"], report["rows_whose_branch_repairs"]), (3, 3, 0, 2))
+        self.assertEqual((report["rows_from_the_beam"], report["rows_from_the_beam_at_an_earlier_state"]), (1, 1))
+        self.assertAlmostEqual(report["weight_of_rows_from_the_beam_at_an_earlier_state"], 1.51)
+        self.assertAlmostEqual(report["weight_of_rows"], 1.51 + 0.99 + 0.50)
+        self.assertEqual(report["rows_by_tool"], {"correct_parameters": 2, "finish": 1})
+
     def test_the_config_checks_the_fork_settings_and_the_check_names_them(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             for bad in (dict(forks={"enabled": True, "weight": 0.0}), dict(forks={"states": "last"}),
                         dict(forks={"argument_samples": -1}), dict(forks={"own_tool_samples": -1}),
-                        dict(forks={"max_consecutive_refused_states": -1}), dict(forks={"max_consecutive_refused_states": True})):
+                        dict(forks={"max_consecutive_refused_states": -1}), dict(forks={"max_consecutive_refused_states": True}),
+                        dict(forks={"enabled": True, "earlier_beam_rows": True}),
+                        dict(forks={"enabled": True, "earlier_beam_rows": True, "state_beam_size": 2, "tool_beam_size": 2})):
                 with self.assertRaises(ValueError, msg=str(bad)):
                     _config(folder, **bad)
+            self.assertFalse(_config(folder, forks={"enabled": True, "state_beam_size": 2}).fork_settings().earlier_beam_rows)
+            found = rl_train.check(_config(folder, forks={"enabled": True, "state_beam_size": 2, "earlier_beam_rows": True}))
+            self.assertEqual((found["forks"]["state_beam_size"], found["forks"]["earlier_beam_rows"]), (2, True))
             self.assertFalse(_config(folder).fork_settings().enabled)
             found = rl_train.check(_config(folder, forks={"enabled": True, "argument_samples": 1, "own_tool_samples": 2,
                                                           "stop_on_refused_call": True, "ignore_noop_inspect": True,

@@ -426,6 +426,127 @@ class ForkBeamIntegrationTests(unittest.TestCase):
         self.assertEqual(summary["totals"]["branches_beam"], 1)
         self.assertEqual(summary["totals"]["unrepaired_cases_one_forced_step_repairs_in_the_policys_own_decoding"], 1)
 
+    @staticmethod
+    def _detour_policy(true_call: dict, first_call: dict):
+        """A stand-in whose own episode makes ``first_call`` and then claims the case.  The state beam ranks the
+        true correction second at the first state, and a forced ``correct_measurements`` writes it at any state."""
+
+        class _DetourPolicy:
+            def __init__(self) -> None:
+                self.last_action_metrics = {"prompt_tokens": 8}
+                self.last_generation: dict | None = None
+                self.last_candidate_generations: list[dict] | None = None
+
+            def act(self, observation: dict) -> dict:
+                if not observation["history"]:
+                    return copy.deepcopy(first_call)
+                return {"tool": "finish", "arguments": {"outcome": "resolved"}}
+
+            def act_forced(self, observation: dict, tool: str) -> dict:
+                self.last_generation = {"completion_token_ids": [7, 8, 9], "forced_prefix_tokens": 2}
+                return {
+                    "tool": tool,
+                    "arguments": {
+                        "inspect": {"view": "breakers"},
+                        "correct_topology": {"breaker": "CB_NO_SUCH", "status": "open"},
+                        "correct_parameters": {"line": 1},
+                        "correct_measurements": copy.deepcopy(true_call["arguments"]),
+                        "undo": {},
+                        "finish": {"outcome": "resolved"},
+                    }[tool],
+                }
+
+            def act_candidates(self, observation: dict, *, k: int, tool: str | None = None) -> list:
+                assert tool is None and k == 2
+                if not observation["history"]:
+                    cands = [copy.deepcopy(first_call), copy.deepcopy(true_call)]
+                else:
+                    cands = [
+                        {"tool": "finish", "arguments": {"outcome": "resolved"}},
+                        {"tool": "finish", "arguments": {"outcome": "unresolved"}},
+                    ]
+                self.last_candidate_generations = [
+                    {"beam_rank": idx, "completion_token_ids": [30 + idx]} for idx, _ in enumerate(cands)
+                ]
+                return cands
+
+        return _DetourPolicy()
+
+    def test_earlier_beam_rows_teach_the_runner_up_at_the_first_state_beside_the_forced_repair_after_it(self) -> None:
+        """The accuracy arm's first forks in small: the own episode corrects a healthy meter and claims the case.
+        The beam's runner-up at that state is the true correction (repaired in two actions); the forced correction
+        at the claim repairs the case too, one action later, and is the row of the comparison.  With
+        ``earlier_beam_rows`` the runner-up is a row as well, weighted by its return above the own episode's."""
+        root, order = ROOTS["control_meter"], ORDERS["control_meter"]
+        true_call = copy.deepcopy(order[0])
+        wrong_meter = 0 if true_call["arguments"]["meters"] != [0] else 1
+        wrong_call = {"tool": "correct_measurements", "arguments": {"meters": [wrong_meter]}}
+        records: dict[bool, dict] = {}
+        for option in (False, True):
+            payload = fork_case(
+                root,
+                env_factory=_env,
+                policy=self._detour_policy(true_call, wrong_call),
+                settings=ForkSettings(enabled=True, min_gain=0.1, state_beam_size=2, earlier_beam_rows=option),
+            )
+            records[option] = payload["record"]
+            # Both states' observations are kept either way: a row of either kind is rendered from them.
+            self.assertEqual(sorted(payload["observations"]), ["0", "1"])
+        self.assertEqual((records[False]["settings"]["earlier_beam_rows"], records[True]["settings"]["earlier_beam_rows"]), (False, True))
+        # The forks themselves are the same: the option reads them, it does not run anything.
+        strip = lambda record: [{k: v for k, v in branch.items() if k != "seconds"} for branch in record["branches"]]
+        self.assertEqual(strip(records[False]), strip(records[True]))
+        plain, more = records[False]["better"], records[True]["better"]
+        own = records[True]["own"]["return"]
+        self.assertFalse(records[True]["own"]["solved"])
+        self.assertEqual(
+            [(item["state"], item["tool"], item["arguments"], item["solved"]) for item in plain],
+            [(1, "correct_measurements", ARGUMENTS_GREEDY, True)],
+        )
+        self.assertAlmostEqual(plain[0]["return"], 1.0 - 0.03)
+        self.assertEqual(
+            [(item["state"], item["arguments"], bool(item.get("earlier_beam"))) for item in more],
+            [(0, ARGUMENTS_BEAM, True), (1, ARGUMENTS_GREEDY, False)],
+        )
+        self.assertEqual(more[1], plain[0])
+        added = more[0]
+        self.assertEqual(signature(added["action"]), signature(true_call))
+        self.assertEqual((added["beam_rank"], added["solved"]), (1, True))
+        for name, value in (("return", 1.0 - 0.02), ("reach", 1.0 - 0.03), ("ahead", own), ("gain", 0.98 - own), ("margin", 0.98 - own)):
+            self.assertAlmostEqual(added[name], value, msg=name)
+        totals = summarize([records[True]])["totals"]
+        self.assertEqual((totals["better_branches_from_the_beam"], totals["better_branches_from_the_beam_at_an_earlier_state"]), (1, 1))
+        # At the claim the beam's runner-up is the other outcome of ``finish``, which the harness had given.
+        self.assertEqual(totals["branches_the_state_beam_also_proposed"], 1)
+
+    def test_a_runner_up_that_repeats_a_forced_call_is_marked_on_that_branch_and_is_not_a_beam_row(self) -> None:
+        """The own episode looks and claims the case.  The beam's runner-up at the first state is the true
+        correction, which the forced ``correct_measurements`` had written already: it is not run twice, the forced
+        branch carries the beam's rank, and ``earlier_beam_rows`` does not read it (a forced tool's row stays where
+        the comparison puts it)."""
+        root, order = ROOTS["control_meter"], ORDERS["control_meter"]
+        true_call = copy.deepcopy(order[0])
+        look = {"tool": "inspect", "arguments": {"view": "estimate"}}
+        record = fork_case(
+            root,
+            env_factory=_env,
+            policy=self._detour_policy(true_call, look),
+            settings=ForkSettings(enabled=True, min_gain=0.1, state_beam_size=2, earlier_beam_rows=True),
+        )["record"]
+        self.assertEqual([b for b in record["branches"] if b.get("arguments") == ARGUMENTS_BEAM], [])
+        self.assertTrue(all(b["status"] != STATUS_DUPLICATE for b in record["branches"]))
+        marked = [(b["state"], b["tool"], b["arguments"], b["state_beam_rank"]) for b in record["branches"] if "state_beam_rank" in b]
+        self.assertEqual(marked, [(0, "correct_measurements", ARGUMENTS_GREEDY, 1), (1, "finish", ARGUMENTS_GIVEN, 1)])
+        at_the_start = next(b for b in record["branches"] if b["state"] == 0 and b["tool"] == "correct_measurements")
+        self.assertTrue(at_the_start["solved"])
+        self.assertAlmostEqual(at_the_start["return"], 1.0 - 0.02)
+        # It ends above the forced correction one state later (0.97), by the look it saves, and is no row.
+        self.assertEqual(
+            [(item["state"], item["tool"], item["arguments"]) for item in record["better"]],
+            [(1, "correct_measurements", ARGUMENTS_GREEDY)],
+        )
+        self.assertEqual(summarize([record])["totals"]["branches_the_state_beam_also_proposed"], 2)
+
     def test_tool_beam_discovers_runner_up_argument_on_other_tool_and_checks_prefix_canonical(self) -> None:
         """``tool_beam_size=2`` decodes top-2 forced candidates per non-own tool, discovering a runner-up
         argument when rank-0 of that tool chooses the wrong object, and preserves ``prefix_canonical``."""

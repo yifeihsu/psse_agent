@@ -82,6 +82,7 @@ from psse_env.minimal.env import DEFAULT_MAX_ACTIONS, DEFAULT_TABLE_VERSIONS, Mi
 from psse_env.minimal import rollout as minimal_rollout  # noqa: E402
 from psse_env.minimal.episode import OUTCOME_PROMPT_LIMIT, run_episode  # noqa: E402
 from psse_env.minimal.forks import (  # noqa: E402
+    ARGUMENTS_BEAM,
     FORK_SAMPLE,
     ForkSettings,
     ForkStore,
@@ -929,7 +930,8 @@ def stored_forks(out: Path, settings: ForkSettings) -> list[dict[str, Any]]:
     want_deterrence = float(settings.deterrence_weight) > 0.0
     for _case, payload in ForkStore(out / "forks").iter():
         record = payload["record"]
-        better = better_branches(record, settings.min_gain, min_target_return=settings.min_target_return)
+        better = better_branches(record, settings.min_gain, min_target_return=settings.min_target_return,
+                                 earlier_beam_rows=settings.earlier_beam_rows)
         harmful = (
             harmful_branches(
                 record,
@@ -1080,7 +1082,8 @@ def fork_rows(payloads: Sequence[Mapping[str, Any]], *, weight: float, render_pr
 
     A row is the branch's forced call on the prompt the model read at that state, rendered as the supervised pass
     taught it, with weight ``weight`` times the branch's margin: how far its return lies above what going on as
-    the greedy episode did can still reach (``psse_env.minimal.forks.better_branches``).  A prompt over the
+    the greedy episode did can still reach (``psse_env.minimal.forks.better_branches``; for a beam candidate
+    kept at an earlier state under ``forks.earlier_beam_rows``, above the greedy episode's return).  A prompt over the
     policy's input limit gives no row.  A call that does not render as the student emits it gives no row and is
     counted (``unrenderable``): the model wrote the call itself, so the count should be zero, and it is read, not
     a stop condition, because nothing wrong is trained by leaving the row out.
@@ -1090,7 +1093,9 @@ def fork_rows(payloads: Sequence[Mapping[str, Any]], *, weight: float, render_pr
                               "prompt_over_the_input_limit": 0, "prompt_truncated_rows": 0, "prompt_truncated_rows_rejected": 0,
                               "weight": float(weight), "row_weights": None, "rows_by_tool": {},
                               "rows_whose_branch_repairs": 0, "rows_within_one_action_cost": 0,
-                              "weight_of_rows": 0.0, "weight_of_rows_whose_branch_repairs": 0.0}
+                              "weight_of_rows": 0.0, "weight_of_rows_whose_branch_repairs": 0.0,
+                              "rows_from_the_beam": 0, "rows_from_the_beam_at_an_earlier_state": 0,
+                              "weight_of_rows_from_the_beam_at_an_earlier_state": 0.0}
     weights: list[float] = []
     for payload in payloads:
         case = str(payload["case"])
@@ -1127,6 +1132,10 @@ def fork_rows(payloads: Sequence[Mapping[str, Any]], *, weight: float, render_pr
             report["rows_within_one_action_cost"] += int(float(item["margin"]) <= 0.05)
             report["weight_of_rows"] += term
             report["weight_of_rows_whose_branch_repairs"] += term if repairs else 0.0
+            report["rows_from_the_beam"] += int(item.get("arguments") == ARGUMENTS_BEAM)
+            if item.get("earlier_beam"):
+                report["rows_from_the_beam_at_an_earlier_state"] += 1
+                report["weight_of_rows_from_the_beam_at_an_earlier_state"] += term
     report["rows"] = len(rows)
     report["tokens"] = sum(row.completion_tokens for row in rows)
     report["rows_by_tool"] = dict(sorted(report["rows_by_tool"].items()))

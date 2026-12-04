@@ -17,6 +17,7 @@ from psse_env.minimal import forks, truth
 from psse_env.minimal.env import MinimalDiagnosisEnv
 from psse_env.minimal.episode import ScriptedPolicy, run_episode
 from psse_env.minimal.forks import (
+    ARGUMENTS_BEAM,
     ARGUMENTS_GIVEN,
     ARGUMENTS_GREEDY,
     ARGUMENTS_SAMPLED,
@@ -140,9 +141,15 @@ class SettingsTests(unittest.TestCase):
                     {"state_beam_size": -1}, {"state_beam_size": True}, {"tool_beam_size": 0}, {"tool_beam_size": False},
                     {"state_beam_size": 4, "own_tool_samples": 2},
                     {"stop_on_refused_call": 1}, {"ignore_noop_inspect": "yes"},
-                    {"max_consecutive_refused_states": -1}, {"max_consecutive_refused_states": True}, {"states": "last"}):
+                    {"max_consecutive_refused_states": -1}, {"max_consecutive_refused_states": True}, {"states": "last"},
+                    # The beam's rows at earlier states read the state beam's candidates: no beam, no such rows,
+                    # and a per-tool beam's candidates are forced tools under the same label.
+                    {"earlier_beam_rows": 1}, {"earlier_beam_rows": True},
+                    {"earlier_beam_rows": True, "state_beam_size": 2, "tool_beam_size": 2}):
             with self.assertRaises(ValueError, msg=str(bad)):
                 ForkSettings.from_mapping(bad)
+        self.assertFalse(ForkSettings.from_mapping({"enabled": True, "state_beam_size": 2}).earlier_beam_rows)
+        self.assertTrue(ForkSettings.from_mapping({"enabled": True, "state_beam_size": 2, "earlier_beam_rows": True}).earlier_beam_rows)
 
     def test_an_observation_offers_the_six_tools(self) -> None:
         observation = _env().reset(ROOTS["control_meter"])
@@ -302,6 +309,116 @@ class ForkCaseTests(unittest.TestCase):
         self.assertAlmostEqual(sum(item["margin"] for item in better), 0.08)
         self.assertEqual([item["state"] for item in better_branches(record, min_gain=0.025)], [2, 3])
         self.assertEqual(forks.states_above_the_own_return(record), [0, 1, 2, 3])
+
+    @staticmethod
+    def _branch(state: int, tool: str, value: float, writer: str = ARGUMENTS_GREEDY, **more) -> dict:
+        return {"state": state, "tool": tool, "status": STATUS_RAN, "executed": True, "return": value, "solved": value > 0.5,
+                "actions": 1, "action": {"tool": tool}, "arguments": writer, **more}
+
+    def test_the_beams_better_call_at_an_earlier_state_is_a_row_beside_the_way_back(self) -> None:
+        branch = self._branch
+        # The accuracy arm's first forks (r0_1726e94c6745): the own episode fits a wrong line at its third state
+        # and claims the case.  The beam's line there repairs it (0.95).  So does the forced fit two states
+        # later (0.93), which the comparison keeps: the two actions of the detour are all the earlier call adds.
+        record = {"own": {"return": -0.56, "solved": False}, "states": 6, "class": "meter_rx2", "branches": [
+            branch(2, "correct_parameters", 0.95, ARGUMENTS_BEAM, beam_rank=1), branch(3, "correct_parameters", 0.94),
+            branch(4, "correct_parameters", 0.93), branch(5, "finish", -0.06, ARGUMENTS_GIVEN)]}
+        plain = better_branches(record, min_gain=0.1)
+        self.assertEqual([(item["state"], item["arguments"]) for item in plain], [(4, ARGUMENTS_GREEDY), (5, ARGUMENTS_GIVEN)])
+        self.assertTrue(all("earlier_beam" not in item and "reach" not in item for item in plain))
+        rows = better_branches(record, min_gain=0.1, earlier_beam_rows=True)
+        self.assertEqual([(item["state"], item["arguments"], bool(item.get("earlier_beam"))) for item in rows],
+                         [(2, ARGUMENTS_BEAM, True), (4, ARGUMENTS_GREEDY, False), (5, ARGUMENTS_GIVEN, False)])
+        # The rows of the comparison are the same rows, with the same weights.
+        self.assertEqual(rows[1:], plain)
+        added = rows[0]
+        # Measured against the own return, and that is its weight; going on reached 0.93.
+        for name, value in (("margin", 1.51), ("gain", 1.51), ("ahead", -0.56), ("reach", 0.93), ("return", 0.95)):
+            self.assertAlmostEqual(added[name], value, msg=name)
+        self.assertEqual((added["branch"], added["beam_rank"], added["solved"]), (0, 1, True))
+        # The forced fit at the fourth state is above what going on reaches as well, and is no row: a forced
+        # tool is the harness's choice, and it is not read this way.
+        self.assertNotIn(3, [item["state"] for item in rows])
+        # Every row returns more than every row after it.
+        self.assertEqual([item["return"] for item in rows], sorted((item["return"] for item in rows), reverse=True))
+        totals = summarize([{**record, "better": rows}])
+        self.assertEqual((totals["totals"]["states_with_a_better_branch"], totals["totals"]["better_branches_from_the_beam"],
+                          totals["totals"]["better_branches_from_the_beam_at_an_earlier_state"],
+                          totals["totals"]["better_branches_that_repair_an_unrepaired_case"]), (3, 1, 1, 2))
+        self.assertAlmostEqual(totals["margin"]["total"], 1.51 + 0.99 + 0.50)
+        self.assertNotIn("better_branches_from_the_beam", summarize([{**record, "better": plain}])["totals"])
+        # A floor on the return holds for these rows as for the others.
+        floored = better_branches(record, min_gain=0.1, min_target_return=0.94, earlier_beam_rows=True)
+        self.assertEqual([(item["state"], bool(item.get("earlier_beam"))) for item in floored], [(2, True), (3, False)])
+        self.assertEqual(better_branches(record, min_gain=0.1, min_target_return=0.96, earlier_beam_rows=True), [])
+
+    def test_a_beam_row_at_an_earlier_state_must_end_above_what_going_on_reaches_and_above_the_own_episode(self) -> None:
+        branch = self._branch
+
+        def rows_of(record: dict, **options) -> list[tuple]:
+            return [(item["state"], item["arguments"], bool(item.get("earlier_beam")))
+                    for item in better_branches(record, min_gain=0.1, **options)]
+
+        def unchanged(record: dict) -> None:
+            self.assertEqual(better_branches(record, min_gain=0.1, earlier_beam_rows=True), better_branches(record, min_gain=0.1))
+
+        # Level with what going on reaches (r0_d1ddf2bb1e4c: another form of the same ``undo``, and the forced
+        # fit one state later ends in the same episode): the own call is as good, and nothing is added.
+        unchanged({"own": {"return": -0.08}, "branches": [
+            branch(4, "undo", 0.90, ARGUMENTS_BEAM, beam_rank=1), branch(5, "correct_parameters", 0.90)]})
+        # Below what going on reaches (r0_6cd5e5abefc5): above the own episode by 0.25, and still no row.
+        unchanged({"own": {"return": -0.59}, "branches": [
+            branch(1, "finish", -0.02, ARGUMENTS_GIVEN), branch(2, "correct_parameters", -0.34, ARGUMENTS_BEAM, beam_rank=1),
+            branch(2, "finish", -0.28, ARGUMENTS_GIVEN), branch(7, "finish", -0.33, ARGUMENTS_GIVEN)]})
+        # A repaired case (r0_cc2828550bb8): the beam's breaker saves three actions, under the threshold.  With
+        # no threshold it is a row of the comparison itself.
+        saved = {"own": {"return": 0.92}, "branches": [branch(1, "correct_topology", 0.95, ARGUMENTS_BEAM, beam_rank=1)]}
+        unchanged(saved)
+        self.assertEqual(better_branches(saved, min_gain=0.1, earlier_beam_rows=True), [])
+        [item] = better_branches(saved, min_gain=0.0, earlier_beam_rows=True)
+        self.assertNotIn("earlier_beam", item)
+        # A call the environment refused and a look that shows nothing new are not rows, the beam's or not.
+        unchanged({"own": {"return": -0.56}, "branches": [
+            branch(2, "correct_parameters", 0.95, ARGUMENTS_BEAM, beam_rank=1, executed=False),
+            branch(2, "inspect", 0.95, ARGUMENTS_BEAM, beam_rank=1, noop=True), branch(4, "correct_parameters", 0.93)]})
+        # Without the option nothing of this is read, and that is the default.
+        early = {"own": {"return": -0.56}, "branches": [
+            branch(2, "correct_parameters", 0.95, ARGUMENTS_BEAM, beam_rank=1), branch(4, "correct_parameters", 0.93)]}
+        self.assertEqual(rows_of(early), [(4, ARGUMENTS_GREEDY, False)])
+        self.assertEqual(rows_of(early, earlier_beam_rows=False), rows_of(early))
+        self.assertEqual(rows_of(early, earlier_beam_rows=True), [(2, ARGUMENTS_BEAM, True), (4, ARGUMENTS_GREEDY, False)])
+
+        # A forced call above the beam's at the same state changes nothing: the beam's is the row.  And a state
+        # with a forced call alone has none, however high it ends (r0_23e0833cd758, its first state).
+        record = {"own": {"return": -0.09}, "branches": [
+            branch(0, "correct_parameters", 0.97), branch(2, "correct_parameters", 0.96, ARGUMENTS_BEAM, beam_rank=1),
+            branch(2, "inspect", 0.965), branch(3, "correct_parameters", 0.93, ARGUMENTS_BEAM, beam_rank=1)]}
+        self.assertEqual(rows_of(record), [(3, ARGUMENTS_BEAM, False)])
+        self.assertEqual(rows_of(record, earlier_beam_rows=True), [(2, ARGUMENTS_BEAM, True), (3, ARGUMENTS_BEAM, False)])
+
+        # Two such rows: the earlier one must end above the later one, as every row ends above those after it.
+        def chain(first: float) -> dict:
+            return {"own": {"return": -0.5}, "branches": [
+                branch(1, "correct_parameters", first, ARGUMENTS_BEAM, beam_rank=1),
+                branch(2, "correct_parameters", 0.96, ARGUMENTS_BEAM, beam_rank=1), branch(3, "correct_parameters", 0.93)]}
+
+        self.assertEqual([state for state, _writer, _added in rows_of(chain(0.95), earlier_beam_rows=True)], [2, 3])
+        both = better_branches(chain(0.97), min_gain=0.1, earlier_beam_rows=True)
+        self.assertEqual([(item["state"], item.get("reach")) for item in both], [(1, 0.96), (2, 0.93), (3, None)])
+
+        # The rows of the comparison are measured as before, whatever was added after them: the first state's
+        # branch against the last state's (1.56), not against the row between them.  And the rule reads returns
+        # alone: the row between them repairs nothing.
+        record = {"own": {"return": -1.10}, "branches": [
+            branch(1, "correct_topology", 0.96, ARGUMENTS_BEAM, beam_rank=1), branch(3, "undo", -0.55, ARGUMENTS_BEAM, beam_rank=1),
+            branch(5, "finish", -0.60, ARGUMENTS_GIVEN)]}
+        rows = better_branches(record, min_gain=0.1, earlier_beam_rows=True)
+        self.assertEqual([(item["state"], bool(item.get("earlier_beam")), item["solved"]) for item in rows],
+                         [(1, False, True), (3, True, False), (5, False, False)])
+        for item, (margin, ahead) in zip(rows, ((1.56, -0.60), (0.55, -1.10), (0.50, -1.10))):
+            self.assertAlmostEqual(item["margin"], margin)
+            self.assertAlmostEqual(item["ahead"], ahead)
+        self.assertEqual([rows[0], rows[2]], better_branches(record, min_gain=0.1))
 
     def test_sampled_calls_try_other_arguments_and_a_repeat_is_not_run_again(self) -> None:
         root, order = ROOTS["control_meter"], ORDERS["control_meter"]
