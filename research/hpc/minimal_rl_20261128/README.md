@@ -26,13 +26,13 @@ touched and goes on to its evaluation after 65 steps** (section 11).
 training pass of the first arm's adapter was SUBMITTED at 23:25 UTC (`mrc-train-pass-c1best`, jobs 25469466 to
 25469469, and the closing job 25469470). It is COMPLETE since 2026-12-03, 08:17 UTC: the adapter repairs 1,731 of
 the 2,093 training cases (the supervised model 1,591, stage B's adapter 1,747) and leaves 362, the arm's pool.
-`accuracy-smoke` was SUBMITTED at 08:20 UTC (`mrc-c2_accuracy_smoke`, job 25507702) and is COMPLETE since 10:47
-UTC: no beam refused, 82,434 MiB at the peak with two workers, the runner-up another object at 12 of the 25
-states where the policy's own call is a correction, and no row taught by the beam in 10 forked cases.
-`control 9` was submitted right after the smoke (`mrc-control_noforks`, jobs 25507721 to 25507723 and 25507725
-to 25507727, from iteration 3 to 9) and runs. The arm's run, `c2-accuracy 3`, was SUBMITTED on 2026-12-03 at
-15:37 UTC on the user's word ("Yes, submit it"): `mrc-c2_accuracy`, jobs 25538557 to 25538561, three iterations
-with an evaluation after each** (section 10).
+`accuracy-smoke` was SUBMITTED at 08:20 UTC (`mrc-c2_accuracy_smoke`, job 25507702) and is COMPLETE since 10:47 UTC:
+no beam refused, 82,434 MiB at the peak with two workers, the runner-up another object at 12 of the 25 states where
+the policy's own call is a correction, and no row taught by the beam in 10 forked cases. `control 9` was submitted
+right after the smoke (`mrc-control_noforks`, jobs 25507721 to 25507723 and 25507725 to 25507727, from iteration 3
+to 9) and is COMPLETE since 2026-12-04, 09:07 UTC, at 216 of the 247 solvable cases after 65 steps. The arm's run,
+`c2-accuracy 3`, was SUBMITTED on 2026-12-03 at 15:37 UTC on the user's word ("Yes, submit it"): `mrc-c2_accuracy`,
+jobs 25538557 to 25538561, three iterations with an evaluation after each** (section 10).
 
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
@@ -288,6 +288,20 @@ it adds four rows, each a call that repairs the case at the state where the poli
 another tool (one): 26 rows become 30, the beam's rows 2 become 6, and the rows' weight 18.58 becomes 23.77. A fifth
 candidate of that kind ends level with what going on reaches and is not taught. The running arm does not have the
 option; using it takes a config, a deploy and a run, each on the user's word (section 12).
+
+**2026-12-04, 09:07 UTC: the control's evaluation after 65 steps is in, and its run is complete: 216 of the 247
+solvable cases, 215 of them declared resolved.** Against the supervised model's 198 it gains 23 cases and loses 5
+(sign test p 0.0009); against its own evaluation after 41 steps it gains 11 and loses 2 (p 0.02). Without forks the
+count stood at 207 after 17 and after 41 steps and rises in the last 24 steps to the highest of the 20 stored
+evaluations, level with the first arm's 215 after 17 steps (11 cases gained, 10 lost) and stage B's 213 after 41 (13
+and 10). The episodes stay short and end cleanly: 4.63 actions, 39 `undo` calls, one solved case handed off and none
+out of actions, where the two forked runs read 189 and 181 declared resolved, 200 and 307 `undo` calls and 5.99 and
+6.45 actions after the same 65 steps. Thirteen of the 23 gained cases are two-breaker cases, each solved with a
+second look at the breakers before the second breaker. Of the cases only a truth-built sequence repairs it solves 43
+of 63 (39 after 41 steps; the first arm 47 after 17), and of the cases the rule expert solves, 173 of 184 (the first
+arm 168). The stored evaluations still solve 237 of the 247 between them. Job 25507721 completed at 09:07 UTC after
+23.0 card-hours; four spare links left at once and the one still waiting was cancelled at 09:11 UTC on the user's
+standing word. The accuracy arm is in its second update (section 10).
 
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
@@ -682,6 +696,12 @@ Open, all the user's:
    that end repaired before a kept row (8 in the first forks, section 12), and not a runner-up call that repeats a
    call the forks had already run at the state (a forced tool in the policy's own decoding, an outcome of `finish`).
    Such a repeat is marked from this change on (`state_beam_rank`), so the next forks can be read both ways.
+4. What follows from the control's evaluation after 65 steps (section 10: 216 of 247 without forks, level with the
+   best forked adapters, with the cleanest episodes). Two things could be run, and neither is prepared or submitted:
+   the control past nine iterations (`control N` continues it from its manifest; six more iterations, with
+   evaluations after 89 and 113 steps, would cost about what its last link did, 23 card-hours), and a run with forks
+   or a beam from the control's adapter in place of the first arm's after 17 steps (that needs a training pass of
+   the adapter first).
 
 ## 10. Cluster record
 
@@ -3642,6 +3662,114 @@ case, the update's report and the union of the stored evaluations. Nothing was w
 - **The watch on the runs** is set again for the arm's second evaluation (floor 95 of 128 on its line to watch) and
   the control's after 65 steps (floor 80 of 96).
 
+**The control's evaluation after 65 steps: 216 of the 247 solvable cases, and the end of its run (`control_noforks`,
+`iteration_008`; read 2026-12-04, 09:10 to 09:14 UTC).** The watch on the runs ended at 09:09 UTC on the control's
+`evaluation.json`, written at 09:07:27 UTC. Read with the session's read-only scripts: the evaluation beside its
+baseline and stage B's, seven pairs case by case, the same pairs on solved and declared, and the union of the stored
+evaluations. One thing was changed on the cluster: a waiting spare link of the control was cancelled (below).
+
+| Evaluation, greedy, 300 cases | Solved of the 247 solvable | Gained; lost against the supervised model | Solved and declared resolved | Solved, then handed off | Strict | Cases only a truth-built sequence repairs, of 63 | Mean actions | `undo` calls | False resolved | Episodes with a damaged healthy object |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| The supervised model (the baseline) | 198 | | 198 | 0 | 198 | 37 | 4.45 | 27 | 72 | 27 |
+| Control after 17 steps (`iteration_002`) | 207 | 15; 6 | 207 | 0 | 206 | 38 | 4.41 | 26 | 63 | 23 |
+| Control after 41 steps (`iteration_005`) | 207 | 18; 9 | 207 | 0 | 206 | 39 | 4.65 | 42 | 62 | 26 |
+| **Control after 65 steps (`iteration_008`)** | **216** | **23; 5** | **215** | **1** | 214 | 43 | 4.63 | 39 | 57 | 20 |
+| First arm after 17 steps | 215 | 24; 7 | 215 | 0 | 211 | 47 | 4.97 | 75 | 53 | 23 |
+| First arm after 41 steps | 208 | 21; 11 | 205 | 3 | 202 | 42 | 5.38 | 126 | 50 | 34 |
+| First arm after 65 steps | 211 | 27; 14 | 189 | 22 | 202 | 46 | 5.99 | 200 | 41 | 31 |
+| Stage B after 41 steps | 213 | 24; 9 | 211 | 2 | 211 | 45 | 5.22 | 91 | 51 | 23 |
+| Stage B after 65 steps | 208 | 24; 14 | 181 | 27 | 206 | 41 | 6.45 | 307 | 30 | 16 |
+
+- **The count rises in the last 24 steps.** From 17 to 41 steps the control stood at 207; from 41 to 65 it gains 11
+  cases and loses 2 (sign test p 0.02), with the same calls in 214 of the 247 episodes; against its point after 17
+  steps it gains 12 and loses 3 (p 0.04). Against the supervised model: 23 gained and 5 lost (p 0.0009), 542 of the
+  643 errors repaired against 520, and 20 episodes with a damaged healthy object against 27.
+- **Against the other adapters the count does not separate.** The first arm after 17 steps (215): 11 gained and 10
+  lost. The first arm after 65 steps (211): 15 and 10 (p 0.42). Stage B after 41 steps (213): 13 and 10 (p 0.68).
+  Stage B after 65 steps (208): 16 and 8 (p 0.15). The accuracy arm after one step (212): 13 and 9 (p 0.52). It is
+  the highest count of the 20 stored evaluations, by one case.
+- **Solved and declared resolved does separate it from the forked runs after the same 65 steps**: 215 against the
+  first arm's 189 (34 cases one way and 8 the other; p 0.0001) and against stage B's 181 (42 and 8). Against the
+  first arm after 17 steps it is 215 and 215, ten cases each way, and against stage B after 41 steps 215 and 211 (13
+  and 9).
+- **How the episodes end.** One solved case is handed off, `r0_02d0e946f124` (`rx2_distant`: two line fits, both
+  errors repaired, declared unresolved), the case the accuracy arm's first evaluation also solves and hands off. No
+  episode runs out of its actions (3 in the first arm after 17 steps, 17 in stage B after 65) and one has 12 or
+  more. There are 39 `undo` calls, one each in 39 of the 300 episodes, and 4.63 actions an episode (4.32 over the
+  solved ones). In the 205 cases this adapter and the first arm's after 17 steps both solve, the control's episode
+  is shorter in 29 and longer in 8, with fewer `undo` calls in 25 and more in 4. Of the 247, 15 unsolved episodes
+  are declared resolved and 16 declared unresolved; 15 episodes damage a healthy object (16 in the first arm after
+  17 steps).
+- **By group.** Of the 63 cases only a truth-built sequence repairs it solves 43, after 38 and 39 (the supervised
+  model 37); the first arm reads 47, 42 and 46 at its three points and stage B 44, 45 and 41. Of the 184 the rule
+  expert solves it solves 173, after 169 and 168 (the supervised model 161); the first arm 168, 166 and 165, stage B
+  164, 168 and 167. Against the first arm after 17 steps the 10 cases it loses are 6 truth-only and 4 expert cases,
+  and the 11 it gains are 2 truth-only and 9 expert cases.
+- **By class, of the solvable cases** (the supervised model, then this adapter): the two-breaker classes 15 to 28 of
+  35 (`cb2_dangling` 6 to 11 of 14, `cb2_mixed` 4 to 8 of 11, `cb2_split` 5 to 9 of 10; 22 after 17 steps and 26
+  after 41); the single-error classes 34 and 34 of 35 (32 after 41 steps); `meter_on_rx` 13 to 16 of 16;
+  `rx_cb_meter` 25 to 26 of 29; `rx2_adjacent` 20 to 22 of 26; `meter_rx2` 15 to 16 of 20; `rx2_distant` 21 and 21
+  of 24; `rx_cb_shared_bus` 11 and 11 of 14; `rx_cb_distant` 26 to 25 of 30; `rx_cb_same_line` 18 to 17 of 18.
+- **What the 23 gained are.** Thirteen are two-breaker cases, each with a second look at the breakers before the
+  second breaker: `inspect`, `correct_topology`, `inspect`, `correct_topology`, `finish` in ten of them, and the
+  same with a line fit after the first breaker in three. In two of the thirteen the supervised model spent all 16
+  actions on breaker calls. The other ten: three `meter_on_rx` cases, two `rx2_adjacent`, two `rx_cb_meter`, and one
+  each of `control_meter`, `meter_rx2` and `rx2_distant`. Eight of the 23 are cases only a truth-built sequence
+  repairs.
+- **What the 5 lost are.** `r0_007c37519b53` (`control_meter`; expert): the first meter correction is taken back,
+  and a meter correction, a line fit and another meter correction follow; 2 of 3 repaired, a healthy object damaged,
+  declared unresolved. `r0_94ed7eef5c97` (`rx_cb_same_line`; expert): a line fit after the breaker; both errors
+  repaired, a healthy object damaged, declared resolved. `r0_a73e92f976d4` (`rx_cb_meter`; truth only): a second
+  look, a meter correction taken back and two line fits; 1 of 3 repaired, declared unresolved. `r0_d14ddf8d991f`
+  (`rx_cb_distant`; expert): three line fits and no breaker; 1 of 2 repaired, declared unresolved. `r0_ee184f6d4f8c`
+  (`rx2_distant`; truth only): the second line fit is taken back and the episode ends; 1 of 2 repaired, declared
+  resolved.
+- **Where it differs from the first arm's adapter after 17 steps** (21 cases; the calls are the same in 168 of the
+  247). Behind in 10: three `rx_cb_distant` cases only a truth-built sequence repairs (`r0_7f542ba59050`,
+  `r0_9c85ff49a8e0`, `r0_fb40b893a044`), where the control stops after the breaker (`inspect`, `correct_topology`,
+  `finish`; 1 of 2 repaired, declared resolved) and the first arm goes on to fit the line; four of the five cases it
+  loses against the supervised model (all but `r0_007c37519b53`); and one case each of `cb2_dangling`, `cb2_mixed`
+  and `meter_rx2`. Ahead in 11: three cases in which the first arm's adapter runs out of its 16 actions repeating
+  breaker calls (`r0_566f34094a8a`, `r0_c83a69b4802b`, `r0_c19207e4273d`), and eight in which the first arm's
+  episode ends with a healthy object damaged (three of them `rx_cb_meter` cases).
+- **The union of the stored evaluations**, now 20 (19 RL adapters and the supervised model): 237 of the 247 solvable
+  cases are solved by at least one, as before, so this adapter adds no case; 236 are declared resolved by at least
+  one (235 before), 132 are solved by every one and 10 by none, the same ten. Of this adapter's 31 unsolved cases 21
+  are solved by at least one other evaluation; 22 have one error left, 8 have two, and one has none but a damaged
+  healthy object; the rule expert solves 11 of the 31.
+- **What it says.** (a) Without forks the last 24 steps add solved cases where the 24 before them added none: 207,
+  207 and 216. The earlier run without forks, stage A in cell `minimal_rl_20261122`, read 205, 198 and 187 at the
+  same three points. The two cells' update code and settings differ and no run isolates which difference matters, so
+  one curve of either kind is weak ground. (b) On the count the forks' lead after 17 steps (215 against 207) is not
+  there after 65: the control reaches that level from sampled episodes alone, and neither forked run holds it (211
+  and 208). What the forked runs lose with more steps (solved cases handed off, `undo` calls, long episodes) the
+  control shows at none of its three points. (c) The reading of 2026-12-02 and 2026-12-03, that the forks are what
+  reaches the cases beyond the rule expert, gets a third point: the control stands at 43 of 63 there, above the
+  supervised model's 37, below the first arm's 47 after 17 steps and between the two forked runs after 65 (46 and
+  41). The forks reach those cases sooner; with enough steps the sampled episodes reach most of them. (d) For the
+  aim, accuracy: no stored adapter is above 216, the three best (216, 215 and 213) are not told apart by one pass,
+  and this one differs from each of the other two on 21 and 23 cases. It ends its episodes the cleanest of the
+  three. Nothing has been run from it, so whether it is a better start for forks or a beam than the first arm's
+  adapter after 17 steps is not known.
+- **The ninth iteration and the clock.** Rollout from 03:33 UTC, cut by a preemption at 03:35 UTC and run again on
+  gr102 from 03:45 to 05:17 UTC: 89 of 96 on the line to watch. Update 05:17:51 to 07:42:07 UTC, eight steps on 502
+  rows, with the integrity checks passed. Evaluation 07:42:36 to 09:07:27 UTC, 1 h 25 min for the 300 cases. Job
+  25507721 completed at 09:07:45 UTC: eight starts, seven preemptions and 23.0 card-hours for iterations 3 to 8 and
+  the evaluations after 41 and 65 steps.
+- **The spare links.** Jobs 25507722, 25507723, 25507725 and 25507726 each got a card within a minute of the link
+  before it, found the run at its target and left after 31 to 35 seconds (09:08 to 09:12 UTC). Job 25507727, the one
+  still waiting when the queue was read at 09:11:32 UTC, was cancelled at 09:11:33 UTC with the session's script, on
+  the user's standing word of 2026-12-02: the manifest stood at iteration 9 and the evaluation of `iteration_008`
+  was written with its 300 cases. Nothing of the control is queued, and the order of 2026-12-02 for it (`control 9`)
+  is carried out.
+- **The accuracy arm at 09:09 UTC.** Its first link ended at its 12 hours at 06:34:40 UTC (13.1 card-hours), in the
+  forks of the second rollout with 13 of the 32 cases forked; the second link, 25538558, got a card 41 minutes later
+  and runs on gr102 since 07:16:16 UTC. The second rollout reads 112 of 128 on the line to watch (107 in the first),
+  all 32 cases are forked, and the second update, eight steps, was loading its model at 09:09 UTC. The evaluation
+  after 9 steps follows that update.
+- **The watch** is set again on the arm's second evaluation (floor 95 of 128 on its line to watch) and on the jobs'
+  status.
+
 ## 11. The accuracy arm (drafted 2026-12-02, deployed 2026-12-02 at 23:18 UTC, submitted 2026-12-03 at 15:37 UTC)
 
 **Why.** The user's aim since 2026-12-02 is accuracy ("We aim at improving the accuracy right now"), and asked for
@@ -3860,6 +3988,10 @@ What was done on it by 23:26 UTC (section 10 has the record):
 - **A row option for the beam's candidate at an earlier state is drafted** (`forks.earlier_beam_rows`, section 12),
   on the user's word of 2026-12-03 ("Yes, draft it"): code and tests on this branch, off by default, not on the
   cluster. This arm runs without it.
+- **The control's evaluation after 65 steps closed at 09:07 UTC on 2026-12-04** (section 10): 216 of 247 without
+  forks, 215 declared resolved. This arm's start, the first arm's adapter after 17 steps (215, all declared
+  resolved), was chosen as the best evaluated adapter; it is now one of two at that level, which differ on 21 cases
+  (11 one way, 10 the other).
 - **Still to come**: the evaluations after 9 and 17 steps, against the start's 215.
 
 ## 12. A row option for the beam's candidate at an earlier state (`forks.earlier_beam_rows`; drafted 2026-12-04, not deployed)
