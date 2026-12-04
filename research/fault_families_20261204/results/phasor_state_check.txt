@@ -1,0 +1,2 @@
+no_error                   n 120 | sum of squares against the phasors: median 96.4 | the estimate's own chi-square: median 95.7 | channels compared 122 | correlation of the two 0.999
+telemetry_no_disturbance   n 120 | sum of squares against the phasors: median 125.3 | the estimate's own chi-square: median 96.1 | channels compared 122 | correlation of the two 0.829

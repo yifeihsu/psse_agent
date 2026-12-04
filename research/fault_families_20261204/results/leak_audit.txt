@@ -1,0 +1,26 @@
+format variants per family (one entry means one format):
+   no_error {0: 120}
+   telemetry_no_disturbance {0: 120}
+   distinct formats across families: 1
+   metadata keys of no_error that some other family lacks or has: ['noise_contract'] | variants 1
+   metadata keys of telemetry_no_disturbance that some other family lacks or has: none missing | variants 1
+
+feature: median by family, and how well it separates the first family from each other (AUC, 0.5 = cannot)
+  line_current_gap            no_error 0.002594 | telemetry_no_disturbance 0.002589 || AUC vs telemetry_no_disturbance: 0.518
+  transformer_current_gap     no_error 0.0006125 | telemetry_no_disturbance 0.0006259 || AUC vs telemetry_no_disturbance: 0.512
+  line_current_gap_rms        no_error 0.0009623 | telemetry_no_disturbance 0.0009879 || AUC vs telemetry_no_disturbance: 0.516
+  max_v2                      no_error 0.0001458 | telemetry_no_disturbance 0.0001436 || AUC vs telemetry_no_disturbance: 0.482
+  max_v0                      no_error 0.0001459 | telemetry_no_disturbance 0.0001399 || AUC vs telemetry_no_disturbance: 0.447
+  max_zero_sum                no_error 0.0002157 | telemetry_no_disturbance 0.0002091 || AUC vs telemetry_no_disturbance: 0.482
+  max_i2                      no_error 0.0001596 | telemetry_no_disturbance 0.0001655 || AUC vs telemetry_no_disturbance: 0.545
+  p_gap_sigma                 no_error 2.213 | telemetry_no_disturbance 2.355 || AUC vs telemetry_no_disturbance: 0.627
+  q_gap_sigma                 no_error 2.212 | telemetry_no_disturbance 2.462 || AUC vs telemetry_no_disturbance: 0.657
+  vm_gap_sigma                no_error 1.632 | telemetry_no_disturbance 2.028 || AUC vs telemetry_no_disturbance: 0.708
+  vm_gap_signed_mean_sigma    no_error -0.0004262 | telemetry_no_disturbance 0.0337 || AUC vs telemetry_no_disturbance: 0.561
+  reference_angle_deg         no_error -0.0008824 | telemetry_no_disturbance -0.001598 || AUC vs telemetry_no_disturbance: 0.425
+
+5-fold classifier, no_error vs telemetry_no_disturbance, all features: AUC 0.934 (+- 0.029)
+
+5-fold classifier, no_error vs telemetry_no_disturbance, phasor-only features (no SCADA reading enters): AUC 0.550 (+- 0.063)
+
+5-fold classifier, no_error vs telemetry_no_disturbance, SCADA vector alone: AUC 0.399 (+- 0.060)

@@ -1,0 +1,15 @@
+== a stale line that is also the faulted line: 131 cases; after each line fit the fault's effect is recomputed from the model as it stands
+ start: locate_first
+   after fit 1: reached 130 | R and X within tolerance 109 | estimate passes 107 | both 94 | stopped: {'fault fit not accepted': 1}
+   after fit 2: reached 130 | R and X within tolerance 128 | estimate passes 119 | both 117
+   after fit 3: reached 130 | R and X within tolerance 130 | estimate passes 121 | both 121
+   after fit 4: reached 130 | R and X within tolerance 130 | estimate passes 121 | both 121
+   fault position error after the last fit: median 0.0159 max 0.1575
+   fault position error after the first fit: median 0.1035 max 0.3515
+ start: fit_first
+   after fit 1: reached 131 | R and X within tolerance 123 | estimate passes 117 | both 109
+   after fit 2: reached 131 | R and X within tolerance 130 | estimate passes 121 | both 120
+   after fit 3: reached 131 | R and X within tolerance 131 | estimate passes 122 | both 122
+   after fit 4: reached 131 | R and X within tolerance 131 | estimate passes 122 | both 122
+   fault position error after the last fit: median 0.0145 max 0.1505
+   fault position error after the first fit: median 0.0524 max 0.2136

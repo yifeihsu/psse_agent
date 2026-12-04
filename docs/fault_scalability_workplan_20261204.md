@@ -1,21 +1,31 @@
 # Fault families and IEEE 118 in the minimal environment: architecture and experiment workplan (2026-12-04)
 
-**Status: a proposal for sign-off. Nothing in it is built.** Branch `claude/psse-agent-fault-scalability-4fcd65`,
-started at `b1c830b` (`claude/minimal-rl-c1-cell-20261129`). The audit behind it was read-only. The measurements of
-section 2.4 ran existing code on stored suites on this machine and wrote to a scratch folder only. No cluster
-action was taken; the worktree `c1-cell-20261129` and `/scratch/yx3882/minimal_rl_20261128` were not touched.
+**Status: a proposal for sign-off, revised the same day. Nothing in it is built.** Branch
+`claude/psse-agent-fault-scalability-4fcd65`, started at `b1c830b` (`claude/minimal-rl-c1-cell-20261129`).
 
-Sections: 1 constraints, 2 audit, 3 design for the fault families, 4 design for IEEE 118, 5 experiments,
-6 phases and cost, 7 decisions that need a word, 8 what RL is expected to learn and the risks.
+**Revision of 2026-12-04, after the first reading.** The direction given was: IEEE 14 and the new error types
+first, IEEE 118 after. So (a) the order of work is turned round (sections 5 to 7); (b) the open problems of the
+fault families were measured on IEEE 14 before any change to the environment
+(`docs/fault_families_feasibility_20261204.md`, scripts and printed results in
+`research/fault_families_20261204/`), and section 3 is rewritten on those numbers; (c) section 4 (IEEE 118)
+stands as it was and waits.
+
+The audit was read-only. The measurements ran existing code on this machine and wrote to a scratch folder. No
+cluster action was taken; the worktree `c1-cell-20261129` and `/scratch/yx3882/minimal_rl_20261128` were not
+touched.
+
+Sections: 1 constraints, 2 audit, 3 design for the fault families on IEEE 14, 4 design for IEEE 118 (deferred),
+5 experiments, 6 phases and cost, 7 decisions that need a word, 8 what RL is expected to learn and the risks.
 
 ## 1. What is asked, and what binds it
 
 Two extensions of `psse_env/minimal` (contract `minimal_env_v1`) and of its one-step-fork RL:
 
 - **A, fault families.** High-impedance faults (HIF), three-phase unbalance and harmonic sources, alone and
-  together with the three families the environment has (topology, line parameters, measurements).
+  together with the three families the environment has (topology, line parameters, measurements). **First, on
+  IEEE 14.**
 - **B, scale.** IEEE 118: zero-shot transfer of the IEEE 14 adapters, adaptation on IEEE 118, the rule expert as
-  the baseline.
+  the baseline. **After A.**
 
 Binding, as stated in the request:
 
@@ -119,7 +129,8 @@ Auxiliary tables, measured on the stored all-family suites (160 cases on IEEE 14
 | Sequence magnitudes of the currents only | 1,152 | 10,599 |
 | Harmonic magnitudes per bus, six orders and total | 745 | 6,172 |
 
-How readable they are (truth-side read of the raw tables):
+How readable they are (truth-side read of the raw tables; a first read on 16 to 24 cases per family, since
+repeated on 131, 162 and 120 IEEE 14 cases in the feasibility study, whose numbers section 3 uses):
 
 - **HIF.** The true line is the one with the largest zero-sequence part of its two terminal currents' sum in 24
   of 24 cases on each system, and the largest phase deviation names the faulted phase in 24 of 24.
@@ -151,7 +162,10 @@ How readable they are (truth-side read of the raw tables):
    unbalance cases get what OpenDSS produced. Any systematic difference between the two is a family label. The
    study of 2026-09-26 found two such features on IEEE 14: a negative-sequence background over the whole network
    in the unbalance corpus (its generators do not hold phase voltage) and the harmonic model's resonance at the
-   bus-9 capacitor. A learner shown phasors and spectra will find features of this kind first.
+   bus-9 capacitor. A learner shown phasors and spectra will find features of this kind first. Measured since
+   (feasibility study): the largest distortion is at bus 9 in 96 of 120 harmonic cases and at bus 3 in the other
+   24, whatever the source; the reference bus is an ideal source, so it tops every unsigned unbalance column;
+   and the rotated phasors are not those of the true state (trap 10).
 4. **Small physical populations on IEEE 14.** 131 detectable HIF windows, all on lines 1 to 7, 113 of them in the
    100 to 200 ohm band; 162 unbalance rows on 9 buses. Suites of the present size would repeat windows many times
    and teach "an HIF is on lines 1 to 7".
@@ -167,6 +181,11 @@ How readable they are (truth-side read of the raw tables):
 9. **Numerical tools carry constants.** The kernel already passes a normalized-residual level of 4.0 to the meter
    repair; the HIF prediction sets meters aside at the same level. They are inside the estimators, not in
    observations or preconditions, and are listed so that nobody is surprised.
+10. **Phasors of balanced cases follow the SCADA noise.** The generator rotates them from a fit of the case's
+    `clean_measurements`, which on the balanced families is the noisy vector. They are therefore the estimate of
+    the readings, not the true state: readings and phasors disagree by the estimate's own chi-square (median
+    96.4) where a three-phase solve gives 125.3. A classifier tells the two generation paths apart at AUC 0.93 on
+    healthy IEEE 14 cases, and at 0.55 once no SCADA reading enters its features.
 
 ### 2.6 Where the request and the record differ
 
@@ -182,28 +201,52 @@ How readable they are (truth-side read of the raw tables):
   often; the rate of looks on cases without a physical disturbance is therefore a number to report.
 - "Topology" on IEEE 118 can only mean line status. The IEEE 14 adapters learned the breaker form of the call.
 
-## 3. Design for the fault families (contract `minimal_env_v2`)
+## 3. Design for the fault families on IEEE 14 (contract `minimal_env_v2`)
 
 `v2` is a superset. `v1` stays byte for byte what it is, so the live cell, the stored results and the existing
 adapters are unaffected. The tool list is fixed by a run's configuration and is the same on every case.
 
+This section was rewritten after the feasibility study (`docs/fault_families_feasibility_20261204.md`): 724
+IEEE 14 cases of every family, 393 cases with a stale line beside an HIF and 240 healthy cases for the path
+audit, all read with the truth and with the estimator unchanged. Every number below is from it. What differs
+from the first version is marked **(changed)**.
+
 ### 3.1 Actions
 
-Three new actions, one per physical family. Each changes the state, makes a version and can be undone.
+Four new actions. Each changes the state, makes a version and can be undone.
 
 | Action | Arguments | What the kernel does |
 |---|---|---|
-| `locate_hif` | `line`, `phase` (a, b, c) | Two-terminal estimate on that line and phase; records the location; from then on the estimate subtracts the fitted fault's effect from the measurements |
-| `locate_unbalance` | `bus` | Records the location; the estimate reads positive-sequence voltage magnitudes in place of phase-a ones |
-| `locate_harmonic_source` | `bus` | Single-source fit at that bus; records the location; the estimate reads fundamental values in place of true-RMS ones |
+| `reduce_readings` **(changed: new)** | `source`: `phasors` or `spectra` | From then on the estimate, the meter repair and the line fit read the measurements minus what that source shows is not balanced fundamental. With `phasors`: phase-a minus positive-sequence voltage, and the negative- and zero-sequence power. With `spectra`: true-RMS minus fundamental voltage, and the harmonic power in the flows. No object is named |
+| `locate_hif` | `line`, `phase` (a, b, c) | Two-terminal estimate on that line and phase; records the location; from then on the estimate also subtracts the fitted fault's effect, recomputed from the model as it stands |
+| `locate_unbalance` | `bus` | Records the location. No numerical effect **(changed)** |
+| `locate_harmonic_source` | `bus` | Records the location; adds the harmonic power the source injects at that bus (two channels) |
 
-Refusals stay the six form codes: wrong type or value, unknown object, the same location already recorded, the
-numerical tool failing (for example a fault position outside the line). No action requires a view to have been
-looked at or any quantity to exceed any level. `finish` keeps its two outcomes.
+**Why the reduction of the readings is a step of its own (changed).** The first version put the phase-voltage
+correction inside `locate_unbalance` and, as the legacy provider does, inside the HIF's effect. An HIF needs
+it (77 of 131 cases pass with the fault's shunt alone, 122 with it), and by itself it clears an unbalance case
+(138 of 162; 154 with the power part). Bundled, almost any HIF location therefore clears an unbalance case:
+3,558 wrong locations in 139 of 162 cases, with fitted resistances of thousands of pu. The estimate would
+appear to confirm a fault on a line where there is none. As a step of its own the reduction clears the
+unbalance case, leaves an HIF case failing until the right line and phase are named (0, then 123 of 131), and
+a named HIF on an unbalance case changes the estimate's verdict 3 times in 4,171. The harmonic side is the
+same: the reduction clears 113 of 120 whichever bus is named afterwards, so the bus must not look like the
+thing that cleared it.
 
-Why three tools and not one with a `kind` argument: the forks force every other tool at every state, so three
-tools make the forks try each family at each state. That is the exploration the frozen student lacked on IEEE 118
-(it never asked for spectra: harmonic 0 of 16). The price is three more branches per state (section 4.3).
+**Why a location is a standing term.** The fault's effect depends on the line table. When the faulted line is
+itself stale, one line fit leaves the pair unsolved in 37 of 131 cases (location first) or 22 (fit first); with
+the effect recomputed after every fit, a second and third fit bring it to 121 or 122, the level of an HIF
+alone. So the term follows the model, and a line may be fitted again.
+
+**Refusals** stay form codes: wrong type or value, unknown object, the same location or reduction already
+recorded, the numerical tool failing. For `locate_hif` the last is frequent and is geometry, not a level: on
+58% of the wrong lines and phases tried the two-terminal estimate has no position inside the line or no
+positive resistance. No action requires a view to have been looked at or any quantity to exceed any level.
+`finish` keeps its two outcomes.
+
+**Why three locations and not one with a `kind` argument.** The forks force every other tool at every state,
+so three tools make the forks try each family at each state. That is the exploration the frozen student lacked
+on IEEE 118 (it never asked for spectra: harmonic 0 of 16). The price is more branches per state (section 4.3).
 
 ### 3.2 Views
 
@@ -211,34 +254,84 @@ Two views join `estimate` and `breakers`. Both are complete tables of fixed tran
 threshold, no flag, no candidate list, no row left out (on IEEE 118 paged as in section 4.1). Neither is shown
 unless asked for; once asked for it stays in the prompt, since measurements do not change.
 
-- `phasors`. Per bus: the three phase magnitudes and the zero-, positive- and negative-sequence magnitudes. Per
-  line: for each phase the magnitude of the sum of the two terminal currents, and the sequence magnitudes at each
+- `phasors`. Per bus: the three phase magnitudes, the zero-, positive- and negative-sequence magnitudes, and the
+  negative- and zero-sequence active power the bus sends into its lines, signed **(changed)**. Per line: for
+  each phase the magnitude of the sum of the two terminal currents, and the sequence magnitudes at each
   terminal. No angle is printed, and none of these quantities depends on the angle reference.
 - `spectra`. Per bus: the magnitude at each order, the total, and the residual of the single-source fit with the
-  source at that bus (the scan's output for every bus, which is what locates a source; the raw magnitudes do not).
+  source at that bus (the scan's output for every bus).
 
-Measured on IEEE 14 in the environment's number format (six significant digits): 2,900 tokens for `phasors` and
-1,300 for `spectra`, so a prompt with both shown grows from about 8,700 to about 12,900 tokens. The forks give each
-view as a whole call, as they do the outcomes of `finish`; a model-written forced `inspect` would only explore
-the view the model already prefers.
+What each column allows, read with the truth:
 
-### 3.3 What can be conditioned, and what is only named
+| Object | Column | True object first |
+|---|---|---|
+| Faulted line | zero-sequence part of the two-terminal current sum | 131 of 131 |
+| Faulted phase | per-phase two-terminal current sum | 131 of 131 |
+| Unbalanced bus | negative-sequence voltage | 137 of 162 |
+| | negative-sequence current leaving the bus, unsigned | 0 of 162: the reference bus is first in every case |
+| | negative-sequence power sent into the lines, signed | 162 of 162; the next bus sends at most 1/12 of it |
+| Harmonic source | total distortion | 23 of 120 (bus 9 in 96 cases, bus 3 in 24) |
+| | single-source residual | 120 of 120; also with a stale line in the model (120 of 120) |
 
-| Family | Conditioning in the loop | Does the estimate judge the named object? | Scored at the end |
+The signed power column is the change. The reference bus is an ideal source in the three-phase model and
+supplies the unbalanced current, so an unsigned column would teach "the answer is the second row, never
+bus 1". A source that holds its voltage balanced exchanges no negative-sequence power, so the signed column
+has no such artifact. It is a fixed transform like the others, but it is a product of two measured quantities
+that I chose after seeing the numbers; whether it belongs in a view is decision 2.
+
+The single-source residual is this sharp because the generator and the scan share one harmonic network
+(lines, transformers and shunts only, current injected at the source only). That is a property of the
+simulation and has to be said wherever the harmonic rows are reported.
+
+Size on IEEE 14 in the environment's number format: about 3,000 tokens for `phasors` (2,900 measured for the
+first version, plus the new column) and 1,300 for `spectra`, so a prompt with both shown grows from about
+8,700 to about 13,000 tokens. The forks give each view as a whole call, as they do the outcomes of `finish`.
+
+### 3.3 What the estimate judges, and what only the terminal score judges
+
+| Family | What clears it from the estimate | Cases that then pass both tests | Does the estimate judge the named object? | Scored at the end |
+|---|---|---|---|---|
+| HIF | `reduce_readings(phasors)` and `locate_hif` | 123 of 131 | Yes: 0 of 3,256 fitted wrong lines or phases pass, the right line with a wrong phase included | line and phase |
+| Unbalance | `reduce_readings(phasors)` | 154 of 162 | No: nothing depends on the bus | bus |
+| Harmonic source | `reduce_readings(spectra)`; the location adds two channels | 113, and 115 of 120 with the location | No: a fit at a wrong bus passes for 653 of 1,440 wrong buses | bus |
+
+The cases that still fail sit at the two tests' own false-alarm rate (5 to 7%) and leave the suites at
+admission (section 3.6). Neither reduction changes a balanced case: it moves a reading by 0.3 sigma at most
+and never changes whether a meter, line or breaker case passes.
+
+So an HIF behaves like a correction: the model can try, read the new estimate and undo. An unbalance or a
+harmonic source is cleared by the reduction and named from the view, and the name is confirmed only by the
+terminal score.
+
+A balanced error beside a disturbance ("both" = the object repaired within the generator's tolerance and the
+estimate passing at the end):
+
+| Pair | Cases | Disturbance accounted for first | Balanced repair first |
 |---|---|---|---|
-| HIF | Yes, and it exists: the effect of the fitted fault on every channel | Yes: a wrong line or phase fits badly and leaves the footprint | line and phase |
-| Unbalance | Voltage channel only (phase-a to positive-sequence), from the phasors; the helper exists | No: the correction is the same whichever bus is named | bus |
-| Harmonic source | Voltage channel from the spectra; the harmonic power in P and Q from the fit at the named bus is new work and may be below the noise | Hardly | bus |
+| Meter beside an HIF | 131 | 123 | 117 |
+| Meter beside an unbalanced load | 162 | 154 | 150 |
+| Meter beside a harmonic source | 120 | 113 | 102 |
+| Stale line that is the faulted line, one fit | 131 | 94 | 109 |
+| The same after three fits | 131 | 121 | 122 |
+| Stale line sharing a bus with the faulted line | 131 | 120 | 117 |
+| Stale line elsewhere (64 of them visible at all) | 131 | 87 | 77 |
 
-So an HIF behaves like a correction: the model can try, read the new estimate and undo. An unbalance or a harmonic
-source is cleared from the estimate by its action, so that a meter, line or breaker error beside it can be
-repaired, but the bus itself is judged only by the terminal score. The model has to read it from the view.
+With the disturbance accounted for, the bad meter has the largest residual in 131, 158 and 119 cases (128,
+134 and 90 as the readings are). With a harmonic source and a stale line, the scan still ranks the source
+first, and the stale line is first by its multipliers in 87 of 120 cases once the readings are reduced (44 as
+they are). Not measured: a breaker error beside a disturbance, and a line fit beside an unbalanced load or a
+harmonic source, for which today's cases carry no scans.
 
-New numerical work, all in the kernel: (a) line and breaker corrections on a conditioned state (the multi-scan
-line fit must subtract the effect scan by scan); (b) the meter repair on a conditioned state without the legacy
-candidate filter, writing back the physical reading; (c) the harmonic correction of the RMS channels. Conditioning
-is kept as a term on the version, never as an edit of the line table, so the object-level audit of lines, meters
-and breakers is unchanged.
+New numerical work, all in the kernel and all prototyped outside it
+(`research/fault_families_20261204/cond.py`):
+
+1. The terms on a version: two reductions and the located fault, recomputed from the model as it stands. They
+   are never an edit of the readings or of the line table, so the object-level audit of lines, meters and
+   breakers is unchanged.
+2. The meter repair on the reduced vector, writing back the physical reading: the repaired value plus the
+   terms at that meter. The fault's effect at a meter reaches 10.6 sigma.
+3. The line fit with the terms subtracted scan by scan, which needs each scan's own phasors and spectra.
+4. No term on a channel declared exact. Without this guard the breaker cases diverged.
 
 ### 3.4 Scoring
 
@@ -248,54 +341,70 @@ One terminal score for every family, no intermediate term:
   or bus. Exact match.
 - A location with no true disturbance behind it is damage, at the weight of a damaged healthy object (0.25 each,
   0.5 in all).
+- A reduction of the readings changes no object and is not scored. It costs an action. **(changed: new)**
+- A meter repaired beside a disturbance is compared with the reading before the error, at the tolerance the
+  generator already declares for `measurement+hif` (3·sqrt(2) sigma), not with a fault-free reference.
+  **(changed)**
 - `solved` is every true error repaired or located and nothing damaged. The reward formula does not change.
+  Whether the estimate passes at the end is recorded, as today, and not scored.
 - The fault's position and resistance come from the kernel's fit, not from the model. They are reported per case
   and not scored. The legacy audit, with its 0.15 tolerance on position, stays as the second read-out it is today.
-- A case with no error is repaired by `finish` alone; anything else is damage or cost. IEEE 118 makes this class
-  necessary (trap 6).
+- A case with no error is repaired by `finish` alone; anything else is damage or cost.
 
 ### 3.5 Truth-built sequences, demonstrations, rule expert
 
-- `truth.py` gains the three locate actions with the true object. The order search it already has (up to six
-  orders, the first that ends repaired) decides whether a location has to come before a repair. Which order
+- `truth.py` gains the three locations with the true object and the two reductions. The order search it already
+  has (up to six orders, the first that ends repaired) decides the order. The study says what to expect: the
+  reduction before a meter repair, and a second fit on a stale line that is also the faulted one. Which order
   works, per class, is a result to report.
-- Demonstrations look at a view once, before the first location that needs it, and never on a case without a
-  physical disturbance. **That is the truth deciding when to look.** In the admitted suites the estimate carries a
-  footprint the student can read (section 2.4), but a supervised student may still look too rarely, above all on
-  IEEE 118, where the footprints differ. Teaching the look is left to the forks. A uniform opening look would be a
-  hand rule taught through demonstrations, and I do not propose it.
+- **Two things in a demonstration are decided by the truth and by nothing the student sees.** When to look: a
+  view once, before the first location that needs it, and never on a case without a disturbance. When to
+  reduce: on a case with a disturbance, because otherwise the demonstration would declare `resolved` on an
+  estimate that still fails, against everything `v1` taught; and never elsewhere. In the admitted suites the
+  estimate carries a footprint the student can read, but a supervised student may still look or reduce too
+  rarely. Teaching both is left to the forks, which force each view and each reduction at every state. A uniform
+  opening look or reduction would be a hand rule taught through demonstrations, and I do not propose it.
 - The rule expert runs under its own profile on the same roots and its episodes are translated mechanically:
-  accepted explanations become locate actions. They are replayed in the minimal environment and scored by the same
+  accepted explanations become locations. They are replayed in the minimal environment and scored by the same
   function. Its legacy-audit count is reported beside it, since hand-offs it was credited for earn nothing here,
   and on the new pairs it fails by construction (trap 8).
 
 ### 3.6 Suites and identifiability
 
-1. **Uniform cases.** Every case carries eight scans, phase voltages, both-end currents and spectra at one sigma,
-   in one format and one angle reference, and no family-only field. On IEEE 14 also the substation telemetry.
-2. **One source for the physical layer, or a proven equivalence.** Either every case's phasors come from the same
-   three-phase solve (with or without a disturbance), or the present mixture stays and a leak audit shows that a
-   classifier fed only the auxiliary tables cannot tell healthy corpus rows from synthesized ones. The audit is a
-   gate either way.
-3. **New corpora.** More HIF windows over every line the admission allows, more unbalance buses, eight scans per
-   window on both systems. Before they are built, the generator model of the three-phase network is reviewed
-   (the negative-sequence background of trap 3). OpenDSS runs on this machine (`opendssdirect` 0.9.4).
-4. **Composition.** A meter error is an overlay on the measurements, a line or breaker error an edit of the
-   operator's model; neither changes the physics, so both compose with a stored physical window that has the
-   scans. Two physical disturbances in one case need a joint simulation and are left out at first.
-5. **Admission.** Each atom alone at an effect ratio of at least 1.5, as the bus-branch compounds are admitted
-   today. Disturbances that are silent in SCADA are outside the main suites.
-6. **Classes.** Controls for each of the six atoms and a no-error class; the requested pairs `meter+hif`,
-   `rx+hif`, `cb+unbalance` (IEEE 14), `meter+harmonic`; and `meter+unbalance`, `rx+unbalance`, `rx+harmonic`,
-   `cb+hif` (IEEE 14). Pairs on the same object (a meter or a line error on the faulted line) form classes of
-   their own and are reported even if they turn out unsolvable.
-7. **Verification.** The truth pass in the `v2` environment gives the solvable share per class, which is the
-   denominator of every later table. Two more reads: how often a location on a neighbouring line or bus also
-   clears the estimate, and the rank of the true object in each view.
-8. **Splits.** Training, development and a test suite that is read once. Physical windows are split by window, so
-   that none appears on both sides.
+1. **Uniform cases.** Every case carries eight scans, and every scan its own phase voltages, both-end currents
+   and spectra, at one sigma, in one format and one angle reference, with no family-only field
+   (`noise_contract` among them). On IEEE 14 also the substation telemetry.
+2. **Phasors from the true state.** The phasors of a balanced case are rotated from its noise-free state, not
+   from a fit of its noisy readings (trap 10). The path audit (`research/fault_families_20261204/leak_audit.py`)
+   is the gate: on healthy cases a classifier must not tell a three-phase solve from a rotated state, with SCADA
+   readings among its features and without. Today it does, at AUC 0.93.
+3. **References and admission.** Each case carries the noise-free readings with the disturbance present and the
+   reading before any meter error. A case whose estimate still fails after the true diagnosis is not admitted
+   (5 to 7% per family in the study), as the balanced families already do; the count is reported per class.
+   Each atom alone is admitted at an effect ratio of at least 1.5, as today. Disturbances that are silent in
+   SCADA are outside the main suites.
+4. **Classes, in two stages.**
+   *Stage 1, no new simulation* (present corpora, overlays and model edits): each disturbance alone;
+   `meter+hif`, `meter+unbalance`, `meter+harmonic`; `rx+hif` on the faulted line, on a line sharing a bus and
+   on a line elsewhere; the classes `v1` has; a no-error class.
+   *Stage 2, new simulation:* `rx+unbalance` and `rx+harmonic` (scan windows for both); `cb+hif`,
+   `cb+unbalance`, `cb+harmonic` (substation telemetry derived from the three-phase solve); two disturbances in
+   one case.
+   Pairs on the same object are classes of their own and are reported even if they turn out unsolvable.
+5. **Populations.** Today: 131 HIF windows on lines 1 to 7, unbalanced loads at 9 buses, harmonic sources at 10.
+   Stage 1 can be built and verified on them. A training suite needs more windows over every line and bus the
+   admission allows (OpenDSS runs on this machine, `opendssdirect` 0.9.4), after a review of the generator model
+   of the three-phase network (trap 3). The number of distinct windows per class is reported with every suite.
+6. **Verification.** The truth pass in the `v2` environment gives the solvable share per class, which is the
+   denominator of every later table. Two more reads on the suite itself: the rank of the true object in each
+   view, and how often a wrong location also clears the estimate.
+7. **Splits.** Training, development and a test suite that is read once. Physical windows are split by window,
+   so that none appears on both sides.
 
 ## 4. Design for IEEE 118
+
+*Deferred until the fault families run on IEEE 14 (direction of 2026-12-04). The section is as first written,
+but for the branch count that closes 4.3.*
 
 ### 4.1 A prompt of the same size at any system size
 
@@ -348,92 +457,123 @@ minutes while the card idles, which the cluster's low-utilization rule punishes.
    whose return is far below any ceiling; its use is on solved ones, half of each iteration's cases.
 4. **Shared prompt across the forced calls of one state**: an engineering option to measure before building.
 
-The `v2` tool set raises the branches per state from 6.3 to about 10 (three locate tools, two views), so fork
-time per case grows by about half to three quarters on either system.
+The `v2` tool set raises the branches per state from 6.3 to about 12 (three locations, two reductions of the
+readings, two views; my arithmetic), so fork time per case about doubles on either system. The result cache of
+item 2 therefore pays on IEEE 14 as well.
 
 ## 5. Experiments
 
 Every count is against the cases a truth-built sequence repairs, with the full suite's count beside it.
-Comparisons are paired on the same roots.
+Comparisons are paired on the same roots. The order follows the direction of 2026-12-04: the IEEE 14 rows first.
 
 | Arm | Contract | Trained on | Evaluated on | Question |
 |---|---|---|---|---|
-| Truth-built sequences | both | | every suite | solvable set |
-| Rule expert, translated | both | | every suite | baseline on the same roots and score |
+| Truth-built sequences | v2 | | new IEEE 14 suite | solvable set per class |
+| Rule expert, translated | v2 | | the same | baseline on the same roots and score |
+| Supervised, all families | v2 | new IEEE 14 suite | new IEEE 14 suite; the old 300 | families |
+| Fork RL, all families | v2 | the same | the same | families |
+| *After the IEEE 14 families:* | | | | |
+| Truth-built sequences, rule expert | v1, paged | | IEEE 118, six classes | solvable set, baseline |
 | Supervised IEEE 14 adapter (198) | v1, paged | IEEE 14 | IEEE 118, six classes | zero-shot |
 | Fork RL IEEE 14 adapter (215) | v1, paged | IEEE 14 | the same | zero-shot |
 | The same adapter, whole tables | v1 | | a subset | what paging changes |
 | Supervised on IEEE 118 | v1, paged | 1,250 IEEE 118 cases | IEEE 118 and IEEE 14 | adaptation, and its cost on IEEE 14 |
 | Fork RL on IEEE 118 | v1, paged | the same | the same | adaptation |
-| Supervised, all families | v2 | new IEEE 14 suite | new IEEE 14 suite; the old 300 | families |
-| Fork RL, all families | v2 | the same | the same | families |
 | All-family adapter, zero-shot | v2, paged | | new IEEE 118 suite | families and scale |
 | Supervised and fork RL on IEEE 118 | v2, paged | new IEEE 118 suite | the same | adaptation |
 
-The old 300 development cases have 19 stored evaluations, so the paper's final rows come from test suites read
+The old 300 development cases have 21 stored evaluations, so the paper's final rows come from test suites read
 once. The two 625-case IEEE 118 draws serve as development and test for the scale study.
 
 ## 6. Phases, gates and cost
 
 | Phase | Where | Content | Gate before the next |
 |---|---|---|---|
-| 0 | this machine | Paged observation and `inspect` arguments; line-fit setting and result cache; truth pass and expert replay on IEEE 118 | IEEE 14 prompts identical byte for byte; IEEE 118 prompts under 16,000 tokens; solvable set per class |
-| 1 | cluster | Zero-shot rows on IEEE 118, with truth and expert | A read that decides where adaptation starts |
-| 2 | cluster | Supervised and fork RL adaptation on IEEE 118 | |
-| 3 | this machine, beside 1 and 2 | `v2`: views, locate actions, kernel conditioning, scoring, truth builder, expert translation; corpora and suites for IEEE 14 | Leak audit passes; solvable share per class; no change to `v1` |
-| 4 | cluster | Supervised and fork RL on IEEE 14, all families | On the old cases, paired, not worse than the adapter at 215 |
-| 5 | both | IEEE 118 corpora with eight scans, suites, zero-shot and adaptation under `v2`; the line-status family | |
-| 6 | cluster | Test suites, once | |
+| F0, done | this machine | Feasibility study on IEEE 14: what clears each family, what the estimate judges, the views, the pairs, the path audit | |
+| F1 | this machine | `v2`: terms on a version, the four actions, the two views, scoring, truth builder, expert translation. Generator: uniform cases, phasors from the true state, references, admission, the stage-1 classes | `v1` prompts and results identical byte for byte; path audit passes; solvable share per class; rank of the true object in each view; prompt size |
+| F2 | this machine | New corpora (scan windows for unbalance and harmonic cases, more HIF windows), the stage-2 classes, training, development and test suites | The same gates on the larger suites |
+| F3 | cluster | Supervised and fork RL on IEEE 14, all families | On the old cases, paired, not worse than the adapter at 215 |
+| S0 | this machine | Paged observation and `inspect` arguments; line-fit setting and result cache; truth pass and expert replay on IEEE 118 | IEEE 14 prompts identical byte for byte; IEEE 118 prompts under 16,000 tokens; solvable set per class |
+| S1 | cluster | Zero-shot rows on IEEE 118, with truth and expert | A read that decides where adaptation starts |
+| S2 | cluster | Supervised and fork RL adaptation on IEEE 118 | |
+| S3 | both | IEEE 118 corpora with eight scans, suites, zero-shot and adaptation under `v2`; the line-status family | |
+| T | cluster | Test suites, once | |
+
+F1 and F2 need no cluster. Every cluster phase waits for an explicit word.
 
 Card time, from the recorded rates (my arithmetic): evaluation 1.6 card-hours per 300 cases; the supervised pass
-50 for 14,823 rows; a fork RL arm of nine iterations 72.
+50 for 14,823 rows; a fork RL arm of nine iterations 72 under `v1`, and about twice that under `v2`, whose states
+have about twice the branches.
 
 | Item | Card-hours |
 |---|---|
-| Phase 1: three zero-shot rows on 625 cases, one whole-table reference | about 25 |
-| Phase 2: supervised (about 15) and one fork RL arm (about 95) on IEEE 118 | about 110 |
-| Phase 4: supervised (45 to 90) and one fork RL arm (115 to 130), all families | 160 to 220 |
-| Phase 5: zero-shot and one adaptation arm on IEEE 118, all families | 110 to 140 |
-| Phase 6 | about 30 |
+| F3: supervised (45 to 90) and one fork RL arm (135 to 155), all families on IEEE 14 | 180 to 245 |
+| S1: three zero-shot rows on 625 cases, one whole-table reference | about 25 |
+| S2: supervised (about 15) and one fork RL arm (about 95) on IEEE 118 | about 110 |
+| S3: zero-shot and one adaptation arm on IEEE 118, all families | 110 to 140 |
+| T | about 30 |
 
-About 450 to 550 card-hours for one arm of each kind; repeats and seeds come on top. A new cluster directory and
-read-only copies of two adapter folders are needed from phase 1. One of them lies inside the protected directory,
-so that copy needs its own word.
+About 460 to 550 card-hours for one arm of each kind, of which 180 to 245 for the IEEE 14 families; repeats and
+seeds come on top.
 
 ## 7. Decisions that need a word
 
-Each is stated with what I recommend and the alternative.
+After the direction of 2026-12-04: decision 8 is settled (IEEE 14 and the new error types first), and
+decisions 6 and 7 belong to IEEE 118 and wait. The others are restated on the measurements; each gives what I
+recommend and the alternative.
 
-1. **Physical disturbances as actions.** Three reversible locate actions with conditioning, `finish` unchanged.
-   Alternative: a diagnosis inside `finish`, which gives no conditioning and cannot be forked as whole calls.
-2. **Views.** `phasors` and `spectra` as complete tables of fixed transforms, the single-source scan included.
-   Alternative: raw phasors and spectra only, which leaves the sum of two phasors to the model and a harmonic
-   source that cannot be read.
-3. **Looking.** No gate; a look costs one action; demonstrations look only before a location; forks enumerate the
-   views. Alternatives: a higher price for a look, or a uniform opening look in the demonstrations.
-4. **Scoring.** Exact line and phase, exact bus; a false location is damage; position and resistance reported, not
+1. **Physical disturbances as actions (changed).** Three reversible locations, and the reduction of the readings
+   as an action of its own with two sources; `finish` unchanged. Alternative A: the reduction inside the
+   locations, as first proposed and as the legacy provider does for an HIF; measured, a false HIF location then
+   clears 139 of 162 unbalance cases. Alternative B: a diagnosis inside `finish`, which gives no conditioning
+   and cannot be forked as whole calls.
+2. **Views (changed).** `phasors` and `spectra` as complete tables of fixed transforms, with the signed
+   sequence-power column and the single-source residual. Alternative: unsigned columns only, in which the
+   unbalanced bus is first in 137 of 162 cases by voltage and in none by current; or raw phasors and spectra,
+   which leave the sum of two phasors to the model and a harmonic source that cannot be read.
+3. **Looking and reducing.** No gate; each costs one action; demonstrations show a look and a reduction only on
+   cases with a disturbance, which is the truth deciding; forks enumerate both. Alternatives: a higher price,
+   or a uniform opening look and reduction in the demonstrations (a hand rule).
+4. **Scoring.** Exact line and phase, exact bus; a false location is damage; a reduction is not scored; a meter
+   beside a disturbance is compared with the reading before the error; position and resistance reported, not
    scored; the rule expert translated under the same score, with its legacy count beside it.
-5. **Suites.** Uniform cases, new corpora, the leak audit as a gate, the class list of section 3.6, admission at
-   the effect floor. To settle: one physical source for every case, or the present mixture with the audit.
-6. **Paging.** Pages of 16, 24 and 128 in the stated order, byte-identical on IEEE 14, in spite of the direction
-   of 2026-11-15. Alternative: whole tables.
-7. **Line status on IEEE 118.** Build the family in phase 5. Alternative: leave topology out of the IEEE 118
-   claims.
-8. **Order of work.** Scale first under `v1` (phases 0 to 2), families beside it (phase 3).
-9. **Throughput defaults.** The sparse line-fit setting, the result cache, the per-state bound.
-10. **Cluster.** A new directory for this phase and copies of the two adapters, one of them out of the protected
-    directory. Nothing is asked for now; phase 0 needs no cluster.
+5. **Suites (changed).** Stage 1 from the present corpora, stage 2 after new simulations; uniform cases with
+   auxiliary data on every scan; phasors of balanced cases from the true state; admission by the true diagnosis;
+   the path audit as a gate. To settle: whether training may start on the present populations (131 fault windows
+   on 7 lines, unbalance at 9 buses, sources at 10) or waits for the new corpora. I recommend it waits: a suite
+   of the present populations teaches where the disturbances are.
+6. **Paging.** With IEEE 118.
+7. **Line status on IEEE 118.** With IEEE 118.
+8. **Order of work.** Settled: fault families on IEEE 14 first.
+9. **Throughput defaults.** The result cache now also for IEEE 14, since `v2` about doubles the branches per
+   state; the per-state bound. The sparse line-fit setting concerns IEEE 118.
+10. **Cluster.** Nothing is needed for F1 and F2. F3 needs a new directory, and, if it is to start from a `v1`
+    adapter and not from the base model, a read-only copy of that adapter's folder; one of the two candidates
+    lies inside the protected directory, so that copy needs its own word.
 
 ## 8. What RL is expected to learn, and the risks
 
-- **When to look.** Supervised training cannot teach it where the footprint differs from IEEE 14's; the forks can.
-- **Which object, when the estimate does not judge it.** The unbalance bus and the harmonic source are read from a
-  table and confirmed only by the terminal score.
+- **When to look and when to reduce.** Demonstrations show both only where the truth says a disturbance is;
+  supervised training cannot teach the decision, the forks can.
+- **Which family.** The first estimate does not say. After `reduce_readings(phasors)` an unbalance case passes and
+  an HIF case does not; after `reduce_readings(spectra)` a harmonic case passes and nothing else changes.
+- **Which object, when the estimate does not judge it.** The unbalanced bus and the harmonic source are read from
+  a table and confirmed only by the terminal score.
+- **Restraint.** On an unbalance case a named HIF changes nothing in the estimate, so nothing but the terminal
+  score discourages it.
+- **Order in a pair.** The disturbance first for a meter; the fit first, and a second fit, on a stale line that is
+  also the faulted one.
 - **When to stop on a healthy case that fails the tests.** 8.5% of healthy IEEE 118 snapshots do.
-- **Location before or after repair** in a pair.
-- Risk: the conditioned line fit may not separate a line error from a fault on the same or a neighbouring line.
-  Those classes are reported as they come out.
-- Risk: the leak audit may fail for the mixed sources; then every case must come from one three-phase solve, which
-  also means deriving the IEEE 14 substation telemetry from that solve.
+- Risk: single disturbances may be too easy to carry a claim. Each is one column of one view (131 of 131, 162
+  of 162, 120 of 120 with the truth). If the supervised student already solves those classes, the fork arm can
+  only gain on when to look, on the pairs and on restraint. That is a result either way, but "RL beats
+  supervised on the new families" should not be promised.
+- Risk: the harmonic rows are as sharp as they are because one network model generates the spectra and fits
+  them. The paper has to say so.
+- Risk: the breaker pairs are unmeasured, and substation telemetry derived from a three-phase solve is new work.
+- Risk: the populations are small (section 3.6, item 5); new corpora may change the admitted share and the
+  reads of section 3.2.
+- Risk: after the generator repair the path audit may still fail for a reason not yet seen; then every case
+  must come from one three-phase solve.
 - Risk: zero-shot on IEEE 118 may be low for reasons of format (a page header and non-contiguous bus numbers the
   adapters never saw). The whole-table arm and the first adaptation steps tell format from substance.

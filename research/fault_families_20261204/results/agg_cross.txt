@@ -1,0 +1,22 @@
+== a meter error beside an unbalanced load or a harmonic source
+ three_phase_unbalance: n 162 | true meter has the largest residual: as it is 134, after the reduction 158 | estimate passes after the reduction alone 0 | reduction at the meter, sigma: median 0.008 max 2.81
+    reduce -> repair: ran 162 | reading within tolerance 162 | estimate passes 154 | both 154 | error sigma median 0.664 max 3.44
+    repair -> reduce: ran 162 | reading within tolerance 159 | estimate passes 152 | both 150 | error sigma median 0.814 max 4.94 | passes before the reduction 0
+ harmonic: n 120 | true meter has the largest residual: as it is 90, after the reduction 119 | estimate passes after the reduction alone 0 | reduction at the meter, sigma: median 0.03 max 1.33
+    reduce -> repair: ran 120 | reading within tolerance 119 | estimate passes 114 | both 113 | error sigma median 0.999 max 4.25
+    repair -> reduce: ran 120 | reading within tolerance 111 | estimate passes 103 | both 102 | error sigma median 1.105 max 10.97 | passes before the reduction 0
+
+== harmonic source with one stale R or X in the operator's model
+ n 120 | scan ranks the source first 120 | second/best score ratio: median 225.849 min 1.03
+ estimate passes: as it is 0 | after the reduction 43
+ stale line first by multiplier: as it is 44 | after the reduction 87 | within the first three after the reduction 93
+ what the stale line changes in the reduction, sigma: median 0.053 max 2.55
+ scan misses: []
+ lines 98: scan first 98 | transformers 22: scan first 22
+
+== the sequence correction as a step of its own
+ HIF, n 131: passes after the sequence correction alone 0 | with the fault's shunt added 123 | shunt fitted on the reduced readings 123
+   chi-square medians: after sequence 192.92 | with shunt 94.57
+ unbalance, n 162: passes after the sequence correction alone 154
+   every line and phase named as an HIF on top of it: tried 9720 | fit accepted 4171 | estimate passes 3985 | verdict differs from the correction alone 3 | fitted resistance below 100 pu 41, below 10 pu 4
+   cases with at least one named HIF that changes the verdict: 3
