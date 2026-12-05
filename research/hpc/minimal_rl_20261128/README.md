@@ -10,8 +10,9 @@ steps and the evaluation of `iteration_002`; it is COMPLETE since 13:27 UTC, at 
 development cases. The training pass of stage B's adapter (`mrc-train-pass`, jobs
 25135862 to 25135866) is COMPLETE since 2026-11-30, 05:05 UTC, and the deterrence smoke
 (`mrc-c1_deterrence_smoke`, job 25154254) since 08:31 UTC. The source on the cluster was at 64c23b8 (redeployed
-2026-11-30 with stage B's seed in the first arm) until 2026-12-02, 23:18 UTC, and is at da9e404 since** (section
-10). Both smokes (jobs 25123218 and 25154254) ran to their end and show every point section 5 lists for them.
+2026-11-30 with stage B's seed in the first arm) until 2026-12-02, 23:18 UTC, at da9e404 until 2026-12-05, 21:44
+UTC, and is at ee7c325 since** (section 10). Both smokes (jobs 25123218 and 25154254) ran to their end and show
+every point section 5 lists for them.
 
 **An accuracy arm is DRAFTED (2026-12-02, on the user's word "Yes, draft it") and DEPLOYED since 2026-12-02,
 23:18 UTC: `c2_accuracy`, from the first arm's adapter after 17 optimizer steps, with its config, a smoke, three
@@ -37,13 +38,17 @@ UTC: 212, 214 and 215 of the 247 solvable cases after 1, 9 and 17 steps, against
 was SUBMITTED on 2026-12-04 at 14:58 UTC on the user's word ("Yes, submit it"): the control goes on from iteration 9
 to 15 (jobs 25665731, 25665732 and 25665734 to 25665737), with evaluations after 89 and 113 steps. It is COMPLETE
 since 2026-12-05, 17:26 UTC: 211 and 218 of the 247 solvable cases after 89 and 113 steps, the 218 the highest count
-of the 24 stored evaluations. Both runs are complete and no job of the cell is in the queue** (section 10).
+of the 24 stored evaluations. Both runs are complete** (section 10).
 
 **A fork run from the control's last adapter is DRAFTED (2026-12-05, on the user's word "Yes, let's draft that
-3-iteration fork run starting from the control's 113-step adapter"): `c2_from_control`, with its config, a smoke,
-three submit commands and tests on this branch. It is NOT DEPLOYED and NOT SUBMITTED: the cluster's source (da9e404)
-does not hold the row option the run names, and the deploy, the training pass of the control's adapter, the smoke
-and the run each need the user's word** (section 13).
+3-iteration fork run starting from the control's 113-step adapter") and DEPLOYED since 2026-12-05, 21:44 UTC
+(ee7c325): `c2_from_control`, with its config, a smoke, three submit commands and tests on this branch. On the
+user's word of about 21:35 UTC ("Approved. Please go ahead with the following sequence (skipping
+`from-control-smoke`)") the branch was deployed while the queue was empty, and the training pass of the control's
+adapter was SUBMITTED at 21:49 UTC (`mrc-train-pass-controlbest`, jobs 25763092 to 25763095, and the closing job
+25763096); its four parts are running since 21:50 UTC. The run `c2-from-control 3` is NOT SUBMITTED YET: it has the
+user's standing word for the moment the pass has finished cleanly and its two folders are verified in place. The
+smoke is left out on the user's word** (sections 10 and 13).
 
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
@@ -394,6 +399,20 @@ declared resolved. Twelve of the 52 are `undo` rows that end repaired, which the
 a deploy of this branch, a training pass of the control's adapter (about 10 card-hours) and about 30 to 35
 card-hours for its three iterations; the queue is empty (section 13).
 
+**2026-12-05, 21:35 to 21:53 UTC: the user approved the run's steps without the smoke; the branch is deployed and
+the training pass of the control's adapter is running.** The go-ahead covers the deploy of ee7c325, the submission
+`train-pass-control` and, as a standing word, the submission `c2-from-control 3` once the pass has finished cleanly
+and `out/train_pass_control_best` and `out/eval_dev300_control_best` are verified in place; the config stays as
+drafted, with the `undo` rows untouched under the floor of 0.55 and the false claims left to the reward of the
+sampled episodes (section 13 has the words as given). The queue was read empty at 21:40 UTC, with the source at
+da9e404 and none of the run's four folders there. The deploy ran from 21:41 to 21:49 UTC and submitted nothing: the
+source is at ee7c325, and the control's adapter, its evaluation and its 300 episodes are where the run reads them.
+`train-pass-control` went out at 21:49 UTC: four part jobs (25763092 to 25763095) and the closing job 25763096,
+which waits for the four. All four parts started at 21:50 UTC, 44 to 47 seconds after they were queued, on RTX PRO
+6000 Blackwell cards (gr102, gr103 twice, gr106), each with two of the eight shards of the 2,093 training cases at a
+time; their logs name the control's adapter and the source ee7c325. A watch is set on the pass and on the jobs; the
+watch on the evaluations after 1, 9 and 17 optimizer steps follows the run's submission (section 10).
+
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -425,8 +444,9 @@ optimizer steps, 213 after 41 and 208 after 65 (the supervised model: 198; secti
 
 The fifth arm has a config and **no job**: it starts from a stage C1 result that does not exist yet, and its
 `forks.min_gain` of 0.02 is below the 0.1 the user set on 2026-11-23. The sixth has a job; its run went out on
-2026-12-03 and is complete since 2026-12-05 (section 10). The seventh has a job and is neither deployed nor
-submitted (section 13).
+2026-12-03 and is complete since 2026-12-05 (section 10). The seventh has a job and is deployed since 2026-12-05:
+the training pass of the control's adapter is submitted, and the run follows it on the user's standing word
+(sections 10 and 13).
 
 ## 2. What was added to make the cell runnable (2026-11-29)
 
@@ -508,11 +528,12 @@ Each step on the user's word. The commands run from this branch's checkout.
    `submit_cell.sh train-pass-c1`, then `submit_cell.sh accuracy-smoke`, then `submit_cell.sh c2-accuracy 3`.
    The smoke and the run are refused until that training pass has finished. Three iterations are 17 optimizer
    steps, each iteration's adapter evaluated.
-6. For the fork run from the control (section 13), once this branch is deployed (the run names
-   `forks.earlier_beam_rows`, which the cluster's source at da9e404 does not hold):
-   `submit_cell.sh train-pass-control`, then, if wanted, `submit_cell.sh from-control-smoke`, then
-   `submit_cell.sh c2-from-control 3`. The smoke and the run are refused until that training pass has finished.
-   Three iterations are 17 optimizer steps, each iteration's adapter evaluated.
+6. For the fork run from the control (section 13), with this branch deployed (2026-12-05, ee7c325; the run names
+   `forks.earlier_beam_rows`, which the source at da9e404 did not hold): `submit_cell.sh train-pass-control`
+   (submitted 2026-12-05 at 21:49 UTC), then, if wanted, `submit_cell.sh from-control-smoke` (left out on the user's
+   word), then `submit_cell.sh c2-from-control 3` (on the user's standing word, once the pass has finished and its
+   two folders are verified). The smoke and the run are refused until that training pass has finished. Three
+   iterations are 17 optimizer steps, each iteration's adapter evaluated.
 
 Every run has its own folder, and the runs may run at the same time.
 
@@ -576,7 +597,7 @@ Estimates from the card time stages A and B took (GPU samples of their jobs), ex
 | The training pass of the first arm's adapter (2,093 cases), measured (jobs 25469466 to 25469470, 2026-12-03) | 10.4 on four RTX PRO 6000 Blackwell cards with two workers each, two of the parts in two stints: 17.8 s of card time a case (stage B's adapter on H200s: 13.9 s) |
 | The accuracy arm's smoke, measured (job 25507702, 2026-12-03) | 2.1 in one stint on an RTX PRO 6000 Blackwell (the estimate was about 3): the two rollouts with forks 0.59 and 0.64, the two updates 0.25 and 0.30, the three evaluations of 8 cases 0.09 each; 20.7 and 17.9 s a branch |
 | `c1_from_sft`, measured: nine iterations with three evaluations (2026-11-30 to 2026-12-03) | about 72 through 35 preemptions, on three links of which two ended at their 12-hour limit (the estimate was 55 to 75); the last update, 8 steps on 1,318 rows, and the last evaluation, 1.9 in three stints, fell in a night of half-hour stints |
-| The fork run from the control (section 13), not submitted: the training pass of the control's adapter, three iterations with three evaluations and, if wanted, its smoke | about 40 to 47: the pass about 10 (the first arm's adapter took 10.4 on Blackwell cards, stage B's 8.1 on H200s), the run about 30 to 35 (the accuracy arm, whose forks decode the same beam for every case, took 33.5 through four preemptions), the smoke about 2 (the accuracy arm's took 2.1) |
+| The fork run from the control (section 13): the training pass of the control's adapter (submitted 2026-12-05), then three iterations with three evaluations; the smoke is left out on the user's word | about 40 to 45: the pass about 10 (the first arm's adapter took 10.4 on Blackwell cards, stage B's 8.1 on H200s), the run about 30 to 35 (the accuracy arm, whose forks decode the same beam for every case, took 33.5 through four preemptions) |
 
 The workplan counts the skip of cases no branch can beat as about 60% of the fork time. On stage B's stored fork
 records the states that skip covers took 28% to 63% of the branch time, by iteration (measured 2026-11-28).
@@ -824,6 +845,23 @@ entries and tests, nothing submitted)?"; section 13):
 3. **The row option of section 12 is on in this run.** On 2026-12-04 the user had left an arm with it unprepared
    ("Not now").
 
+Settled by the user on 2026-12-05, about 21:35 UTC ("Approved. Please go ahead with the following sequence (skipping
+`from-control-smoke`)", in answer to "Should I deploy ee7c325 and submit `train-pass-control`?"; section 13 has the
+words as given):
+
+1. **The branch is deployed at once, while the queue is empty** (commit ee7c325). Done from 21:41 to 21:49 UTC
+   (section 10).
+2. **The training pass of the control's adapter goes out** (`train-pass-control`). Submitted at 21:49 UTC (section
+   10).
+3. **The run has a standing word**: `c2-from-control 3` is submitted without another question once the pass has
+   finished cleanly and `out/train_pass_control_best` and `out/eval_dev300_control_best` are verified in place.
+   Section 13 says how the two conditions are read.
+4. **The smoke is left out** (`from-control-smoke`).
+5. **The config stays as drafted**: the `undo` rows that end repaired stay under the floor of 0.55, and the false
+   claim is left to the reward of the sampled episodes.
+6. **A watch on the training pass, then on the evaluations after 1, 9 and 17 optimizer steps**, with the solved and
+   declared counts, the `undo` calls, the mean actions and the episodes with a damaged healthy object.
+
 Open, all the user's:
 
 1. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
@@ -840,15 +878,17 @@ Open, all the user's:
    Such a repeat is marked from this change on (`state_beam_rank`), so the next forks can be read both ways.
 4. What else follows from the control's evaluations (section 10: 216 of 247 without forks after 65 steps and 218
    after 113, with the cleanest episodes). Of the two things that could be run, the control past nine iterations is
-   settled, submitted and complete (`control 15`, above). The other is drafted since 2026-12-05 on the user's word
-   and neither deployed nor submitted: a fork run from the control's last adapter (section 13).
-5. The steps of that run, each on the user's word: the deploy of this branch, the training pass of the control's
-   adapter (`train-pass-control`), the smoke (`from-control-smoke`, which may be left out) and the run
-   (`c2-from-control 3`).
+   settled, submitted and complete (`control 15`, above). The other, a fork run from the control's last adapter, is
+   drafted and deployed since 2026-12-05 on the user's word; its training pass is submitted and the run has the
+   user's standing word (above; section 13).
+5. The steps of that run are settled since 2026-12-05, about 21:35 UTC (above): the deploy and the training pass are
+   taken, the smoke is left out, and the run follows the pass on the user's standing word. What is still the user's:
+   anything else on the cluster, and what follows the run's three evaluations.
 6. What teaches the hand-off under the floor. With `forks.min_target_return` at 0.55 no fork row teaches `finish`
    with `unresolved` in place of a false claim; the reward of the sampled episodes still prices the claim (-0.5),
    and the deterrence rows do not concern it. The control's last adapter ends 55 of the 300 development cases with a
-   false claim (section 13).
+   false claim (section 13). For this run the user left it as drafted on 2026-12-05 (above); the run's three
+   evaluations show what the false claims do without such rows.
 
 ## 10. Cluster record
 
@@ -4375,6 +4415,50 @@ control's four waiting spare links were cancelled (below).
   sequence repairs (42 against 47), where it stops after the first correction. (e) Both runs of the cell are
   complete and nothing of the cell is in the queue. What runs next is the user's decision.
 
+**Deployed 2026-12-05, 21:41 to 21:49 UTC, and `train-pass-control` submitted at 21:49 UTC, both on the user's
+word** (about 21:35 UTC: "1. Deploy commit `ee7c325` to the cluster now while the queue is empty. 2. Submit
+`train-pass-control`."; section 13 has the whole message).
+
+- **Before the deploy** (read 21:40 UTC, read-only): no job of the user in the queue; the source at da9e404 with no
+  tracked file changed; none of `out/train_pass_control_best`, `out/eval_dev300_control_best`, `out/c2_from_control`
+  and `out/c2_from_control_smoke` there; `out/control_noforks/iteration_014` with its adapter (262,373,216 bytes,
+  written 15:58 UTC), `evaluation.json` and 300 episodes; the control's manifest at iteration 15.
+- **The deploy** (`deploy_from_windows.sh` at ee7c325ba104ffedf0ce9afeaa7d547baeb5f1b8, from 21:41:09 to 21:48:54
+  UTC, exit 0). Its checks of the commit passed, the ten configs load and the file of truth-built sequences holds
+  2,093 cases. A bundle of 99,693 bytes (da9e404 to ee7c325) went in through the SSH master with its checksum
+  verified, and the source moved to ee7c325 at about 21:44 UTC. Read in place after it: the Python environment, the
+  supervised model's adapter and its two evaluations, stage B's adapter and evaluation (300 episodes), the first
+  arm's adapter and evaluation (300 episodes), the control's adapter and evaluation (300 episodes), the two files
+  the configs name in stage B's source (the same in both sources) and both suites (as the series planned them). It
+  submitted nothing.
+- **What the deploy changed on the cluster**: 17 files between da9e404 and ee7c325. Two are code a job reads,
+  `psse_env/minimal/forks.py` (the row option `earlier_beam_rows`; off unless a config names it) and
+  `research/minimal_env/rl_train.py` (the option passed on to the stored forks, and the counts of the beam's rows in
+  the update report). The others are the cell's files (`cell.env`, the two new configs, the two stages, the submit,
+  status and deploy scripts, this file) and tests. No job was queued or running, so nothing read a file while it
+  moved.
+- **The submission** (21:49:30 to 21:51:26 UTC, with the deployed `submit_cell.sh`, through a script of the session
+  that first checks the source's commit, that no tracked file differs, that the control's adapter and evaluation are
+  there, that neither folder of the pass holds a summary and that no job of the pass is queued). The line it added
+  to `submitted_jobs.txt` names `mrc-train-pass-controlbest`, the parts 25763092, 25763093, 25763094 and 25763095,
+  the closing job 25763096, the source ee7c325 and the time 2026-12-05T21:49:37Z. Each job: one card, 16 CPUs, 96
+  GB, 12 hours, requeued when preempted, the cell's four card types and no partition named. The closing job waits
+  for the four parts (`afterany`).
+- **The start** (read 21:52 UTC). All four parts started at 21:50:20 UTC, 44 to 47 seconds after they were queued,
+  on gr106, gr102, gr103 and gr103: RTX PRO 6000 Blackwell cards (97,887 MiB), two shards of the eight at a time on
+  each. Each log opens with `of controlbest`, the source ee7c325ba104ffedf0ce9afeaa7d547baeb5f1b8, a prompt limit of
+  32,768 tokens, the adapter `out/control_noforks/iteration_014/adapter`, the training suite and the file of
+  truth-built sequences. The eight shards were loading the model's weights; no traceback.
+- **The watch** (set 21:52 UTC, read-only, one read every five minutes through the SSH master): one on the pass,
+  which ends when `out/train_pass_control_best/evaluation.json` and `out/eval_dev300_control_best/evaluation.json`
+  are both written, or when no job of the pass is left without them; and the watch on the status of every job, which
+  reports a first start, an end and a held job. Both end when the SSH master does; the jobs go on without it.
+- **What follows.** When the pass has closed, its two folders are read against the conditions of section 13. If both
+  hold, `c2-from-control 3` is submitted at once on the user's standing word, and the watch moves to the run's
+  evaluations after 1, 9 and 17 optimizer steps. If one does not hold, nothing is submitted and the user is told
+  what was found. The pass took 10.4 card-hours for the first arm's adapter on the same kind of card, so with four
+  parts it may close about two and a half to three hours after its start if no part is preempted.
+
 ## 11. The accuracy arm (drafted 2026-12-02, deployed 2026-12-02 at 23:18 UTC, submitted 2026-12-03 at 15:37 UTC)
 
 **Why.** The user's aim since 2026-12-02 is accuracy ("We aim at improving the accuracy right now"), and asked for
@@ -4760,15 +4844,16 @@ raises it.
 (section 13). Beside the floor that run has, the option adds 11 rows to the accuracy arm's three stored fork sets,
 as it does without the floor.
 
-## 13. A fork run from the control's last adapter (`c2_from_control`; drafted 2026-12-05, not deployed, not submitted)
+## 13. A fork run from the control's last adapter (`c2_from_control`; drafted and deployed 2026-12-05, its training pass submitted)
 
 Drafted on the user's word. The report of the control's last evaluation (section 10) closed with the question
 "Should I draft that fork run from the control's last adapter (config, job entries and tests, nothing submitted)?".
 The answer (2026-12-05, about 19:50 UTC): "Yes, let's draft that 3-iteration fork run starting from the control's
 113-step adapter (`control_noforks/iteration_014`, 218/247)", with the accuracy arm's config as the base in place of
 the first arm's settings I had proposed, three comments to check and a row check to run. The draft is a config, a
-smoke's config, the cell's job entries and tests on this branch. Nothing was deployed, submitted or changed on the
-cluster, and every read of the cluster for this section was read-only.
+smoke's config, the cell's job entries and tests on this branch. For the draft nothing was deployed, submitted or
+changed on the cluster, and every read of the cluster was read-only. The deploy and the submission of the training
+pass followed on the user's go-ahead of about 21:35 UTC (the steps, below).
 
 **The settings, as the user gave them.** The base is `rl_stage_c2_accuracy.json`, "so it forms a clean controlled
 step from `c2_accuracy`":
@@ -4932,19 +5017,61 @@ settings, which the user chose, the run is about 30 to 35 card-hours for three i
 (the accuracy arm took 33.5 through four preemptions), after a training pass of about 10 (the first arm's adapter
 took 10.4) and, if wanted, a smoke of about 2: about 40 to 47 in all (section 6).
 
-**The steps, each on the user's word.** None is taken.
+**The steps, each on the user's word.** The user gave it on 2026-12-05 at about 21:35 UTC for steps 1, 2 and 4 and
+left out step 3 (the go-ahead, below).
 
-1. The deploy of this branch's commit (`deploy_from_windows.sh <commit40>`, after the user has started the SSH
-   master). It submits nothing. The queue is empty, so no job reads the two code files it changes
-   (`psse_env/minimal/forks.py`, `research/minimal_env/rl_train.py`) while they move.
-2. `submit_cell.sh train-pass-control`: four parts and a closing job, about 10 card-hours.
+1. The deploy of this branch's commit (`deploy_from_windows.sh <commit40>`, with the SSH master the user started).
+   It submits nothing. The queue was empty, so no job read the two code files it changes
+   (`psse_env/minimal/forks.py`, `research/minimal_env/rl_train.py`) while they moved. **Done 2026-12-05, 21:41 to
+   21:49 UTC, at ee7c325** (section 10).
+2. `submit_cell.sh train-pass-control`: four parts and a closing job, about 10 card-hours. **Submitted 2026-12-05 at
+   21:49 UTC**: jobs 25763092 to 25763095 and the closing job 25763096; the four parts started at 21:50 UTC (section
+   10).
 3. If wanted, `submit_cell.sh from-control-smoke`: two small iterations in one job, about 2 card-hours. The cell has
    had a smoke before every new start. This run adds no path through the model that has not run: the beam is the
    accuracy arm's, and the two settings change which stored branches become rows, in code that reads records and
    that was run here on the 96 stored ones. What a smoke would add is one update with such rows on the real model
    before the run is committed; the run's own first update shows the same after about ten card-hours, and stops the
-   run if a check fails.
-4. `submit_cell.sh c2-from-control 3`: three iterations, an evaluation after 1, 9 and 17 optimizer steps.
+   run if a check fails. **Left out on the user's word.**
+4. `submit_cell.sh c2-from-control 3`: three iterations, an evaluation after 1, 9 and 17 optimizer steps. **Has the
+   user's standing word** for the moment the pass has finished cleanly and its two folders are verified in place.
+   Not submitted yet.
+
+**The user's go-ahead (2026-12-05, about 21:35 UTC), in the user's words.**
+
+- "Approved. Please go ahead with the following sequence (skipping `from-control-smoke`):"
+- "1. Deploy commit `ee7c325` to the cluster now while the queue is empty."
+- "2. Submit `train-pass-control`."
+- "3. Once `train-pass-control` finishes cleanly and `out/train_pass_control_best` + `out/eval_dev300_control_best`
+  are verified in place, you have my standing approval to immediately submit `c2-from-control 3` without waiting for
+  another prompt (keep the `undo` rows untouched under the 0.55 return floor, and leave false-claim pressure to
+  Channel 1 GRPO as drafted)."
+- "Please set watchers on `train-pass-control` and then on the 1-, 9-, and 17-step evaluations of `c2_from_control`,
+  tracking solved/declared counts alongside `undo` calls, mean actions, and damaged-healthy-object episodes."
+
+**What the go-ahead covers, and what it does not.** It covers the deploy of ee7c325, the submission
+`train-pass-control` and, once and without another question, the submission `c2-from-control 3` when the two
+conditions below hold. The config is the drafted one: nothing in it is changed for the `undo` rows or for the false
+claims. Watching is read-only. Nothing else on the cluster has the user's word: no other submission, no cancellation
+of a running job, no change of a config and no second try of a step that failed. The user's standing word of
+2026-12-02 on the waiting spare links of a run that has reached its target holds for this run's chain as for the
+others.
+
+**How the two conditions are read**, written down before the pass has closed so that the reading is not fitted to
+what it finds. If one of them does not hold, the run is not submitted and the user is told what was found.
+
+- **The pass has finished cleanly**: the four part jobs and the closing job have ended, the closing job COMPLETED
+  with `mrc-train-pass-complete` in its log, and no log of the pass holds a traceback or a failed shard that a later
+  stint did not make good. Preemptions do not count against it: a part goes on from the episodes already written.
+- **`out/train_pass_control_best` is in place**: its `evaluation.json` names the adapter
+  `out/control_noforks/iteration_014/adapter`, the training suite and the settings of the earlier passes (greedy,
+  bf16, 16 actions, a prompt limit of 32,768 tokens), and holds one episode for each of the 2,093 training cases
+  with a truth-built sequence, each with its file.
+- **`out/eval_dev300_control_best` is in place**: its `evaluation.json` is adopted from
+  `out/control_noforks/iteration_014` and holds the control's 300 development episodes unchanged: the same totals
+  (218 solved, all of them among the 247 solvable cases), and in every episode the same solved flag, declaration and
+  calls.
+- **Nothing of the pass is written into the control's own folder.**
 
 **How the result would be read.** Solved of the 247 solvable cases, with the cases gained and lost against the
 control's 218, which the driver compares case by case; solved and declared resolved (218 of 218 at the start); the
