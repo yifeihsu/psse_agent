@@ -15,7 +15,8 @@ Gates:
 4. Prompt size.
 5. Leak audit: does a case say which class it is by anything but the physics of what it holds?
    (a) A disturbance of no size leaves the case's undisturbed state as it is (``--null-identity``).
-   (b) The view columns a disturbance does not touch are distributed alike in every class.
+   (b) The view columns a disturbance does not touch are distributed alike in every class: the largest
+       difference between a class and the rest is compared with what shuffled class labels give.
    (c) A classifier on those columns cannot tell the new classes from the ``v1`` classes.
    (d) One form: field sets and formats.
 6. Coverage: the lines, buses and breakers the errors and disturbances sit on, and the load level per class.
@@ -46,6 +47,9 @@ QUIET = {
                 "touched_by": ("hif", "unbalance")},
     "spectra": {"columns": ("max_total", "min_fit", "max_fit"), "touched_by": ("harmonic_source",)},
 }
+#: Gate 5b: shuffles of the class labels, and the p-value under which a view's quiet columns fail.
+QUIET_SHUFFLES = 2000
+QUIET_P_LIMIT = 0.01
 #: A disturbance of no size must leave the undisturbed state within the three-phase solver's tolerance.
 NULL_IDENTITY_LIMIT = 1e-8
 #: Refusals of the null-identity check that say nothing about the data: the three-phase model takes one breaker
@@ -65,6 +69,13 @@ def auc(a: Sequence[float], b: Sequence[float]) -> float:
 def auc_z(value: float, first: int, second: int) -> float:
     """How many standard deviations an AUC lies from 0.5 when the two samples are draws of one distribution."""
     return (value - 0.5) / math.sqrt((first + second + 1) / (12.0 * first * second))
+
+
+def largest_z(ranks: np.ndarray, member: np.ndarray, sizes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Class against the rest for one column: each class's AUC from its rank sum, and its distance from 0.5 (z)."""
+    total = ranks.shape[0]
+    area = (ranks @ member - sizes * (sizes + 1) / 2.0) / (sizes * (total - sizes))
+    return area, (area - 0.5) / np.sqrt((total + 1) / (12.0 * sizes * (total - sizes)))
 
 
 def share(count: int, total: int) -> str:
@@ -418,48 +429,66 @@ def main(argv: Sequence[str] | None = None) -> int:
         out += ["Not run for this folder (`--null-identity`).", ""]
 
     # (b) quiet columns across classes
+    from scipy.stats import rankdata
+
     out += ["### 5b. The columns a disturbance does not touch", "",
             "A fault or an unbalanced load shows in the sequence columns of the phasor view and a harmonic source in the "
             "spectra view.  In every class without them these columns hold sensor noise alone, so their largest entry per "
             "case must be distributed alike in every such class.  Each class is compared with all the other classes of the "
             "same reference set (AUC: probability that a case of the class shows the larger value; 0.5 is no difference; z: "
-            "its distance from 0.5 in standard deviations of two samples of one distribution).", "",
-            "| view | column | classes compared | cases | smallest AUC (class) | largest AUC (class) | largest abs z | classes beyond 3 | beyond 4 |",
-            "|---|---|---|---|---|---|---|---|---|"]
+            "its distance from 0.5 in standard deviations of two samples of one distribution).  Among some twenty classes "
+            "the largest z is near 2 by chance, so it is read against the same statistic with the class labels shuffled "
+            f"({QUIET_SHUFFLES} times): p is the share of shuffles that give a largest z at least as large.", "",
+            "| view | column | classes compared | cases | smallest AUC (class) | largest AUC (class) | largest abs z | "
+            "shuffled labels: 95% point | p |", "|---|---|---|---|---|---|---|---|---|"]
     summary["quiet_columns"] = {}
+    summary["quiet_views"] = {}
     beyond3 = beyond4 = comparisons = 0
-    flagged: list[str] = []
     reference: dict[str, list[dict[str, Any]]] = {}
+    rng = np.random.default_rng(0)
     for view, entry in QUIET.items():
         reference[view] = [record for record in records if not kinds_of(record) & set(entry["touched_by"])]
-        names = [name for name in manifest["classes"] if any(record["class"] == name for record in reference[view])]
-        for column in entry["columns"]:
-            values = {name: [record["views"]["background"][column] for record in reference[view]
-                             if record["class"] == name and record["views"]["background"].get(column) is not None] for name in names}
-            values = {name: items for name, items in values.items() if len(items) >= 5}
-            if len(values) < 2:
-                continue
-            cells = {}
-            for name, mine in values.items():
-                rest = [value for other, items in values.items() if other != name for value in items]
-                area = auc(mine, rest)
-                cells[name] = (area, auc_z(area, len(mine), len(rest)))
-            low, high = min(cells, key=lambda name: cells[name][0]), max(cells, key=lambda name: cells[name][0])
-            over3 = [name for name, (_area, z) in cells.items() if abs(z) >= 3.0]
-            over4 = [name for name, (_area, z) in cells.items() if abs(z) >= 4.0]
-            comparisons += len(cells)
-            beyond3 += len(over3)
-            beyond4 += len(over4)
-            flagged += [f"{view} {column}: {name} AUC {cells[name][0]:.3f} (z {cells[name][1]:+.1f})" for name in over3]
-            out.append(f"| {view} | {column} | {len(cells)} | {sum(len(items) for items in values.values())} | {cells[low][0]:.3f} ({low}) | "
-                       f"{cells[high][0]:.3f} ({high}) | {max(abs(z) for _area, z in cells.values()):.2f} | {len(over3)} | {len(over4)} |")
-            summary["quiet_columns"][f"{view}:{column}"] = {name: {"auc": area, "z": z, "cases": len(values[name])}
-                                                            for name, (area, z) in cells.items()}
-    out += ["", f"{comparisons} comparisons; by chance about {comparisons * 0.0027:.1f} lie beyond 3 and {comparisons * 6.3e-5:.2f} beyond 4.  "
-                f"Found: {beyond3} beyond 3, {beyond4} beyond 4." + (" Beyond 3: " + "; ".join(flagged) + "." if flagged else ""), ""]
-    checks.append(("5b. columns a disturbance does not touch", "PASS" if beyond4 == 0 else "FAIL",
-                   f"{comparisons} class-against-rest comparisons, {beyond3} beyond 3 standard deviations "
-                   f"(about {comparisons * 0.0027:.1f} by chance), {beyond4} beyond 4"))
+        rows = [record for record in reference[view]
+                if all(record["views"]["background"].get(column) is not None for column in entry["columns"])]
+        counts = Counter(record["class"] for record in rows)
+        names = [name for name in manifest["classes"] if counts[name] >= 5]
+        rows = [record for record in rows if record["class"] in names]
+        if len(names) < 2:
+            continue
+        label = np.array([names.index(record["class"]) for record in rows])
+        member = np.eye(len(names))[label]
+        sizes = member.sum(axis=0)
+        orders = [rng.permutation(len(rows)) for _shuffle in range(QUIET_SHUFFLES)]
+        shuffled = np.zeros((QUIET_SHUFFLES, len(entry["columns"])))
+        found = []
+        for position, column in enumerate(entry["columns"]):
+            ranks = rankdata(np.array([record["views"]["background"][column] for record in rows], dtype=float))
+            area, z = largest_z(ranks, member, sizes)
+            for shuffle, order in enumerate(orders):
+                shuffled[shuffle, position] = np.abs(largest_z(ranks, member[order], sizes)[1]).max()
+            low, high = int(np.argmin(area)), int(np.argmax(area))
+            worst = float(np.abs(z).max())
+            found.append(worst)
+            comparisons += len(names)
+            beyond3 += int((np.abs(z) >= 3.0).sum())
+            beyond4 += int((np.abs(z) >= 4.0).sum())
+            p = float((shuffled[:, position] >= worst).mean())
+            out.append(f"| {view} | {column} | {len(names)} | {len(rows)} | {area[low]:.3f} ({names[low]}) | {area[high]:.3f} ({names[high]}) | "
+                       f"{worst:.2f} | {np.quantile(shuffled[:, position], 0.95):.2f} | {p:.3f} |")
+            summary["quiet_columns"][f"{view}:{column}"] = {"largest_abs_z": worst, "p": p, "classes": {
+                name: {"auc": float(area[index]), "z": float(z[index]), "cases": int(sizes[index])} for index, name in enumerate(names)}}
+        whole = shuffled.max(axis=1)        # the same shuffles for every column of the view
+        p_view = float((whole >= max(found)).mean())
+        out.append(f"| {view} | every column | {len(names)} | {len(rows)} | | | {max(found):.2f} | {np.quantile(whole, 0.95):.2f} | {p_view:.3f} |")
+        summary["quiet_views"][view] = {"largest_abs_z": float(max(found)), "p": p_view, "shuffled_95": float(np.quantile(whole, 0.95)),
+                                        "classes": len(names), "cases": len(rows)}
+    out += ["", f"{comparisons} class-against-rest comparisons in all: {beyond3} beyond 3 standard deviations, {beyond4} beyond 4.", ""]
+    if summary["quiet_views"]:
+        checks.append(("5b. columns a disturbance does not touch",
+                       "PASS" if all(item["p"] >= QUIET_P_LIMIT for item in summary["quiet_views"].values()) else "FAIL",
+                       "; ".join(f"{view}: largest z {item['largest_abs_z']:.2f} over {item['classes']} classes, p {item['p']:.2f} against "
+                                 f"shuffled class labels" for view, item in summary["quiet_views"].items())
+                       + f" (fails under {QUIET_P_LIMIT})"))
     summary["quiet_columns_counts"] = {"comparisons": comparisons, "beyond3": beyond3, "beyond4": beyond4}
 
     # (c) classifier
