@@ -9,8 +9,9 @@
 # never moved, because stage B's run reads it at every phase.  Then the incremental git bundle goes in through ssh
 # stdin with its checksum verified (wsl scp cannot take a Windows path, and a pipe into wsl ssh hangs: files go in
 # with <).  Nothing else is uploaded: the suites, the supervised pass's adapter and its two evaluations, stage
-# B's adapter and its evaluation, and this cell's own first-arm adapter are read where they are.  Needs a live WSL SSH master for the torch alias
-# (scripts/start_torch_ssh_master.ps1) and the sources committed on BRANCH.
+# B's adapter and its evaluation, and this cell's own first-arm and control adapters are read where they are.
+# Needs a live WSL SSH master for the torch alias (scripts/start_torch_ssh_master.ps1) and the sources committed on
+# BRANCH.
 set -euo pipefail
 COMMIT=${1:?40-hex commit to deploy}
 [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "commit must be 40 hex" >&2; exit 2; }
@@ -26,11 +27,14 @@ STAGE_B=/scratch/yx3882/minimal_rl_20261122
 STAGE_B_ITERATION=$STAGE_B/out/forks/iteration_005
 # The first arm's iteration the accuracy arm starts from: this cell's own run, read in place.
 C1_BEST_ITERATION=$WORK/out/c1_from_sft/iteration_002
+# The control's iteration the fork run from the control starts from: this cell's own run, read in place.
+CONTROL_BEST_ITERATION=$WORK/out/control_noforks/iteration_014
 PYTHON=${PYTHON:-python}
 SHORT=${COMMIT:0:7}
 CONFIGS=("$CELL_REL/rl_control_noforks.json" "$CELL_REL/rl_stage_c1_from_sft.json" "$CELL_REL/rl_stage_c1_from_sft_smoke.json"
          "$CELL_REL/rl_stage_c1_from_stageb.json" "$CELL_REL/rl_stage_c1_deterrence.json" "$CELL_REL/rl_stage_c1_deterrence_smoke.json"
-         "$CELL_REL/rl_stage_c2_accuracy.json" "$CELL_REL/rl_stage_c2_accuracy_smoke.json")
+         "$CELL_REL/rl_stage_c2_accuracy.json" "$CELL_REL/rl_stage_c2_accuracy_smoke.json"
+         "$CELL_REL/rl_stage_c2_from_control.json" "$CELL_REL/rl_stage_c2_from_control_smoke.json")
 # Relative to the repo (the script works from it): with MSYS_NO_PATHCONV set, git.exe takes a POSIX /c/... path
 # literally and cannot create the bundle.
 BUNDLE_LOCAL=output/deploy_mrc_${SHORT}.bundle
@@ -65,6 +69,12 @@ git grep -q "state_beam_size" "$COMMIT" -- psse_env/minimal/forks.py || { echo "
 git grep -q "def act_candidates" "$COMMIT" -- psse_env/minimal/policy.py || { echo "$COMMIT's policy has no act_candidates (the accuracy arm)" >&2; exit 2; }
 git grep -q "def generate_candidates" "$COMMIT" -- psse_env/dagger/research_policy_factory.py || { echo "$COMMIT's research policy has no generate_candidates (the accuracy arm)" >&2; exit 2; }
 git grep -q "PASS_OF" "$COMMIT" -- "$CELL_REL/stage_train_pass.sbatch" || { echo "$COMMIT's training-pass stage takes no PASS_OF (the accuracy arm's pass)" >&2; exit 2; }
+# The fork run from the control: the floor on a taught branch's return, the beam's rows at earlier states (in the
+# forks and where the update reads the stored forks), and the pass of the control's adapter.
+git grep -q "min_target_return" "$COMMIT" -- psse_env/minimal/forks.py || { echo "$COMMIT's forks have no min_target_return (the run from the control)" >&2; exit 2; }
+git grep -q "earlier_beam_rows" "$COMMIT" -- psse_env/minimal/forks.py || { echo "$COMMIT's forks have no earlier_beam_rows (the run from the control)" >&2; exit 2; }
+git grep -q "earlier_beam_rows=settings.earlier_beam_rows" "$COMMIT" -- research/minimal_env/rl_train.py || { echo "$COMMIT's driver does not pass earlier_beam_rows on to the stored forks (the run from the control)" >&2; exit 2; }
+git grep -q "controlbest" "$COMMIT" -- "$CELL_REL/stage_train_pass.sbatch" || { echo "$COMMIT's training-pass stage has no pass of the control's adapter (the run from the control)" >&2; exit 2; }
 # Every config loads under this checkout's driver.  Their paths are torch's; loading opens none of them.
 "$PYTHON" -c 'import sys; from research.minimal_env.rl_train import MinimalRLConfig; [MinimalRLConfig.load(path) for path in sys.argv[1:]]; print("configs load")' \
   "${CONFIGS[@]}"
@@ -180,6 +190,11 @@ wsl -- ssh torch "ls $STAGE_B_ITERATION/evaluation/episodes 2>/dev/null | wc -l 
 wsl -- ssh torch "test -s $C1_BEST_ITERATION/adapter/adapter_model.safetensors && echo c1_best_adapter_present || echo C1_BEST_ADAPTER_MISSING"
 wsl -- ssh torch "test -s $C1_BEST_ITERATION/evaluation.json && echo c1_best_evaluation_present || echo C1_BEST_EVALUATION_MISSING"
 wsl -- ssh torch "ls $C1_BEST_ITERATION/evaluation/episodes 2>/dev/null | wc -l | sed 's/^/c1_best_evaluation_episodes:/'"
+# The control's iteration: the adapter the fork run from the control starts from, and the control's evaluation of
+# it with its episodes.
+wsl -- ssh torch "test -s $CONTROL_BEST_ITERATION/adapter/adapter_model.safetensors && echo control_best_adapter_present || echo CONTROL_BEST_ADAPTER_MISSING"
+wsl -- ssh torch "test -s $CONTROL_BEST_ITERATION/evaluation.json && echo control_best_evaluation_present || echo CONTROL_BEST_EVALUATION_MISSING"
+wsl -- ssh torch "ls $CONTROL_BEST_ITERATION/evaluation/episodes 2>/dev/null | wc -l | sed 's/^/control_best_evaluation_episodes:/'"
 # The suites, as the RL series planned them.  The series file is named relative to the repo: Windows Python cannot
 # open a /c/... path.
 planned() { "$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1]))["inputs"][sys.argv[2]][sys.argv[3]])' research/hpc/rl_improvement_20261110/series.json "$1" "$2"; }
@@ -204,4 +219,8 @@ deployed; nothing submitted.  The order of work (README.md of the cell), each st
                          wsl -- ssh torch bash -s -- train-pass-c1 < $CELL_REL/submit_cell.sh
                          wsl -- ssh torch bash -s -- accuracy-smoke < $CELL_REL/submit_cell.sh
                          wsl -- ssh torch bash -s -- c2-accuracy ITERATIONS < $CELL_REL/submit_cell.sh
+  6. for the fork run from the control, from the control's adapter after 113 steps:
+                         wsl -- ssh torch bash -s -- train-pass-control < $CELL_REL/submit_cell.sh
+                         wsl -- ssh torch bash -s -- from-control-smoke < $CELL_REL/submit_cell.sh
+                         wsl -- ssh torch bash -s -- c2-from-control ITERATIONS < $CELL_REL/submit_cell.sh
 EOF

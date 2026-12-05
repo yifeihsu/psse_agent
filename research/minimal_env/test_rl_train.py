@@ -1134,6 +1134,7 @@ class ForkIterationTests(unittest.TestCase):
             ForkStore(out / "forks").write("case", {"record": record, "observations": {str(state): observation for state in (2, 4, 5)}})
             [plain] = rl_train.stored_forks(out, ForkSettings.from_mapping(beam))
             [more] = rl_train.stored_forks(out, ForkSettings.from_mapping({**beam, "earlier_beam_rows": True}))
+            [floored] = rl_train.stored_forks(out, ForkSettings.from_mapping({**beam, "earlier_beam_rows": True, "min_target_return": 0.55}))
         self.assertEqual([item["state"] for item in plain["better"]], [4, 5])
         self.assertEqual([(item["state"], bool(item.get("earlier_beam"))) for item in more["better"]], [(2, True), (4, False), (5, False)])
 
@@ -1156,6 +1157,20 @@ class ForkIterationTests(unittest.TestCase):
         self.assertAlmostEqual(report["weight_of_rows_from_the_beam_at_an_earlier_state"], 1.51)
         self.assertAlmostEqual(report["weight_of_rows"], 1.51 + 0.99 + 0.50)
         self.assertEqual(report["rows_by_tool"], {"correct_parameters": 2, "finish": 1})
+        # With a floor between a hand-off and a declared repair (the fork run from the control's adapter, 0.55) the
+        # stored forks are read again without the declaration at the last state: its branch returns -0.06.  The
+        # forced fit is then weighted by its return above the own episode's, as the beam's row is, and both rows
+        # teach a branch that repairs.
+        self.assertEqual([(item["state"], bool(item.get("earlier_beam"))) for item in floored["better"]], [(2, True), (4, False)])
+        rows, report = rows_of(floored)
+        self.assertEqual([(row.step, row.sample_index, row.supervised) for row in rows], [(3, FORK_SAMPLE, True), (5, FORK_SAMPLE, True)])
+        for row, weight in zip(rows, (1.51, 1.49)):
+            self.assertAlmostEqual(row.lifecycle_term, weight)
+        self.assertEqual((report["candidates"], report["rows"], report["unrenderable"], report["rows_whose_branch_repairs"]), (2, 2, 0, 2))
+        self.assertEqual((report["rows_from_the_beam"], report["rows_from_the_beam_at_an_earlier_state"]), (1, 1))
+        self.assertAlmostEqual(report["weight_of_rows"], 1.51 + 1.49)
+        self.assertAlmostEqual(report["weight_of_rows_whose_branch_repairs"], 1.51 + 1.49)
+        self.assertEqual(report["rows_by_tool"], {"correct_parameters": 2})
 
     def test_the_config_checks_the_fork_settings_and_the_check_names_them(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

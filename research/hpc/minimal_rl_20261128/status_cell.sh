@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Where the runs of stage C1 (the workplan of 2026-11-28), the accuracy arm and the training passes stand.  Read-only; run on torch or
-# through ssh stdin:
+# Where the runs of stage C1 (the workplan of 2026-11-28), the accuracy arm, the fork run from the control and the
+# training passes stand.  Read-only; run on torch or through ssh stdin:
 #
 #   wsl -- ssh torch bash -s < research/hpc/minimal_rl_20261128/status_cell.sh
 exec 2>&1
@@ -11,6 +11,7 @@ LOGS=$WORK/logs
 PASS=/scratch/yx3882/minimal_sft_20261115/out/pass_base
 STAGE_B_ITERATION=/scratch/yx3882/minimal_rl_20261122/out/forks/iteration_005
 C1_BEST_ITERATION=$OUT/c1_from_sft/iteration_002
+CONTROL_BEST_ITERATION=$OUT/control_noforks/iteration_014
 echo "at $(date -u +%FT%TZ) on $(hostname)"
 echo "=== source"
 git -C "$WORK/source" rev-parse HEAD 2>/dev/null | sed 's/^/    source /'
@@ -18,6 +19,7 @@ echo "=== where the runs start"
 [ -s "$PASS/training.done" ] && echo "    the supervised pass: receipt present; adapter $PASS/training/lora" || echo "    the supervised pass: no receipt (the pass has not finished)"
 [ -s "$STAGE_B_ITERATION/adapter/adapter_model.safetensors" ] && echo "    stage B: adapter $STAGE_B_ITERATION/adapter" || echo "    stage B: no adapter at $STAGE_B_ITERATION/adapter"
 [ -s "$C1_BEST_ITERATION/adapter/adapter_model.safetensors" ] && echo "    the first arm after 17 steps: adapter $C1_BEST_ITERATION/adapter" || echo "    the first arm after 17 steps: no adapter at $C1_BEST_ITERATION/adapter"
+[ -s "$CONTROL_BEST_ITERATION/adapter/adapter_model.safetensors" ] && echo "    the control after 113 steps: adapter $CONTROL_BEST_ITERATION/adapter" || echo "    the control after 113 steps: no adapter at $CONTROL_BEST_ITERATION/adapter"
 echo "=== submitted"
 tail -n 12 "$WORK/submitted_jobs.txt" 2>/dev/null | sed 's/^/    /'
 echo "=== queue"
@@ -38,7 +40,8 @@ def load(path):
 
 # Whose adapter, the folder of its training pass and the folder of its adopted development evaluation.
 for whose, passed, adopted in (("stage B", "train_pass_stageb", "eval_dev300_stageb"),
-                               ("the first arm", "train_pass_c1_best", "eval_dev300_c1_best")):
+                               ("the first arm", "train_pass_c1_best", "eval_dev300_c1_best"),
+                               ("the control", "train_pass_control_best", "eval_dev300_control_best")):
     folder = f"{out}/{passed}"
     payload = load(f"{folder}/evaluation.json")
     written = len(glob.glob(f"{folder}/episodes/*.json"))
@@ -63,7 +66,7 @@ for whose, passed, adopted in (("stage B", "train_pass_stageb", "eval_dev300_sta
     else:
         print(f"    {whose}'s evaluation of the adapter, taken as the baseline: not written yet")
 PASSPY
-for run in c1_from_sft_smoke c1_deterrence_smoke c2_accuracy_smoke control_noforks c1_from_sft c1_from_stageb c1_deterrence c2_accuracy; do
+for run in c1_from_sft_smoke c1_deterrence_smoke c2_accuracy_smoke c2_from_control_smoke control_noforks c1_from_sft c1_from_stageb c1_deterrence c2_accuracy c2_from_control; do
   dir=$OUT/$run
   [ -s "$dir/manifest.json" ] || continue
   echo "=== $run"
@@ -168,6 +171,11 @@ for folder in sorted(glob.glob(f"{run}/iteration_*")):
                   f"(weight {forks.get('weight_of_rows_whose_branch_repairs')} of {forks.get('weight_of_rows')}), "
                   f"within one action's cost {forks.get('rows_within_one_action_cost')}; row weights {json.dumps(forks.get('row_weights'))}; "
                   f"not rendered {forks.get('unrenderable')}, over the input limit {forks.get('prompt_over_the_input_limit')}")
+            # Counted by the driver since the row option for the beam's candidate at an earlier state (2026-12-04).
+            if "rows_from_the_beam" in forks:
+                print(f"        fork rows from the beam: {forks.get('rows_from_the_beam')}, of them at an earlier state "
+                      f"{forks.get('rows_from_the_beam_at_an_earlier_state')} "
+                      f"(weight {forks.get('weight_of_rows_from_the_beam_at_an_earlier_state')})")
         deterrence = rows.get("fork_deterrence")
         if deterrence:
             # How many harmful branches the gate lets through is what only the model can show.

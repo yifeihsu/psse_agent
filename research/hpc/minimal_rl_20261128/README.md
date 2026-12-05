@@ -39,6 +39,12 @@ to 15 (jobs 25665731, 25665732 and 25665734 to 25665737), with evaluations after
 since 2026-12-05, 17:26 UTC: 211 and 218 of the 247 solvable cases after 89 and 113 steps, the 218 the highest count
 of the 24 stored evaluations. Both runs are complete and no job of the cell is in the queue** (section 10).
 
+**A fork run from the control's last adapter is DRAFTED (2026-12-05, on the user's word "Yes, let's draft that
+3-iteration fork run starting from the control's 113-step adapter"): `c2_from_control`, with its config, a smoke,
+three submit commands and tests on this branch. It is NOT DEPLOYED and NOT SUBMITTED: the cluster's source (da9e404)
+does not hold the row option the run names, and the deploy, the training pass of the control's adapter, the smoke
+and the run each need the user's word** (section 13).
+
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
 Stage B had 208 at 17 steps and 213 at its best (41 steps); one pass does not separate this run from either
@@ -371,6 +377,23 @@ and 171 at its two points before; the first arm's best 168) and 42 of the 63 onl
 17:26 UTC and the four waiting spare links were cancelled at 17:29 UTC under the user's standing word; the run used
 48.6 card-hours. Both runs of the cell are complete and nothing of the cell is in the queue (section 10).
 
+**2026-12-05, 20:35 UTC: a fork run from the control's last adapter is drafted, on the user's word; nothing is
+deployed or submitted.** `c2_from_control` is the accuracy arm's config with six settings changed. It starts from
+`control_noforks/iteration_014` (218 of the 247 solvable cases) and is held to that adapter (KL weight 0.04, no
+other reference). It draws 16 unrepaired and 16 repaired cases by that adapter's own greedy pass over the training
+cases and takes the control's evaluation of the adapter as its baseline. Its fork rows have a floor on the return of
+the branch they teach (`forks.min_target_return` 0.55) and take the state beam's candidate at an earlier state as a
+row too (`forks.earlier_beam_rows`). The rate (1.5e-5), the state beam of two, the deterrence rows (weight 0.5) and
+the three iterations with an evaluation after 1, 9 and 17 optimizer steps are the accuracy arm's. The user's three
+comments on the earlier forked runs were checked on the stored fork records and hold: no run had a floor; `finish`
+with `unresolved` is 36% to 41% of every forked run's fork rows and 19% to 24% of their weight, each such row a
+branch that returns under 0; and the first arm was held to the supervised model. On the accuracy arm's three stored
+fork sets the two settings turn 74 rows into 52: all 30 hand-off rows and 3 `undo` rows drop out, 41 rows stay and
+11 of the beam's at an earlier state are added, and every one of the 52 teaches a branch that ends repaired and
+declared resolved. Twelve of the 52 are `undo` rows that end repaired, which the floor does not touch. The run needs
+a deploy of this branch, a training pass of the control's adapter (about 10 card-hours) and about 30 to 35
+card-hours for its three iterations; the queue is empty (section 13).
+
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -396,9 +419,14 @@ optimizer steps, 213 after 41 and 208 after 65 (the supervised model: 198; secti
    arm's adapter after 17 optimizer steps and keeps C1's reward; it adds the deterrence rows, an even draw and a
    state beam of two in the forks, which tries the runner-up call at every state.
 
+7. **`rl_stage_c2_from_control.json`** (drafted 2026-12-05; section 13): the fork run from the control's adapter
+   after 113 optimizer steps. The accuracy arm's settings from that adapter, with a floor of 0.55 on the return of
+   the branch a fork row teaches and the state beam's candidate at an earlier state as a row.
+
 The fifth arm has a config and **no job**: it starts from a stage C1 result that does not exist yet, and its
-`forks.min_gain` of 0.02 is below the 0.1 the user set on 2026-11-23. The sixth has a job and is deployed since
-2026-12-02 (section 10); its run is not submitted.
+`forks.min_gain` of 0.02 is below the 0.1 the user set on 2026-11-23. The sixth has a job; its run went out on
+2026-12-03 and is complete since 2026-12-05 (section 10). The seventh has a job and is neither deployed nor
+submitted (section 13).
 
 ## 2. What was added to make the cell runnable (2026-11-29)
 
@@ -453,11 +481,12 @@ differ.
 | `c1_from_stageb` | `c1_from_sft` | starts from stage B's adapter after 41 steps; draws by that adapter's own pass over the training cases, with the build's seed (20261128); baseline is stage B's evaluation of it (213); KL reference stays the supervised model; learning rate 2e-5 to 1.5e-5. |
 | `c1_deterrence` | `c1_from_stageb` | deterrence rows (weight 0.5, branches at least 0.25 below a greedy return of at least 0.5, call probability at least 0.05, one a state); every case is forked. |
 | `c2_accuracy` | `c1_deterrence` | starts from the first arm's adapter after 17 steps and is held to it (no other KL reference); draws by that adapter's own pass, 16 unrepaired and 16 repaired cases; baseline is the first arm's evaluation of it (215); seed 20261202; every iteration evaluated; the forks decode a state beam of two. |
+| `c2_from_control` | `c2_accuracy` | starts from the control's adapter after 113 steps and is held to it (no other KL reference); draws by that adapter's own pass; baseline is the control's evaluation of it (218); a fork row teaches only a branch that returns 0.55 or more (`forks.min_target_return`); the state beam's best candidate at an earlier state is a row too (`forks.earlier_beam_rows`). The seed, the draw of 16 and 16, the rate, the beam and the deterrence rows are the accuracy arm's. |
 
 Every run keeps eight samples a case, eight optimizer steps a batch (one in the first update, whose optimizer is
 new), the carried optimizer, the clip of 0.2 against the sampler and `forks.min_gain` 0.1. The runs of stage C1
 also keep stage B's draw of 20 unrepaired and 12 repaired cases and an evaluation every third iteration; the
-accuracy arm changes those two.
+accuracy arm changes those two, and the run from the control keeps the accuracy arm's.
 
 ## 4. The order of work
 
@@ -479,6 +508,11 @@ Each step on the user's word. The commands run from this branch's checkout.
    `submit_cell.sh train-pass-c1`, then `submit_cell.sh accuracy-smoke`, then `submit_cell.sh c2-accuracy 3`.
    The smoke and the run are refused until that training pass has finished. Three iterations are 17 optimizer
    steps, each iteration's adapter evaluated.
+6. For the fork run from the control (section 13), once this branch is deployed (the run names
+   `forks.earlier_beam_rows`, which the cluster's source at da9e404 does not hold):
+   `submit_cell.sh train-pass-control`, then, if wanted, `submit_cell.sh from-control-smoke`, then
+   `submit_cell.sh c2-from-control 3`. The smoke and the run are refused until that training pass has finished.
+   Three iterations are 17 optimizer steps, each iteration's adapter evaluated.
 
 Every run has its own folder, and the runs may run at the same time.
 
@@ -542,6 +576,7 @@ Estimates from the card time stages A and B took (GPU samples of their jobs), ex
 | The training pass of the first arm's adapter (2,093 cases), measured (jobs 25469466 to 25469470, 2026-12-03) | 10.4 on four RTX PRO 6000 Blackwell cards with two workers each, two of the parts in two stints: 17.8 s of card time a case (stage B's adapter on H200s: 13.9 s) |
 | The accuracy arm's smoke, measured (job 25507702, 2026-12-03) | 2.1 in one stint on an RTX PRO 6000 Blackwell (the estimate was about 3): the two rollouts with forks 0.59 and 0.64, the two updates 0.25 and 0.30, the three evaluations of 8 cases 0.09 each; 20.7 and 17.9 s a branch |
 | `c1_from_sft`, measured: nine iterations with three evaluations (2026-11-30 to 2026-12-03) | about 72 through 35 preemptions, on three links of which two ended at their 12-hour limit (the estimate was 55 to 75); the last update, 8 steps on 1,318 rows, and the last evaluation, 1.9 in three stints, fell in a night of half-hour stints |
+| The fork run from the control (section 13), not submitted: the training pass of the control's adapter, three iterations with three evaluations and, if wanted, its smoke | about 40 to 47: the pass about 10 (the first arm's adapter took 10.4 on Blackwell cards, stage B's 8.1 on H200s), the run about 30 to 35 (the accuracy arm, whose forks decode the same beam for every case, took 33.5 through four preemptions), the smoke about 2 (the accuracy arm's took 2.1) |
 
 The workplan counts the skip of cases no branch can beat as about 60% of the fork time. On stage B's stored fork
 records the states that skip covers took 28% to 63% of the branch time, by iteration (measured 2026-11-28).
@@ -667,6 +702,26 @@ groups (section 10).
   added row reaches the update with its gain as its weight, and the check of the settings. And the gate on what the
   selection reads: the added rows are the same with every `solved` flag flipped. The repository's whole suite was
   not run again.
+- Run on 2026-12-05 for the fork run from the control (section 13): this file (40 passed, five tests new). The new
+  ones: the run's config against the accuracy arm's, leaf by leaf, with what the floor means at the run's reward (a
+  repair left undeclared returns under it, a declared repair above it at any length the run allows); its three
+  submit commands on stand-ins for `sbatch` and `squeue`, and what each waits for; its stage on stand-ins, from the
+  control's adapter and with the beam's card memory, and the training pass of the control's adapter, which writes to
+  folders of its own and nothing to the control's iteration; and a dry run of its settings through the real driver.
+  On the stand-ins of that dry run the accuracy arm's settings teach two fork rows in the first update, a forced
+  repair and the hand-off in place of a false claim, and the run from the control teaches the repair alone.
+  Extended: both lists of the submit script's commands name every command; the smoke against its run; every other
+  run keeps its fork rows without a floor and without early rows; and the status reader prints the count of the
+  beam's rows for a report that holds it and no line for one that does not. `psse_env/minimal/test_forks.py` (18
+  passed, one new): the floor at the reward's scale, alone and with the early rows, on records patterned on the
+  stored forks, among them a way back that ends repaired (kept), a case no branch repairs (no row), a repaired case
+  handed off (the claim is kept) and a branch marked as repairing that returns under the floor (no row: the return
+  is all the floor reads). And `research/minimal_env/test_rl_train.py`,
+  `tests/test_streamlined_v2_forks_and_driver.py`, `tests/test_minimal_candidates_beam.py`,
+  `tests/test_zero_rule_invariants.py`, `research/minimal_env/test_fork_probe.py`,
+  `research/minimal_env/test_adopt_evaluation.py` and `test_cell_20261128.py` (63 passed together; one test of the
+  driver extended with the floor, one new in the last file). No code outside the cell's scripts and the tests was
+  changed, so the repository's whole suite and the two cells that borrow the driver's stand-ins were not run again.
 - The repository's suite at 1f4b299 (2026-11-29, without the cells' `test_cell.py`, which run one file at a
   time): 3,100 passed, 20 skipped, 547 subtests passed, 1 failed. The one is
   `tests/test_hif_operating_point_regulation.py`, the OpenDSS divergence under load, which passes alone. Before
@@ -756,25 +811,44 @@ six more iterations (about 23 card-hours)?"; section 10):
 1. **The control goes on to fifteen iterations** (`control 15`): six more from its manifest at iteration 9, with
    evaluations after 89 and 113 optimizer steps. Submitted at 14:58 UTC (section 10).
 
+Settled by the user on 2026-12-05, about 19:50 UTC ("Yes, let's draft that 3-iteration fork run starting from the
+control's 113-step adapter", in answer to "Should I draft that fork run from the control's last adapter (config, job
+entries and tests, nothing submitted)?"; section 13):
+
+1. **A fork run from the control's last adapter is drafted**: a config, job entries and tests on this branch,
+   nothing on the cluster.
+2. **Its settings are the accuracy arm's and not the first arm's**, from `control_noforks/iteration_014` and held to
+   that adapter (`beta_kl` 0.04): a draw of 16 and 16 at a rate of 1.5e-5 by that adapter's own training pass, three
+   iterations with an evaluation after each, a floor `forks.min_target_return` of 0.55, the state beam of two with
+   `forks.earlier_beam_rows`, and `deterrence_weight` 0.5.
+3. **The row option of section 12 is on in this run.** On 2026-12-04 the user had left an arm with it unprepared
+   ("Not now").
+
 Open, all the user's:
 
 1. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
 2. Where a fork row goes when a repairing call comes early. In the accuracy arm's first forks a beam candidate ended
    in a repair in six unrepaired cases and wrote the row in two; in the other four the row went to a later state
    that repairs as well (section 10). An option that also teaches the beam's candidate at the earlier state is
-   drafted on the user's word (`forks.earlier_beam_rows`, section 12): off by default, not deployed, the running arm
-   not changed. Whether an arm uses it is not decided: asked on 2026-12-04 whether to prepare one with the option
-   switched on (config, submit command and tests on this branch, nothing on the cluster), the user answered
-   "Not now", so none is prepared.
+   drafted on the user's word (`forks.earlier_beam_rows`, section 12): off by default and not deployed. Asked on
+   2026-12-04 whether to prepare an arm with the option switched on, the user answered "Not now". On 2026-12-05 the
+   user named it among the settings of the fork run from the control, which is drafted with it (section 13). What it
+   does to an adapter is still not known: no run has had it.
 3. Which other calls at an earlier state should be taught under that option. As drafted, none: not the forced calls
    that end repaired before a kept row (8 in the first forks, section 12), and not a runner-up call that repeats a
    call the forks had already run at the state (a forced tool in the policy's own decoding, an outcome of `finish`).
    Such a repeat is marked from this change on (`state_beam_rank`), so the next forks can be read both ways.
-4. What else follows from the control's evaluation after 65 steps (section 10: 216 of 247 without forks, level with
-   the best forked adapters, with the cleanest episodes). Of the two things that could be run, the control past nine
-   iterations is settled and submitted (`control 15`, above). The other is open, and neither prepared nor submitted:
-   a run with forks or a beam from the control's adapter in place of the first arm's after 17 steps (that needs a
-   training pass of the adapter first).
+4. What else follows from the control's evaluations (section 10: 216 of 247 without forks after 65 steps and 218
+   after 113, with the cleanest episodes). Of the two things that could be run, the control past nine iterations is
+   settled, submitted and complete (`control 15`, above). The other is drafted since 2026-12-05 on the user's word
+   and neither deployed nor submitted: a fork run from the control's last adapter (section 13).
+5. The steps of that run, each on the user's word: the deploy of this branch, the training pass of the control's
+   adapter (`train-pass-control`), the smoke (`from-control-smoke`, which may be left out) and the run
+   (`c2-from-control 3`).
+6. What teaches the hand-off under the floor. With `forks.min_target_return` at 0.55 no fork row teaches `finish`
+   with `unresolved` in place of a false claim; the reward of the sampled episodes still prices the claim (-0.5),
+   and the deterrence rows do not concern it. The control's last adapter ends 55 of the 300 development cases with a
+   false claim (section 13).
 
 ## 10. Cluster record
 
@@ -4681,3 +4755,203 @@ a queued job reads of the change is listed. And a run. None of it is prepared: n
 no cost. Asked on 2026-12-04 whether to prepare such an arm on this branch (nothing on the cluster), the user
 answered "Not now": the option stays as drafted, off by default, and the question is not put again unless the user
 raises it.
+
+**2026-12-05: the user raised it.** The fork run from the control's last adapter is drafted with the option on
+(section 13). Beside the floor that run has, the option adds 11 rows to the accuracy arm's three stored fork sets,
+as it does without the floor.
+
+## 13. A fork run from the control's last adapter (`c2_from_control`; drafted 2026-12-05, not deployed, not submitted)
+
+Drafted on the user's word. The report of the control's last evaluation (section 10) closed with the question
+"Should I draft that fork run from the control's last adapter (config, job entries and tests, nothing submitted)?".
+The answer (2026-12-05, about 19:50 UTC): "Yes, let's draft that 3-iteration fork run starting from the control's
+113-step adapter (`control_noforks/iteration_014`, 218/247)", with the accuracy arm's config as the base in place of
+the first arm's settings I had proposed, three comments to check and a row check to run. The draft is a config, a
+smoke's config, the cell's job entries and tests on this branch. Nothing was deployed, submitted or changed on the
+cluster, and every read of the cluster for this section was read-only.
+
+**The settings, as the user gave them.** The base is `rl_stage_c2_accuracy.json`, "so it forms a clean controlled
+step from `c2_accuracy`":
+
+1. Start and KL reference (`beta_kl` 0.04): `control_noforks/iteration_014/adapter` (218 of 247), with its own
+   greedy training pass (`train-pass-control`), a draw of 16 unrepaired and 16 repaired cases at a rate of 1.5e-5,
+   and an evaluation after each of the three iterations (1, 9 and 17 optimizer steps).
+2. A floor on the scalar return of the branch a fork row teaches, `forks.min_target_return` 0.55, so that no row
+   teaches a `finish` with `unresolved` or another branch that does not repair, read from the reward alone.
+3. The state beam with its rows placed early (`state_beam_size` 2, `earlier_beam_rows` true, `tool_beam_size` 1) and
+   `deterrence_weight` 0.5.
+
+**The config.** `rl_stage_c2_from_control.json` differs from the accuracy arm's config in six settings and in
+nothing else; `test_cell.py` asserts it leaf by leaf.
+
+| Setting | `c2_accuracy` | `c2_from_control` |
+| --- | --- | --- |
+| `initial_adapter` | `out/c1_from_sft/iteration_002/adapter` (215 of 247) | `out/control_noforks/iteration_014/adapter` (218 of 247) |
+| `focus.evaluation`, the pass the cases are drawn by | `out/train_pass_c1_best` | `out/train_pass_control_best` (not made yet) |
+| `baseline_from` | `out/eval_dev300_c1_best` | `out/eval_dev300_control_best` (not made yet) |
+| `forks.min_target_return` | not set | 0.55 |
+| `forks.earlier_beam_rows` | not set (off) | true |
+| `output_dir` | `out/c2_accuracy` | `out/c2_from_control` |
+
+No `kl_reference_adapter` is named, so the driver holds the run to the adapter it starts from, the control's
+(`config.kl_reference_adapter or config.initial_adapter`), at the KL weight every run of the cell has, 0.04; with
+`kl_on_supervised` the term is on the fork rows as well. Unchanged from the accuracy arm: the seed (20261202), eight
+samples a case, the draw of 16 and 16, the rate, the clip of 0.2 and the dual clip of 3.0, eight optimizer steps a
+batch with one in the first update, the state beam of two, `forks.min_gain` 0.1, the deterrence rows (weight 0.5, a
+margin of 0.25, a call probability of 0.05 or more), forks of every case, C1's reward and an evaluation of every
+iteration. The seed is the same and the split is another one, the control's pass, so the cases drawn are not the
+accuracy arm's. The floor's value is the one the build's later arm (`rl_stage_c2_efficiency.json`) names. The smoke,
+`rl_stage_c2_from_control_smoke.json`, differs from the run in size alone, as the accuracy arm's does.
+
+**What the floor reads, and what it means at this reward.** `better_branches` leaves out a branch whose return is
+under the floor before any comparison is made, for the rows of the comparison and for the beam's rows at earlier
+states alike. It reads the return, one number; no truth field and no kind of tool. At the run's reward an episode
+that ends repaired, undamaged and declared resolved gets 1.0 less 0.01 an action and the cost of its refused calls,
+and any other episode gets 0.5 at most (repaired and not declared), less the same costs. So a branch at 0.55 or more
+ends repaired, undamaged and declared resolved. The reverse holds short of refused calls: at the 16 actions a run
+allows, a declared repair returns 0.84 or more unless refused calls cost it more than 0.29. On the stored fork rows
+of the accuracy arm the two readings give the same 41 rows; of the first arm's 102 rows whose branch ends repaired,
+98 return 0.55 or more.
+
+**The three comments, checked on the stored fork records** (read-only, 2026-12-05: every fork record of the four
+forked runs of the cell, with the fork settings stored beside them).
+
+| Run | Forked cases | Fork rows | `finish` with `unresolved` among them | Share of the rows | Share of the rows' weight | Rows whose branch returns under 0 | Rows whose branch returns 0.55 or more |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `c1_from_sft`, nine iterations | 288 | 173 | 63 | 36.4% | 19.7% (29.48 of 149.74) | 71 (41.0%) | 98 |
+| `c1_from_stageb`, three iterations and 14 cases of a fourth | 110 | 91 | 37 | 40.7% | 24.4% (17.16 of 70.25) | 41 (45.1%) | 44 |
+| `c1_deterrence`, three iterations and 5 cases of a fourth | 101 | 93 | 36 | 38.7% | 20.6% (14.62 of 70.98) | 38 (40.9%) | 49 |
+| `c2_accuracy`, three iterations | 96 | 74 | 30 | 40.5% | 19.2% (11.12 of 58.04) | 32 (43.2%) | 41 |
+
+1. *`min_target_return` was left unset.* It holds, and not for the first arm alone: the fork settings stored with
+   every forked run's records read `min_target_return` null, the accuracy arm's included.
+2. *About 40% of the fork rows teach a negative-return `finish` with `unresolved`.* It holds by count: 36% to 41% of
+   the rows in each run, every one a branch that returns under 0 and none that ends repaired. By weight the share is
+   about half of that, 19% to 24%, because such a row lies 0.1 to 0.5 above what going on reaches and a repairing
+   row about 1.0 to 1.5. In the first arm 42 of the 63 are at a state of an episode that went on to declare the case
+   resolved (the hand-off in place of a false claim) and 21 in an episode that ends unresolved itself (the hand-off
+   some actions sooner).
+3. *The first arm was held to the supervised model.* It holds: the first arm starts from the supervised adapter (198
+   of 247) and names no other reference, and the two runs from stage B name that adapter as `kl_reference_adapter`.
+   The accuracy arm named none and was held to its own start, the first arm's adapter after 17 steps. The drafted
+   run is held to the control's adapter in the same way.
+
+**The row check on the accuracy arm's three stored fork sets.** The 96 fork records of `c2_accuracy`
+(`iteration_000` to `iteration_002`, copied without their observations, read-only) were read with this branch's
+`better_branches`. With the run's own settings the function gives the stored rows again, 26, 23 and 25. Then
+`better_branches(record, min_gain=0.1, min_target_return=0.55, earlier_beam_rows=True)`, and each setting alone:
+
+| Over the three sets (96 cases, 45 with an unrepaired greedy episode) | As run | The floor alone | The early rows alone | The floor and the early rows |
+| --- | --- | --- | --- | --- |
+| Fork rows | 74 | 41 | 85 | **52** |
+| `finish` with `unresolved` | 30 | 0 | 30 | **0** |
+| `finish` with `resolved` | 5 | 5 | 5 | 5 |
+| `correct_topology` | 15 | 15 | 19 | 19 |
+| `correct_parameters` | 7 | 7 | 12 | 12 |
+| `undo` | 13 | 10 | 15 | 12 |
+| `inspect` | 4 | 4 | 4 | 4 |
+| Rows from a beam candidate | 2 | 2 | 13 | 13 |
+| of them at an earlier state | 0 | 0 | 11 | **11** |
+| Rows whose branch ends repaired and declared resolved | 41 | 41 | 52 | **52** |
+| Rows whose branch returns under 0 | 32 | 0 | 32 | 0 |
+| Cases with a row | 48 | 39 | 48 | 39 |
+| Unrepaired cases with a row that repairs, of 45 | 36 | 36 | 36 | 36 |
+| Weight of the rows | 58.04 | 53.29 | 74.31 | 69.56 |
+
+- **All 30 hand-off rows drop out** (a weight of 11.12). So do 3 `undo` rows (1.64): two whose branch ends
+  unrepaired (returns of -0.40 and -0.10) and one whose branch ends repaired and handed off (0.43; the claim two
+  states earlier in that case stays a row).
+- **41 rows stay, each a branch that ends repaired and declared resolved.** 25 are as they were. 16 carry more
+  weight (45.28 becomes 53.29 over the 41): with the hand-off after them gone, they are measured against the greedy
+  episode's own return and not against that hand-off.
+- **11 rows are added from the beam at an earlier state** (a weight of 16.27), four, three and four by set: a line
+  fit five times, a breaker call four times and `undo` twice, each one to three states before the row that repairs
+  the case as run.
+- **By set**: 26, 23 and 25 rows become 17, 17 and 18, and their weight 18.58, 20.07 and 19.39 becomes 22.03, 22.38
+  and 25.15.
+- The rows repair no more cases than before: 36 of the 45 unrepaired cases have a row whose branch repairs, under
+  every reading. Nine cases with a row as run have none: the cases no branch repairs. Every row's state has a stored
+  observation, so each row can be rendered.
+
+**What the check also shows.**
+
+- *The floor does not touch the way back.* Twelve of the 52 rows are `undo` (a weight of 18.63 of 69.56, 27%): ten
+  that stay and two the beam adds. They end repaired, and the forked runs' drift showed as `undo` calls and longer
+  episodes as well as hand-offs (the accuracy arm's last adapter: 127 `undo` calls over the 300 cases against its
+  start's 75; the control's: 49). So `undo` calls, mean actions and episodes with a damaged healthy object are lines
+  to watch at each evaluation, beside the solved cases handed off.
+- *No fork row teaches the hand-off any more.* The control's last adapter ends 55 of the 300 development cases with
+  a false claim: 16 of the 29 solvable cases it leaves unsolved and 39 of the 53 no sequence repairs. Under the
+  floor the reward of the sampled episodes (-0.5 for the claim) is what still presses on it; the deterrence rows
+  concern branches below a greedy episode that ends well. Whether that is wanted is the user's (section 9).
+- *A case weighs more.* The fork weight of an update rises by 12% to 30% on the three sets. A single row reaches
+  2.06 and one case 4.02 (`r0_d5937b4a8469`: the beam's breaker at its second state, 2.02, and the forced `undo` two
+  states later, 2.00), where it carried 2.00 as run. The cap at a call probability of 0.75
+  (`supervised_max_seq_logprob`) ends the push on a row.
+- *Three things change at once against the accuracy arm*: the start, the floor and the early rows. One run of three
+  evaluations does not tell them apart, and one pass over the 247 cases moves by about five (section 10).
+- *The early rows are few.* Three or four an update, in an update of 700 to 950 rows; and what such rows do to an
+  adapter is not known, since no run has had the option.
+
+**What was added to the cell.**
+
+- `rl_stage_c2_from_control.json` and `rl_stage_c2_from_control_smoke.json`.
+- `cell.env`: `CONTROL_BEST_ITERATION` (`out/control_noforks/iteration_014`), `CONTROL_BEST_ADAPTER`,
+  `TRAIN_PASS_CONTROL_BEST` (`out/train_pass_control_best`) and `DEV_PASS_CONTROL_BEST`
+  (`out/eval_dev300_control_best`).
+- `stage_train_pass.sbatch`: `PASS_OF=controlbest`, the same greedy pass over the 2,093 training cases with a
+  truth-built sequence, of the control's adapter, in folders of its own; its closing job writes the control's own
+  evaluation of the adapter in the form a baseline is read in. Nothing is evaluated a second time and nothing is
+  written to the control's run.
+- `stage_rl.sbatch`: the runs `c2_from_control` and `c2_from_control_smoke`, which start from `controlbest`, wait
+  for the adapter, the pass and (but for the smoke) the adopted evaluation, and share a card between two workers
+  from the beam's memory threshold on, as the accuracy arm does.
+- `submit_cell.sh`: `train-pass-control [PARTS]` (jobs `mrc-train-pass-controlbest` and a closing job),
+  `from-control-smoke` (one job, two small iterations) and `c2-from-control ITERATIONS [LINKS]` (a chain at the
+  accuracy arm's 12 hours an iteration: five links for three iterations). The last two are refused until the pass
+  has finished.
+- `status_cell.sh`: the control's adapter among the starts, its pass and adopted evaluation, the two runs, and for a
+  report that holds the count, the fork rows from the beam and those at an earlier state.
+- `deploy_from_windows.sh`: the two configs among the files it names, and four more things it asks of the commit
+  before anything is uploaded (`min_target_return` and `earlier_beam_rows` in `forks.py`, the row option passed on
+  in `rl_train.py`, `controlbest` in the pass's stage).
+- Tests: section 8.
+
+**What the run would read and write on the cluster** (read 2026-12-05, 20:07 UTC, read-only). The source is at
+da9e404 and no job of the user is in the queue. The control's manifest stands at iteration 15, and
+`out/control_noforks/iteration_014` holds the adapter (262 MB), `evaluation.json` and its 300 episodes: 218 solved,
+all declared resolved, 55 false claims and 27 cases declared unresolved. The four folders the draft would write are
+not there: `out/train_pass_control_best`, `out/eval_dev300_control_best`, `out/c2_from_control` and
+`out/c2_from_control_smoke`. The passes made so far leave 502 (the supervised model), 346 (stage B's adapter) and
+362 (the first arm's) of the 2,093 training cases unrepaired; what the control's adapter leaves is the pool this run
+draws its 16 unrepaired cases an iteration from, and is known when its pass has run.
+
+**The cost, and a correction.** My question named "about 15 to 20 card-hours" for the run. That was for the first
+arm's fork settings, which decode no beam and leave out the cases no branch can beat. With the accuracy arm's
+settings, which the user chose, the run is about 30 to 35 card-hours for three iterations with three evaluations
+(the accuracy arm took 33.5 through four preemptions), after a training pass of about 10 (the first arm's adapter
+took 10.4) and, if wanted, a smoke of about 2: about 40 to 47 in all (section 6).
+
+**The steps, each on the user's word.** None is taken.
+
+1. The deploy of this branch's commit (`deploy_from_windows.sh <commit40>`, after the user has started the SSH
+   master). It submits nothing. The queue is empty, so no job reads the two code files it changes
+   (`psse_env/minimal/forks.py`, `research/minimal_env/rl_train.py`) while they move.
+2. `submit_cell.sh train-pass-control`: four parts and a closing job, about 10 card-hours.
+3. If wanted, `submit_cell.sh from-control-smoke`: two small iterations in one job, about 2 card-hours. The cell has
+   had a smoke before every new start. This run adds no path through the model that has not run: the beam is the
+   accuracy arm's, and the two settings change which stored branches become rows, in code that reads records and
+   that was run here on the 96 stored ones. What a smoke would add is one update with such rows on the real model
+   before the run is committed; the run's own first update shows the same after about ten card-hours, and stops the
+   run if a check fails.
+4. `submit_cell.sh c2-from-control 3`: three iterations, an evaluation after 1, 9 and 17 optimizer steps.
+
+**How the result would be read.** Solved of the 247 solvable cases, with the cases gained and lost against the
+control's 218, which the driver compares case by case; solved and declared resolved (218 of 218 at the start); the
+184 cases the rule expert solves (176) and the 63 only a truth-built sequence repairs (42), where the control's
+adapter stops after the first correction and a fork row has the most to teach; and the lines that drifted in every
+forked run so far: `undo` calls (49 over the 300 cases at the start), mean actions (4.61), episodes with a damaged
+healthy object (18), solved cases handed off (0) and false claims (55). In each update's report: the fork rows by
+tool (a `finish` row can only be a claim at a repaired state), the rows from the beam and those at an earlier state.
+One pass does not separate 218 from the adapters at 213 to 216, so a count within about five of 218 is no reading of
+the count, and the episode lines are what the three evaluations can show.

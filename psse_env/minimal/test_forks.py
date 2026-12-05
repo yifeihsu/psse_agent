@@ -420,6 +420,59 @@ class ForkCaseTests(unittest.TestCase):
             self.assertAlmostEqual(item["ahead"], ahead)
         self.assertEqual([rows[0], rows[2]], better_branches(record, min_gain=0.1))
 
+    def test_a_floor_above_every_hand_off_leaves_the_repairing_rows_and_measures_them_against_the_own_return(self) -> None:
+        branch = self._branch
+
+        def rows_of(record: dict, **options) -> list[tuple]:
+            return [(item["state"], item["tool"], bool(item.get("earlier_beam"))) for item in better_branches(record, min_gain=0.1, **options)]
+
+        # The floor of the fork run from the control, at the reward's scale: 0.55 is above what an episode that does
+        # not end repaired and declared resolved can return (0.5 at most, less its costs) and below a declared
+        # repair.  r0_1726e94c6745 again.  The hand-off at the last state, 0.50 above the false claim, is no row any
+        # more; the forced fit before it is then measured against the own return and not against that hand-off; and
+        # the beam's fit two states earlier is added as it was.
+        record = {"own": {"return": -0.56, "solved": False}, "states": 6, "class": "meter_rx2", "branches": [
+            branch(2, "correct_parameters", 0.95, ARGUMENTS_BEAM, beam_rank=1), branch(3, "correct_parameters", 0.94),
+            branch(4, "correct_parameters", 0.93), branch(5, "finish", -0.06, ARGUMENTS_GIVEN)]}
+        self.assertEqual(rows_of(record), [(4, "correct_parameters", False), (5, "finish", False)])
+        self.assertAlmostEqual(better_branches(record, min_gain=0.1)[0]["margin"], 0.99)
+        [alone] = better_branches(record, min_gain=0.1, min_target_return=0.55)
+        self.assertEqual((alone["state"], alone["tool"]), (4, "correct_parameters"))
+        self.assertAlmostEqual(alone["margin"], 1.49)
+        rows = better_branches(record, min_gain=0.1, min_target_return=0.55, earlier_beam_rows=True)
+        self.assertEqual([(item["state"], item["arguments"], bool(item.get("earlier_beam"))) for item in rows],
+                         [(2, ARGUMENTS_BEAM, True), (4, ARGUMENTS_GREEDY, False)])
+        for item, margin in zip(rows, (1.51, 1.49)):
+            self.assertAlmostEqual(item["margin"], margin)
+        self.assertEqual(rows[1], alone)
+        # The beam's way back that repairs nothing (-0.55) and the hand-off (-0.60) are under the floor.  The beam's
+        # breaker at the second state stays, a row of the comparison itself, now 2.06 above the own return.
+        record = {"own": {"return": -1.10}, "branches": [
+            branch(1, "correct_topology", 0.96, ARGUMENTS_BEAM, beam_rank=1), branch(3, "undo", -0.55, ARGUMENTS_BEAM, beam_rank=1),
+            branch(5, "finish", -0.60, ARGUMENTS_GIVEN)]}
+        [row] = better_branches(record, min_gain=0.1, min_target_return=0.55, earlier_beam_rows=True)
+        self.assertEqual((row["state"], row["tool"], bool(row.get("earlier_beam"))), (1, "correct_topology", False))
+        self.assertAlmostEqual(row["margin"], 2.06)
+        # A way back that ends repaired is above the floor like any other call: the floor does not read the tool.
+        record = {"own": {"return": -0.58}, "branches": [branch(4, "undo", 0.90), branch(6, "finish", -0.07, ARGUMENTS_GIVEN)]}
+        self.assertEqual(rows_of(record, min_target_return=0.55, earlier_beam_rows=True), [(4, "undo", False)])
+        # A case no branch repairs (r0_6cd5e5abefc5) has no row at all, where the comparison alone taught two hand-offs.
+        record = {"own": {"return": -0.59}, "branches": [
+            branch(1, "finish", -0.02, ARGUMENTS_GIVEN), branch(2, "correct_parameters", -0.34, ARGUMENTS_BEAM, beam_rank=1),
+            branch(2, "finish", -0.28, ARGUMENTS_GIVEN), branch(7, "finish", -0.33, ARGUMENTS_GIVEN)]}
+        self.assertEqual(rows_of(record), [(1, "finish", False), (7, "finish", False)])
+        self.assertEqual(rows_of(record, min_target_return=0.55, earlier_beam_rows=True), [])
+        # A repaired case that was handed off: declaring it resolved is a ``finish`` above the floor, and stays.
+        record = {"own": {"return": 0.44, "solved": True}, "branches": [branch(5, "finish", 0.94, ARGUMENTS_GIVEN)]}
+        self.assertEqual(rows_of(record, min_target_return=0.55, earlier_beam_rows=True), [(5, "finish", False)])
+        # The return is all the floor reads.  A branch marked as repairing that returns under it (a repair left
+        # undeclared, 0.5 less its costs) is no row; no mark makes a row of a branch, and none takes one away.
+        record = {"own": {"return": -0.56}, "branches": [branch(4, "correct_parameters", 0.40, solved=True)]}
+        self.assertEqual(rows_of(record), [(4, "correct_parameters", False)])
+        self.assertEqual(rows_of(record, min_target_return=0.55, earlier_beam_rows=True), [])
+        record = {"own": {"return": -0.56}, "branches": [branch(4, "correct_parameters", 0.60, solved=False)]}
+        self.assertEqual(rows_of(record, min_target_return=0.55, earlier_beam_rows=True), [(4, "correct_parameters", False)])
+
     def test_sampled_calls_try_other_arguments_and_a_repeat_is_not_run_again(self) -> None:
         root, order = ROOTS["control_meter"], ORDERS["control_meter"]
         model = _Model(order, stop_after=0)

@@ -28,12 +28,17 @@
 #                        reward, the deterrence rows, an even draw, and a state beam in the forks, which tries the
 #                        runner-up call at every state (rl_stage_c2_accuracy.json).
 #   c2_accuracy_smoke    two small iterations of it.
+#   c2_from_control      the fork run from the control (drafted 2026-12-05), from the control's adapter after 113
+#                        optimizer steps: the accuracy arm's settings with a floor on the return of a branch a fork
+#                        row teaches and the beam's rows at earlier states (rl_stage_c2_from_control.json).
+#   c2_from_control_smoke
+#                        two small iterations of it.
 #
 # The first three start from the supervised pass's adapter and draw by that adapter's greedy pass over the training
-# cases.  The next three start from stage B's adapter and the last two from the first arm's: each draws by its
-# starting adapter's own pass, which this cell's stage_train_pass.sbatch makes, and takes as its baseline the
-# earlier run's own evaluation of that adapter, which the stage's closing job writes again in the form a baseline is
-# read in.  Everything another cell made is read in place.
+# cases.  The next three start from stage B's adapter, the two after them from the first arm's and the last two from
+# the control's: each draws by its starting adapter's own pass, which this cell's stage_train_pass.sbatch makes, and
+# takes as its baseline the earlier run's own evaluation of that adapter, which the stage's closing job writes again
+# in the form a baseline is read in.  Everything another cell made is read in place.
 #
 # RL_TARGET is the iteration count at which the job stops.  The job runs whatever phase the run's manifest is at,
 # one process per phase, until the manifest reaches the target or the time runs out; a later link or a preemption
@@ -44,7 +49,7 @@ WORK=/scratch/yx3882/minimal_rl_20261128
 # shellcheck source=cell.env
 source "$WORK/source/research/hpc/minimal_rl_20261128/cell.env"
 cell_environment
-: "${RL_RUN:?RL_RUN must be control_noforks, c1_from_sft, c1_from_sft_smoke, c1_from_stageb, c1_deterrence, c1_deterrence_smoke, c2_accuracy or c2_accuracy_smoke}"
+: "${RL_RUN:?RL_RUN must be control_noforks, c1_from_sft, c1_from_sft_smoke, c1_from_stageb, c1_deterrence, c1_deterrence_smoke, c2_accuracy, c2_accuracy_smoke, c2_from_control or c2_from_control_smoke}"
 : "${RL_TARGET:?RL_TARGET must be the iteration count at which the job stops}"
 # Two workers share a card from this much memory; a run whose forks decode a beam asks for more (cell.env).
 TWO_WORKERS_FROM_MIB=$RL_TWO_WORKERS_FROM_MIB
@@ -53,7 +58,8 @@ case "$RL_RUN" in
   c1_from_sft|c1_from_sft_smoke) CFG=$CELL/rl_stage_$RL_RUN.json; START=sft ;;
   c1_from_stageb|c1_deterrence|c1_deterrence_smoke) CFG=$CELL/rl_stage_$RL_RUN.json; START=stageb ;;
   c2_accuracy|c2_accuracy_smoke) CFG=$CELL/rl_stage_$RL_RUN.json; START=c1best; TWO_WORKERS_FROM_MIB=$RL_TWO_WORKERS_FROM_MIB_BEAM ;;
-  *) echo "RL_RUN must be control_noforks, c1_from_sft, c1_from_sft_smoke, c1_from_stageb, c1_deterrence, c1_deterrence_smoke, c2_accuracy or c2_accuracy_smoke, got $RL_RUN" >&2; exit 2 ;;
+  c2_from_control|c2_from_control_smoke) CFG=$CELL/rl_stage_$RL_RUN.json; START=controlbest; TWO_WORKERS_FROM_MIB=$RL_TWO_WORKERS_FROM_MIB_BEAM ;;
+  *) echo "RL_RUN must be control_noforks, c1_from_sft, c1_from_sft_smoke, c1_from_stageb, c1_deterrence, c1_deterrence_smoke, c2_accuracy, c2_accuracy_smoke, c2_from_control or c2_from_control_smoke, got $RL_RUN" >&2; exit 2 ;;
 esac
 [[ "$RL_TARGET" =~ ^[0-9]+$ && "$RL_TARGET" -ge 1 ]] || { echo "RL_TARGET must be a positive integer, got $RL_TARGET" >&2; exit 2; }
 RUN_DIR=$OUT/$RL_RUN
@@ -64,7 +70,7 @@ echo "[rl:$RL_RUN] job ${SLURM_JOB_ID:-manual} restart ${SLURM_RESTART_COUNT:-0}
 echo "[rl:$RL_RUN] source $(git -C "$SRC" rev-parse HEAD) target $RL_TARGET iteration(s) prompt limit $RESEARCH_MAX_INPUT_TOKENS tokens"
 [[ -s "$CFG" ]] || { echo "no config $CFG" >&2; exit 2; }
 # The supervised adapter: where a run from the supervised model starts, and the KL reference of every run but the
-# accuracy arm, which is held to the adapter it starts from.
+# accuracy arm and the run from the control, which are held to the adapter they start from.
 [[ -s "$PASS/training.done" ]] || { echo "no training receipt $PASS/training.done: the supervised pass has not finished" >&2; exit 2; }
 [[ -s "$PASS_ADAPTER/adapter_model.safetensors" ]] || { echo "no adapter at $PASS_ADAPTER" >&2; exit 2; }
 source_files_agree || exit 2
@@ -79,7 +85,7 @@ elif [[ "$START" == stageb ]]; then
   # The smoke evaluates its eight development cases itself; a run takes stage B's evaluation of the adapter.
   [[ "$RL_RUN" == *_smoke || -s "$DEV_PASS_STAGE_B/evaluation.json" ]] \
     || { echo "no evaluation $DEV_PASS_STAGE_B/evaluation.json of stage B's adapter: the closing job of train-pass writes it" >&2; exit 2; }
-else
+elif [[ "$START" == c1best ]]; then
   # The accuracy arm: the first arm's adapter, that adapter's own pass over the training cases and, but for the
   # smoke, the first arm's evaluation of it as the baseline.
   [[ -s "$C1_BEST_ADAPTER/adapter_model.safetensors" ]] || { echo "no adapter at $C1_BEST_ADAPTER: the first arm's iteration is not there" >&2; exit 2; }
@@ -87,6 +93,14 @@ else
     || { echo "no training pass $TRAIN_PASS_C1_BEST/evaluation.json of the first arm's adapter: submit train-pass-c1 first and let it finish" >&2; exit 2; }
   [[ "$RL_RUN" == *_smoke || -s "$DEV_PASS_C1_BEST/evaluation.json" ]] \
     || { echo "no evaluation $DEV_PASS_C1_BEST/evaluation.json of the first arm's adapter: the closing job of train-pass-c1 writes it" >&2; exit 2; }
+else
+  # The run from the control: the control's adapter, that adapter's own pass over the training cases and, but for
+  # the smoke, the control's evaluation of it as the baseline.
+  [[ -s "$CONTROL_BEST_ADAPTER/adapter_model.safetensors" ]] || { echo "no adapter at $CONTROL_BEST_ADAPTER: the control's iteration is not there" >&2; exit 2; }
+  [[ -s "$TRAIN_PASS_CONTROL_BEST/evaluation.json" ]] \
+    || { echo "no training pass $TRAIN_PASS_CONTROL_BEST/evaluation.json of the control's adapter: submit train-pass-control first and let it finish" >&2; exit 2; }
+  [[ "$RL_RUN" == *_smoke || -s "$DEV_PASS_CONTROL_BEST/evaluation.json" ]] \
+    || { echo "no evaluation $DEV_PASS_CONTROL_BEST/evaluation.json of the control's adapter: the closing job of train-pass-control writes it" >&2; exit 2; }
 fi
 
 if another_link_running; then

@@ -18,13 +18,14 @@
 # again in the form a run's baseline is read in (research/minimal_env/adopt_evaluation.py: the episodes are copied
 # and nothing is evaluated a second time).
 #
-#   PASS_OF=stageb  stage B's adapter, for c1_from_stageb and c1_deterrence (the default).
-#   PASS_OF=c1best  the first arm's adapter after 17 optimizer steps, for c2_accuracy.
-#   PASS_PART=I/N   this job's part of the training cases, I from 0 to N-1.  The cases are dealt to 2N shards and a
-#                   part is two of them: on a large card both run at once, on a smaller one the second follows the
-#                   first.
-#   PASS_PART=close write the development evaluation, run whatever training case is still missing and write the
-#                   pass's evaluation.json.  Submitted to follow every part.
+#   PASS_OF=stageb       stage B's adapter, for c1_from_stageb and c1_deterrence (the default).
+#   PASS_OF=c1best       the first arm's adapter after 17 optimizer steps, for c2_accuracy.
+#   PASS_OF=controlbest  the control's adapter after 113 optimizer steps, for c2_from_control.
+#   PASS_PART=I/N        this job's part of the training cases, I from 0 to N-1.  The cases are dealt to 2N shards
+#                        and a part is two of them: on a large card both run at once, on a smaller one the second
+#                        follows the first.
+#   PASS_PART=close      write the development evaluation, run whatever training case is still missing and write
+#                        the pass's evaluation.json.  Submitted to follow every part.
 #
 # One file per case, so a preempted job loses the case it was on and a later start skips what is there.  Nothing
 # here is a run of the RL driver; the earlier run's folders are read in place and everything is written under this
@@ -39,7 +40,8 @@ PASS_OF=${PASS_OF:-stageb}
 case "$PASS_OF" in
   stageb) OF_WHOM="stage B"; OF_ADAPTER=$STAGE_B_ADAPTER; OF_ITERATION=$STAGE_B_ITERATION; OF_TRAIN_PASS=$TRAIN_PASS_STAGE_B; OF_DEV_PASS=$DEV_PASS_STAGE_B ;;
   c1best) OF_WHOM="the first arm"; OF_ADAPTER=$C1_BEST_ADAPTER; OF_ITERATION=$C1_BEST_ITERATION; OF_TRAIN_PASS=$TRAIN_PASS_C1_BEST; OF_DEV_PASS=$DEV_PASS_C1_BEST ;;
-  *) echo "PASS_OF must be stageb or c1best, got $PASS_OF" >&2; exit 2 ;;
+  controlbest) OF_WHOM="the control"; OF_ADAPTER=$CONTROL_BEST_ADAPTER; OF_ITERATION=$CONTROL_BEST_ITERATION; OF_TRAIN_PASS=$TRAIN_PASS_CONTROL_BEST; OF_DEV_PASS=$DEV_PASS_CONTROL_BEST ;;
+  *) echo "PASS_OF must be stageb, c1best or controlbest, got $PASS_OF" >&2; exit 2 ;;
 esac
 mkdir -p "$LOGS" "$OUT"
 cd "$SRC"
