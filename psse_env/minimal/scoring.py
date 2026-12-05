@@ -48,7 +48,10 @@ as solved and cost one action less than the complete one, which is what the
 reward would then teach.  A location with no true disturbance behind it is
 damage, like a healthy object left outside tolerance.  A reduction on a case
 without a disturbance records no object and is not damage: it costs its
-action.
+action.  A load or a source is named by a bus of the operator's model as it
+stands; after a bus split that model has two buses for one substation, and
+either of them names the load or the source of that substation
+(``section_buses``).
 """
 from __future__ import annotations
 
@@ -160,11 +163,27 @@ def has_disturbance_truth(scenario: Mapping[str, Any]) -> bool:
     return bool(truth["hif"] or truth["unbalance"] or truth["harmonic_sources"])
 
 
+def section_buses(final: Mapping[str, Any]) -> dict[int, set[int]]:
+    """Bus of the final operator model -> the planning buses its section belongs to (empty without a layout).
+
+    Read from the operator's own layout of the final state, not from the truth.
+    """
+    layout = (final.get("metadata") or {}).get("operator_layout")
+    sections = layout.get("sections") if isinstance(layout, Mapping) else None
+    if not isinstance(sections, Mapping):
+        return {}
+    return {int(number): {int(bus) for bus in (section.get("planning_buses") or [])}
+            for number, section in sections.items() if isinstance(section, Mapping)}
+
+
 def disturbance_comparison(scenario: Mapping[str, Any], standing: Mapping[str, Any] | None,
-                           position_tolerance: float) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+                           position_tolerance: float, planning: Mapping[int, Any] | None = None,
+                           ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Each true disturbance with whether the final state handles it, and every location without one behind it.
 
-    ``standing`` is ``MinimalDiagnosisEnv.standing()`` of the final state (module docstring).
+    ``standing`` is ``MinimalDiagnosisEnv.standing()`` of the final state (module docstring).  ``planning`` is
+    ``section_buses`` of the final state: the truth names a load or a source by its planning bus, a location by
+    a bus of the operator's model, and a bus of that model stands for the planning buses of its section.
     """
     truth = disturbance_truth(scenario)
     record = standing or {}
@@ -187,13 +206,16 @@ def disturbance_comparison(scenario: Mapping[str, Any], standing: Mapping[str, A
         if (line, phase) not in true_faults:
             damage.append({"kind": "false_location", "disturbance": "hif", "line": line, "phase": phase})
     for key, kind, source in (("unbalance", "unbalance", "phasors"), ("harmonic_sources", "harmonic_source", "spectra")):
-        named = {int(bus) for bus in record.get(key) or []}
+        named = {int(bus): {int(member) for member in ((planning or {}).get(int(bus)) or [int(bus)])}
+                 for bus in record.get(key) or []}
+        covered = {member for members in named.values() for member in members}
         for bus in truth[key]:
             reduced = source in reductions
-            errors.append({"kind": kind, "bus": bus, "located": bus in named, "reduction_in_effect": reduced,
-                           "repaired": bool(bus in named and reduced)})
-        for bus in sorted(named - set(truth[key])):
-            damage.append({"kind": "false_location", "disturbance": kind, "bus": bus})
+            errors.append({"kind": kind, "bus": bus, "located": bus in covered, "reduction_in_effect": reduced,
+                           "repaired": bool(bus in covered and reduced)})
+        for bus in sorted(named):
+            if not named[bus] & set(truth[key]):
+                damage.append({"kind": "false_location", "disturbance": kind, "bus": bus})
     return errors, damage
 
 
@@ -288,7 +310,8 @@ def physical_comparison(scenario: Mapping[str, Any], final: Mapping[str, Any],
     buses_final, buses_clean = _bus_count(final["case"]), _bus_count(scenario["clean_case"])
     if buses_final != buses_clean and not structural_pending:
         damage.append({"kind": "operator_model", "buses_final": buses_final, "buses_clean": buses_clean})
-    disturbance_errors, false_locations = disturbance_comparison(scenario, standing, float(tolerance.hif_alpha_abs))
+    disturbance_errors, false_locations = disturbance_comparison(scenario, standing, float(tolerance.hif_alpha_abs),
+                                                                 section_buses(final))
     errors += disturbance_errors
     damage += false_locations
     repaired = sum(1 for item in errors if item["repaired"])
@@ -328,18 +351,26 @@ def correction_ledger(modifications: Sequence[Mapping[str, Any]]) -> list[dict[s
     return ledger
 
 
-def explanations(standing: Mapping[str, Any] | None) -> list[dict[str, Any]]:
-    """The locations a final state records, in the form the strict audit takes explained anomalies."""
+def explanations(standing: Mapping[str, Any] | None, planning: Mapping[int, Any] | None = None) -> list[dict[str, Any]]:
+    """The locations a final state records, in the form the strict audit takes explained anomalies.
+
+    The audit reads planning buses; ``planning`` (``section_buses``) turns a bus of the operator's model into them.
+    """
     record = standing or {}
+
+    def planning_buses(key: str) -> list[int]:
+        return sorted({int(member) for bus in record.get(key) or []
+                       for member in ((planning or {}).get(int(bus)) or [int(bus)])})
+
     rows: list[dict[str, Any]] = []
     for item in record.get("hif") or []:
         estimated: dict[str, Any] = {"phase": str(item["phase"]).upper()}
         if item.get("fitted"):
             estimated.update({"alpha_from_from_bus": float(item["position"]), "r_hif_pu": float(item["resistance"])})
         rows.append({"family": "hif", "detail": {"candidate_branch_row0": int(item["line"]) - 1, "estimated": estimated}})
-    for bus in record.get("unbalance") or []:
+    for bus in planning_buses("unbalance"):
         rows.append({"family": "three_phase_unbalance", "detail": {"bus_1based": int(bus)}})
-    for bus in record.get("harmonic_sources") or []:
+    for bus in planning_buses("harmonic_sources"):
         rows.append({"family": "harmonic", "detail": {"bus_1based": int(bus)}})
     return rows
 
@@ -352,7 +383,8 @@ def strict_audit(scenario: Mapping[str, Any], final: Mapping[str, Any], modifica
 
     assessment = audit_truth_audited_task_success(
         scenario,
-        {"accepted_corrections": correction_ledger(modifications), "explained_anomalies": explanations(standing)},
+        {"accepted_corrections": correction_ledger(modifications),
+         "explained_anomalies": explanations(standing, section_buses(final))},
         actual_terminal=declared in (OUTCOME_RESOLVED, OUTCOME_UNRESOLVED),
         actual_terminal_outcome="resolved" if declared == OUTCOME_RESOLVED else None,
         active_physical_state={"case": final["case"], "measurements": list(final["measurements"]),
@@ -529,6 +561,6 @@ def episode_reward(score: Mapping[str, Any], weights: RewardWeights | None = Non
 __all__ = [
     "RewardWeights", "SCORING_CONTRACT", "action_signature", "audit_scenario", "correction_ledger",
     "disturbance_comparison", "disturbance_truth", "episode_reward", "estimator_passes", "explanations",
-    "has_disturbance_truth", "max_episode_reward", "physical_comparison", "score_env", "score_episode", "strict_audit",
-    "truth_targets",
+    "has_disturbance_truth", "max_episode_reward", "physical_comparison", "score_env", "score_episode", "section_buses",
+    "strict_audit", "truth_targets",
 ]

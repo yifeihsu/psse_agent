@@ -553,6 +553,34 @@ class ScoringTests(unittest.TestCase):
         self.assertFalse(other_data["solved"])
         self.assertEqual(other_data["physical"]["damage"], [])
 
+    def test_either_section_of_a_split_bus_names_its_load_or_source(self) -> None:
+        from psse_env.minimal.scoring import disturbance_comparison, explanations, section_buses
+
+        truth = {"true_unbalance_errors": [{"unbalance_bus": 4}], "true_harmonic_errors": [{"bus_1based": 9}]}
+        final = {"metadata": {"operator_layout": {"sections": {
+            **{str(bus): {"planning_buses": [bus]} for bus in range(1, 15)}, "15": {"planning_buses": [4]}}}}}
+        planning = section_buses(final)
+        self.assertEqual(planning[15], {4})
+        self.assertEqual(section_buses({"metadata": {}}), {})
+
+        def compare(unbalance: list, sources: list) -> tuple[list, list]:
+            standing = {"reductions": ["phasors", "spectra"], "unbalance": unbalance, "harmonic_sources": sources}
+            errors, damage = disturbance_comparison(truth, standing, 0.15, planning)
+            return [error["repaired"] for error in errors], damage
+
+        self.assertEqual(compare([4], [9]), ([True, True], []))
+        self.assertEqual(compare([15], [9]), ([True, True], []))                    # the other section of bus 4
+        self.assertEqual(compare([4, 15], [9]), ([True, True], []))
+        repaired, damage = compare([15], [15])
+        self.assertEqual(repaired, [True, False])
+        self.assertEqual(damage, [{"kind": "false_location", "disturbance": "harmonic_source", "bus": 15}])
+        # Without a layout a bus stands for itself, as before.
+        errors, damage = disturbance_comparison(truth, {"reductions": ["phasors"], "unbalance": [15]}, 0.15)
+        self.assertEqual((errors[0]["repaired"], damage), (False, [{"kind": "false_location", "disturbance": "unbalance", "bus": 15}]))
+        rows = explanations({"unbalance": [15], "harmonic_sources": [9]}, planning)
+        self.assertEqual(rows, [{"family": "three_phase_unbalance", "detail": {"bus_1based": 4}},
+                                {"family": "harmonic", "detail": {"bus_1based": 9}}])
+
     def test_a_reduction_on_a_healthy_case_costs_its_action_and_no_more(self) -> None:
         from psse_env.minimal.scoring import episode_reward
 

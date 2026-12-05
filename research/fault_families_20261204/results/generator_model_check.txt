@@ -1,0 +1,22 @@
+120 unbalanced loads solved (labels of unbalance_dev_20261206), buses {2: 14, 3: 11, 4: 11, 5: 8, 6: 14, 9: 13, 10: 8, 11: 12, 12: 12, 13: 8, 14: 9}
+
+1. as the model is
+   line equations of the positive-sequence network on the solved negative-sequence quantities: largest residual 6.5e-08 of the largest injection
+   share of the load's negative-sequence current that returns at bus 1: median 1.309, smallest 1.051
+   sum of what every other bus's elements take: median 0.354, largest 0.418
+   largest negative-sequence voltage of a case: median 0.0091 per unit (91 phasor sigmas); it sits at the load's bus in 66 of 120 cases
+   where it sits otherwise: {12: 11, 9: 14, 14: 17, 3: 2, 13: 4, 10: 3, 11: 1, 6: 2}
+   largest zero-sequence voltage of a case: median 0.0091 per unit; largest difference between a bus's phase-a magnitude (what its SCADA meter reads) and its positive-sequence magnitude: median 0.0058 per unit (5.8 sigmas of a voltage reading)
+
+2. with machines, X2 = 0.2 per unit on 100 MVA at buses (1, 2, 3, 6, 8)
+   largest negative-sequence voltage against the model's: median factor 0.611 (quartiles 0.583 to 0.790); median 0.00588 per unit (58.8 phasor sigmas)
+   at the load's bus: median factor 0.611; the load's bus has the largest in 98 of 120 cases
+   signed negative-sequence power leaving the load's bus: median factor 0.380; it is the largest of the network in 100 of 120 cases
+   by bus (cases, median factor of the largest voltage, load's bus first by voltage, by power): 2: 14, 1.234, 12, 10; 3: 11, 0.581, 11, 7; 4: 11, 0.792, 9, 10; 5: 8, 0.810, 6, 7; 6: 14, 0.384, 11, 11; 9: 13, 0.613, 9, 10; 10: 8, 0.620, 8, 8; 11: 12, 0.594, 8, 11; 12: 12, 0.608, 10, 11; 13: 8, 0.539, 6, 7; 14: 9, 0.691, 8, 8
+
+2. with machines, X2 = 0.2 per unit on each machine's rating {1: 350.0, 2: 150.0, 3: 50.0, 6: 50.0, 8: 50.0} MVA
+   largest negative-sequence voltage against the model's: median factor 0.696 (quartiles 0.684 to 0.761); median 0.00598 per unit (59.8 phasor sigmas)
+   at the load's bus: median factor 0.696; the load's bus has the largest in 96 of 120 cases
+   signed negative-sequence power leaving the load's bus: median factor 0.433; it is the largest of the network in 105 of 120 cases
+   by bus (cases, median factor of the largest voltage, load's bus first by voltage, by power): 2: 14, 0.891, 9, 12; 3: 11, 0.696, 9, 9; 4: 11, 0.775, 10, 9; 5: 8, 0.762, 7, 7; 6: 14, 0.535, 12, 14; 9: 13, 0.687, 10, 9; 10: 8, 0.694, 5, 7; 11: 12, 0.683, 10, 12; 12: 12, 0.704, 10, 11; 13: 8, 0.650, 6, 6; 14: 9, 0.755, 8, 9
+

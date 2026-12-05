@@ -25,20 +25,28 @@ repository's own numerical routines and write only to the scratch folder they ar
 
 Commands are in section 5 of the findings note. The study populations are drawn by seed and are not stored.
 
-## Suites of `minimal_env_v2` and their gates (added with the build, 2026-12-04)
+## Suites of `minimal_env_v2` and their gates (2026-12-04 and 12-05)
 
-These three scripts are not part of the study: they build and verify the suites of the `v2` environment
+These scripts are not part of the study: they build and verify the suites of the `v2` environment
 (`docs/fault_scalability_workplan_20261204.md`, section 9). The truth enters them as it does a truth-built
 sequence: offline, to admit a case and to count what the true diagnosis repairs.
 
 | File | What it does |
 |---|---|
-| `build_suite_v2.py` | Draws every class through the uniform case generator (`psse_env/providers/disturbance_cases.py`), runs the truth-built sequence of each case in the `v2` environment and applies the admission rule; writes the suite, the cases not admitted, one gate record per drawn case, sampled prompts and the healthy cases of the path audit. Shards are stored as they finish (`--resume`) |
-| `gates_v2.py` | The gate report of a built suite: admission and solvable share per class, the rank of the true object in each view, whether the estimate tells a right location from a wrong one, prompt size, the path audit, one form |
+| `make_label_corpora.py` | Runs the repository's two corpus generators once per split (train, dev, test), each with the split's seed: the faults (100 to 1000 ohm on the seven 69 kV lines) and the unbalanced loads a suite draws. A suite uses only their labels |
+| `build_suite_v2.py` | Draws the 32 classes (the 14 compound classes of `v1`, 17 with a physical disturbance, one with nothing wrong) through the compound generator on each case's true network (`psse_env/providers/disturbance_cases.py`), runs the truth-built sequence of each case in the `v2` environment and applies the admission rule. Writes the suite, the cases not admitted, one gate record per drawn case and sampled prompts; with its options also what a wrong location does to the estimate, what every order of the true corrections ends in, and the check that a disturbance of no size leaves a case's undisturbed state as it is. `--split` names the seed and the label corpora. Shards are stored as they finish (`--resume`) |
+| `gates_v2.py` | The gate report of a built suite: admission and solvable share per class and by where a disturbance sits against the other error, the rank of the true object in each view, whether the estimate tells a right location from a wrong one, prompt size, the leak audit (a disturbance of no size, the view columns a disturbance does not touch compared across classes and by a classifier, one form), coverage, the order sweep, and what the splits share |
 | `count_tokens_v2.py` | Tokens of the sampled prompts through the chat template; needs an environment with the Gemma tokenizer and is run on the suite's folder before the gate report |
+| `generator_model_check.py` | A measurement, not a gate: where the negative-sequence current of an unbalanced load returns in the three-phase model (its generators hold per-phase power, its source at bus 1 is stiff), and what machine reactances at the five machine buses would change. Result in `results/generator_model_check.txt` |
 
 ```
-python -m research.fault_families_20261204.build_suite_v2 --output-dir output/<name> --workers 24 --path-audit 200
-<python with the tokenizer> -m research.fault_families_20261204.count_tokens_v2 output/<name> <tokenizer folder>
-python -m research.fault_families_20261204.gates_v2 output/<name>
+python -m research.fault_families_20261204.make_label_corpora
+python -m research.fault_families_20261204.build_suite_v2 --split train --output-dir output/<name>/train --workers 24 --null-identity 2
+python -m research.fault_families_20261204.build_suite_v2 --split dev --output-dir output/<name>/dev --workers 24 --wrong-locations --order-sweep 24 --null-identity 12
+python -m research.fault_families_20261204.build_suite_v2 --split test --output-dir output/<name>/test --workers 24 --null-identity 12
+<python with the tokenizer> research/fault_families_20261204/count_tokens_v2.py output/<name>/dev <tokenizer folder>
+python -m research.fault_families_20261204.gates_v2 output/<name>/dev --other output/<name>/train output/<name>/test
 ```
+
+The suites and the label corpora are under `output/`, which the repository does not track; the commands above
+rebuild them from the seeds.
