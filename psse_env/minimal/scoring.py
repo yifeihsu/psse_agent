@@ -32,6 +32,23 @@ The last question is answered twice.
 ``episode_reward`` is the first version's reward: the repair outcome, less the
 actual damage, a false claim of resolution, and a small cost per action.  It
 has no term for following a workflow, because there is none.
+
+Physical disturbances (``minimal_env_v2``).  A fault, an unbalanced load or a
+harmonic source is no object of the model that could end "within tolerance",
+so it is read from what the final state records (``standing``, the
+environment's own record with each located fault's fit).  It counts as
+handled when, on the final state, its object is located *and* the reduction
+of the readings that removes its footprint is in effect (``phasors`` for a
+fault or an unbalanced load, ``spectra`` for a harmonic source); a fault's
+fitted position must also lie within the audit's tolerance of the true one
+(0.15 of the line).  Both conditions are terminal and independent of the
+order of the actions.  Without the second one an episode that names the
+object and declares ``resolved`` on an estimate that still fails would score
+as solved and cost one action less than the complete one, which is what the
+reward would then teach.  A location with no true disturbance behind it is
+damage, like a healthy object left outside tolerance.  A reduction on a case
+without a disturbance records no object and is not damage: it costs its
+action.
 """
 from __future__ import annotations
 
@@ -111,12 +128,83 @@ def _bus_count(case: Any) -> int:
     return int(np.asarray(loaded["bus"]).shape[0])
 
 
-def physical_comparison(scenario: Mapping[str, Any], final: Mapping[str, Any]) -> dict[str, Any]:
+def _bus_of(value: Any) -> int | None:
+    digits = "".join(character for character in str(value) if character.isdigit())
+    return int(digits) if digits else None
+
+
+def disturbance_truth(scenario: Mapping[str, Any]) -> dict[str, Any]:
+    """The physical disturbances the truth names: faults by line and phase, loads and sources by bus."""
+    faults = []
+    for item in scenario.get("true_hif_errors") or []:
+        line = int(item["branch_row0"]) + 1 if item.get("branch_row0") is not None else int(item["line_index1"])
+        position = next((item[key] for key in ("alpha_from_from_bus", "split_ratio", "fault_position_fraction")
+                         if item.get(key) is not None), None)
+        faults.append({"line": line, "phase": str(item.get("phase") or "").lower(),
+                       "position": None if position is None else float(position),
+                       "position_tolerance": item.get("alpha_tolerance")})
+    loads = []
+    for item in scenario.get("true_unbalance_errors") or scenario.get("true_three_phase_unbalance_errors") or []:
+        split = item.get("load_split") if isinstance(item.get("load_split"), Mapping) else {}
+        bus = next((_bus_of(value) for value in (item.get("bus_1based"), split.get("bus"), item.get("unbalance_bus"),
+                                                 item.get("unbalance_bus_name")) if value is not None), None)
+        if bus is not None:
+            loads.append(bus)
+    sources = [int(item["bus_1based"]) for item in scenario.get("true_harmonic_errors") or []
+               if item.get("bus_1based") is not None]
+    return {"hif": faults, "unbalance": sorted(set(loads)), "harmonic_sources": sorted(set(sources))}
+
+
+def has_disturbance_truth(scenario: Mapping[str, Any]) -> bool:
+    truth = disturbance_truth(scenario)
+    return bool(truth["hif"] or truth["unbalance"] or truth["harmonic_sources"])
+
+
+def disturbance_comparison(scenario: Mapping[str, Any], standing: Mapping[str, Any] | None,
+                           position_tolerance: float) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Each true disturbance with whether the final state handles it, and every location without one behind it.
+
+    ``standing`` is ``MinimalDiagnosisEnv.standing()`` of the final state (module docstring).
+    """
+    truth = disturbance_truth(scenario)
+    record = standing or {}
+    reductions = {str(source) for source in record.get("reductions") or []}
+    located = {(int(item["line"]), str(item["phase"]).lower()): item for item in record.get("hif") or []}
+    errors: list[dict[str, Any]] = []
+    damage: list[dict[str, Any]] = []
+    for item in truth["hif"]:
+        found = located.get((item["line"], item["phase"]))
+        fitted = bool(found is not None and found.get("fitted"))
+        gap = abs(float(found["position"]) - item["position"]) if fitted and item["position"] is not None else None
+        limit = float(position_tolerance if item["position_tolerance"] is None else item["position_tolerance"])
+        placed = fitted and (gap is None or gap <= limit)
+        reduced = "phasors" in reductions
+        errors.append({"kind": "hif", "line": item["line"], "phase": item["phase"], "located": found is not None,
+                       "fitted": fitted, "position_error": gap, "reduction_in_effect": reduced,
+                       "repaired": bool(placed and reduced)})
+    true_faults = {(item["line"], item["phase"]) for item in truth["hif"]}
+    for line, phase in sorted(located):
+        if (line, phase) not in true_faults:
+            damage.append({"kind": "false_location", "disturbance": "hif", "line": line, "phase": phase})
+    for key, kind, source in (("unbalance", "unbalance", "phasors"), ("harmonic_sources", "harmonic_source", "spectra")):
+        named = {int(bus) for bus in record.get(key) or []}
+        for bus in truth[key]:
+            reduced = source in reductions
+            errors.append({"kind": kind, "bus": bus, "located": bus in named, "reduction_in_effect": reduced,
+                           "repaired": bool(bus in named and reduced)})
+        for bus in sorted(named - set(truth[key])):
+            damage.append({"kind": "false_location", "disturbance": kind, "bus": bus})
+    return errors, damage
+
+
+def physical_comparison(scenario: Mapping[str, Any], final: Mapping[str, Any],
+                        standing: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """The final state against the clean one, object by object.
 
     ``scenario`` is ``audit_scenario(root)``.  Returns each injected error
     with whether it is repaired, and every healthy object that ended outside
-    tolerance.
+    tolerance.  ``standing`` is what the final state records of physical
+    disturbances (``minimal_env_v2``); see the module docstring.
     """
     from psse_env.dagger.release_audit import _coerce_tolerances, _not_applicable_parameter_targets
 
@@ -200,6 +288,9 @@ def physical_comparison(scenario: Mapping[str, Any], final: Mapping[str, Any]) -
     buses_final, buses_clean = _bus_count(final["case"]), _bus_count(scenario["clean_case"])
     if buses_final != buses_clean and not structural_pending:
         damage.append({"kind": "operator_model", "buses_final": buses_final, "buses_clean": buses_clean})
+    disturbance_errors, false_locations = disturbance_comparison(scenario, standing, float(tolerance.hif_alpha_abs))
+    errors += disturbance_errors
+    damage += false_locations
     repaired = sum(1 for item in errors if item["repaired"])
     return {
         "errors": errors,
@@ -237,15 +328,31 @@ def correction_ledger(modifications: Sequence[Mapping[str, Any]]) -> list[dict[s
     return ledger
 
 
+def explanations(standing: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """The locations a final state records, in the form the strict audit takes explained anomalies."""
+    record = standing or {}
+    rows: list[dict[str, Any]] = []
+    for item in record.get("hif") or []:
+        estimated: dict[str, Any] = {"phase": str(item["phase"]).upper()}
+        if item.get("fitted"):
+            estimated.update({"alpha_from_from_bus": float(item["position"]), "r_hif_pu": float(item["resistance"])})
+        rows.append({"family": "hif", "detail": {"candidate_branch_row0": int(item["line"]) - 1, "estimated": estimated}})
+    for bus in record.get("unbalance") or []:
+        rows.append({"family": "three_phase_unbalance", "detail": {"bus_1based": int(bus)}})
+    for bus in record.get("harmonic_sources") or []:
+        rows.append({"family": "harmonic", "detail": {"bus_1based": int(bus)}})
+    return rows
+
+
 def strict_audit(scenario: Mapping[str, Any], final: Mapping[str, Any], modifications: Sequence[Mapping[str, Any]],
-                 *, declared: str | None) -> dict[str, Any]:
+                 *, declared: str | None, standing: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """The project's truth audit of the final state, with the corrections in effect as its ledger."""
     from psse_env.dagger.release_audit import audit_truth_audited_task_success
     from psse_env.dagger.release_factories import deterministic_case_loader
 
     assessment = audit_truth_audited_task_success(
         scenario,
-        {"accepted_corrections": correction_ledger(modifications), "explained_anomalies": []},
+        {"accepted_corrections": correction_ledger(modifications), "explained_anomalies": explanations(standing)},
         actual_terminal=declared in (OUTCOME_RESOLVED, OUTCOME_UNRESOLVED),
         actual_terminal_outcome="resolved" if declared == OUTCOME_RESOLVED else None,
         active_physical_state={"case": final["case"], "measurements": list(final["measurements"]),
@@ -268,11 +375,11 @@ def estimator_passes(estimate: Mapping[str, Any]) -> bool:
 
 def score_episode(root: Mapping[str, Any], *, final: Mapping[str, Any], modifications: Sequence[Mapping[str, Any]],
                   declared: str | None, estimate: Mapping[str, Any], history: Sequence[Mapping[str, Any]] = (),
-                  cost: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                  cost: Mapping[str, Any] | None = None, standing: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Score a finished episode against the scenario's truth."""
     scenario = audit_scenario(root)
-    physical = physical_comparison(scenario, final)
-    strict = strict_audit(scenario, final, modifications, declared=declared)
+    physical = physical_comparison(scenario, final, standing)
+    strict = strict_audit(scenario, final, modifications, declared=declared, standing=standing)
     errors = 0
     refused_counts: dict[str, int] = {}
     for event in history:
@@ -310,6 +417,7 @@ def score_env(root: Mapping[str, Any], env: Any) -> dict[str, Any]:
         estimate=env.estimate(),
         history=env.history(),
         cost=env.cost(),
+        standing=env.standing() if hasattr(env, "standing") else None,
     )
 
 
@@ -419,7 +527,8 @@ def episode_reward(score: Mapping[str, Any], weights: RewardWeights | None = Non
 
 
 __all__ = [
-    "RewardWeights", "SCORING_CONTRACT", "action_signature", "audit_scenario", "correction_ledger", "episode_reward",
-    "estimator_passes", "max_episode_reward", "physical_comparison", "score_env", "score_episode", "strict_audit",
+    "RewardWeights", "SCORING_CONTRACT", "action_signature", "audit_scenario", "correction_ledger",
+    "disturbance_comparison", "disturbance_truth", "episode_reward", "estimator_passes", "explanations",
+    "has_disturbance_truth", "max_episode_reward", "physical_comparison", "score_env", "score_episode", "strict_audit",
     "truth_targets",
 ]

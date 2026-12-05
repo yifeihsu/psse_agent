@@ -68,6 +68,22 @@ failed episodes can replace it once such episodes exist.
 is repaired (or not), so the data holds as many stop decisions as cases, and
 a recovery path with ``after`` equal to the number of true corrections is a
 wrong correction made after everything was already right.
+
+**Physical disturbances** (an environment of ``minimal_env_v2``).  For every
+true fault, unbalanced load and harmonic source the truth adds its location,
+and once per data source the reduction of the readings that removes its
+footprint (``phasors`` for a fault or an unbalanced load, ``spectra`` for a
+harmonic source).  The default order is breakers, reductions, locations,
+lines, meters; the order search is the one above.  Two decisions of such a
+path are the truth's and rest on nothing the student has seen: to look at a
+view (once, before the first reduction or location that reads that data, and
+never on a case without a disturbance), and so, on the first estimate, which
+family the case holds.  After the look the reduction and the location follow
+from a table the student is shown.  When the queue ends with a true line or
+meter still unrepaired, their corrections run once more (at most twice): a
+line fitted before the fault on it was located is fitted on readings that
+still held the fault's effect.  A case without a disturbance gets the path
+it has under ``v1``.
 """
 from __future__ import annotations
 
@@ -81,18 +97,31 @@ from psse_env.minimal.actions import (
     CORRECT_MEASUREMENTS,
     CORRECT_PARAMETERS,
     CORRECT_TOPOLOGY,
+    DISTURBANCE_TOOLS,
     FINISH,
     INSPECT,
+    LOCATE_HARMONIC_SOURCE,
+    LOCATE_HIF,
+    LOCATE_UNBALANCE,
     OUTCOME_RESOLVED,
     OUTCOME_UNRESOLVED,
+    REDUCE_READINGS,
     UNDO,
     VIEW_BREAKERS,
+    VIEW_PHASORS,
+    VIEW_SPECTRA,
 )
-from psse_env.minimal.env import MinimalDiagnosisEnv
-from psse_env.minimal.scoring import audit_scenario, physical_comparison, score_env
+from psse_env.minimal.env import CONTRACT_V2, MinimalDiagnosisEnv
+from psse_env.minimal.scoring import audit_scenario, disturbance_truth, physical_comparison, score_env
 
 DEMONSTRATION_CONTRACT = "minimal_truth_demonstration_v1"
-FAMILY_ORDER = {CORRECT_TOPOLOGY: 0, CORRECT_PARAMETERS: 1, CORRECT_MEASUREMENTS: 2}
+#: The default order of a success path.  The three tools of ``v1`` keep their order among themselves.
+FAMILY_ORDER = {CORRECT_TOPOLOGY: 0, REDUCE_READINGS: 1, LOCATE_HIF: 2, LOCATE_UNBALANCE: 2, LOCATE_HARMONIC_SOURCE: 2,
+                CORRECT_PARAMETERS: 3, CORRECT_MEASUREMENTS: 4}
+#: The data a reduction or a location reads, which is the view a demonstration looks at before the first of them.
+VIEW_OF_TOOL = {LOCATE_HIF: VIEW_PHASORS, LOCATE_UNBALANCE: VIEW_PHASORS, LOCATE_HARMONIC_SOURCE: VIEW_SPECTRA}
+#: How often the corrections of true lines and meters still unrepaired run again beside a disturbance.
+DISTURBANCE_REFIT_ROUNDS = 2
 KIND_INSPECT, KIND_CORRECTION, KIND_UNDO, KIND_FINISH = "inspect", "correction", "undo", "finish"
 KIND_PREFIX, KIND_ERROR, KIND_REFUSED = "prefix", "injected_error", "refused_call"
 #: Step kinds that are training targets.  The replayed prefix repeats the success path, the injected error is wrong
@@ -105,8 +134,31 @@ LOOK_RULES = (LOOK_NEEDED, LOOK_AFTER_BREAKERS, LOOK_EVERY_VERSION)
 INSPECT_BREAKERS = {"tool": INSPECT, "arguments": {"view": VIEW_BREAKERS}}
 
 
-def truth_corrections(root: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """The corrections the truth names, as actions of the minimal interface, breakers first."""
+def disturbance_actions(root: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The reductions and locations the truth names (``minimal_env_v2``): each source once, then each object."""
+    truth = disturbance_truth(audit_scenario(root))
+    actions: list[dict[str, Any]] = []
+    if truth["hif"] or truth["unbalance"]:
+        actions.append({"tool": REDUCE_READINGS, "arguments": {"source": VIEW_PHASORS}})
+    if truth["harmonic_sources"]:
+        actions.append({"tool": REDUCE_READINGS, "arguments": {"source": VIEW_SPECTRA}})
+    for item in sorted(truth["hif"], key=lambda item: (item["line"], item["phase"])):
+        actions.append({"tool": LOCATE_HIF, "arguments": {"line": int(item["line"]), "phase": str(item["phase"])}})
+    for bus in truth["unbalance"]:
+        actions.append({"tool": LOCATE_UNBALANCE, "arguments": {"bus": int(bus)}})
+    for bus in truth["harmonic_sources"]:
+        actions.append({"tool": LOCATE_HARMONIC_SOURCE, "arguments": {"bus": int(bus)}})
+    return actions
+
+
+def truth_corrections(root: Mapping[str, Any], *, disturbances: bool = False) -> list[dict[str, Any]]:
+    """The corrections the truth names, as actions of the minimal interface, breakers first.
+
+    With ``disturbances`` (an environment of ``minimal_env_v2``) the reductions and locations of the true
+    physical disturbances follow them.
+    """
+    if disturbances:
+        return truth_corrections(root) + disturbance_actions(root)
     scenario = audit_scenario(root)
     from psse_env.dagger.release_audit import _not_applicable_parameter_targets
 
@@ -178,12 +230,17 @@ class _Run:
         self.observation, result = self.env.step(copy.deepcopy(dict(action)))
         self.steps.append({"step": self.env.steps, "kind": kind, "action": self.env.history()[-1]["action"],
                            "result": result, "observation": before})
-        if result.get("status") == "ok" and action.get("tool") in (CORRECT_TOPOLOGY, CORRECT_PARAMETERS, CORRECT_MEASUREMENTS, UNDO):
+        if result.get("status") == "ok" and action.get("tool") in (
+                CORRECT_TOPOLOGY, CORRECT_PARAMETERS, CORRECT_MEASUREMENTS, UNDO, *DISTURBANCE_TOOLS):
             self.last_change = copy.deepcopy(dict(action))
         return result
 
+    def comparison(self) -> dict[str, Any]:
+        """The current state against the truth, with what it records of physical disturbances."""
+        return physical_comparison(self.scenario, self.env.final_state(), self.env.standing())
+
     def solved(self) -> bool:
-        return bool(physical_comparison(self.scenario, self.env.final_state())["solved"])
+        return bool(self.comparison()["solved"])
 
     def room(self, reserve: int = 1) -> bool:
         """Whether an action can still be taken with ``reserve`` actions left for what must follow."""
@@ -213,6 +270,24 @@ def _look(run: _Run, before: Mapping[str, Any], kind: str) -> bool:
     return True
 
 
+def _view_of(action: Mapping[str, Any]) -> str | None:
+    """The view whose data a reduction or a location reads; ``None`` for every other action."""
+    if action.get("tool") == REDUCE_READINGS:
+        return str((action.get("arguments") or {}).get("source"))
+    return VIEW_OF_TOOL.get(str(action.get("tool")))
+
+
+def _look_auxiliary(run: _Run, before: Mapping[str, Any], kind: str) -> bool:
+    """``v2``: look at the phasors or the spectra before the first reduction or location that reads them."""
+    view = _view_of(before)
+    if view is None or run.env.done or view in (run.observation.get("views") or {}):
+        return False
+    if not run.room(reserve=2):
+        run.skipped_looks += 1
+        return False
+    return run.act({"tool": INSPECT, "arguments": {"view": view}}, kind).get("status") == "ok"
+
+
 def _apply_corrections(run: _Run, queue: Sequence[Mapping[str, Any]], *, kind: str, inspect_kind: str,
                        retry: bool = True) -> list[dict[str, Any]]:
     """Run the corrections in order, inspecting the breakers first where the look rule asks for it.
@@ -228,6 +303,8 @@ def _apply_corrections(run: _Run, queue: Sequence[Mapping[str, Any]], *, kind: s
         source = pending if pending else again
         action = source[0]
         if _look(run, action, inspect_kind):
+            continue
+        if _look_auxiliary(run, action, inspect_kind):
             continue
         source.pop(0)
         result = run.act(action, kind)
@@ -263,8 +340,21 @@ def run_order(env: MinimalDiagnosisEnv, root: Mapping[str, Any], order: Sequence
     if opening_inspection and env.breakers:
         run.act(INSPECT_BREAKERS, KIND_INSPECT)
     failed = _apply_corrections(run, order, kind=KIND_CORRECTION, inspect_kind=KIND_INSPECT)
+    refits: list[dict[str, Any]] = []
+    if any(action.get("tool") in DISTURBANCE_TOOLS for action in order):
+        # Beside a disturbance a line or a meter corrected before the terms were in effect is corrected on other
+        # readings than the final ones; the true objects still unrepaired are corrected again (module docstring).
+        for _ in range(DISTURBANCE_REFIT_ROUNDS):
+            again = _refits(run) if not run.env.done else []
+            if not again or not run.room(reserve=len(again)):
+                break
+            refits += again
+            failed += _apply_corrections(run, again, kind=KIND_CORRECTION, inspect_kind=KIND_INSPECT, retry=False)
     _finish(run)
-    return _record(run, demonstration=demonstration, order=order, failed=failed)
+    built = _record(run, demonstration=demonstration, order=order, failed=failed)
+    if refits:
+        built["refits"] = refits
+    return built
 
 
 def _tidied(order: Sequence[Mapping[str, Any]], built: Mapping[str, Any]) -> list[dict[str, Any]] | None:
@@ -283,7 +373,7 @@ def build_success(root: Mapping[str, Any], env: MinimalDiagnosisEnv, *, max_orde
                   opening_inspection: bool = True, looks: str = LOOK_NEEDED) -> dict[str, Any]:
     """The case's success path: the first order that ends repaired, else the first order's run."""
     _check_looks(looks)
-    corrections = truth_corrections(root)
+    corrections = truth_corrections(root, disturbances=getattr(env, "contract", None) == CONTRACT_V2)
     kept: dict[str, Any] | None = None
     runs: list[dict[str, Any]] = []
 
@@ -439,7 +529,7 @@ def breakers_last(order: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 def _refits(run: _Run) -> list[dict[str, Any]]:
     """The corrections of the true lines and meters the current state still leaves unrepaired, to run once more."""
-    left = [error for error in physical_comparison(run.scenario, run.env.final_state())["errors"] if not error["repaired"]]
+    left = [error for error in run.comparison()["errors"] if not error["repaired"]]
     out = [{"tool": CORRECT_PARAMETERS, "arguments": {"line": int(error["line"])}}
            for error in sorted((error for error in left if error["kind"] == "line"), key=lambda error: int(error["line"]))]
     meters = sorted(int(error["meter"]) for error in left if error["kind"] == "meter")
@@ -490,6 +580,6 @@ def recovery_plan(root: Mapping[str, Any], order: Sequence[Mapping[str, Any]], *
 __all__ = [
     "DEMONSTRATION_CONTRACT", "KIND_CORRECTION", "KIND_ERROR", "KIND_FINISH", "KIND_INSPECT", "KIND_PREFIX", "KIND_REFUSED",
     "KIND_UNDO", "LOOK_AFTER_BREAKERS", "LOOK_EVERY_VERSION", "LOOK_NEEDED", "LOOK_RULES", "TARGET_KINDS",
-    "breakers_last", "build_breakers_last", "build_recovery", "build_refusal", "build_success", "orders",
-    "plausible_errors", "recovery_plan", "run_order", "truth_corrections",
+    "breakers_last", "build_breakers_last", "build_recovery", "build_refusal", "build_success", "disturbance_actions",
+    "orders", "plausible_errors", "recovery_plan", "run_order", "truth_corrections",
 ]

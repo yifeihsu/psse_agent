@@ -5,6 +5,10 @@ types, and every object named (a version, a line, a meter, a breaker) exists
 in the state the call acts on.  It never asks whether the call is a sensible
 diagnosis: no context has to precede a correction, no list of supported
 targets is consulted, no state of the estimator closes a tool.
+
+``minimal_env_v2`` (``disturbances=True``) adds four actions for physical
+disturbances and two views of the auxiliary data (``psse_env.minimal.disturbances``).
+With ``disturbances=False`` every schema, check and message is what ``v1`` has.
 """
 from __future__ import annotations
 
@@ -19,10 +23,22 @@ UNDO = "undo"
 FINISH = "finish"
 TOOLS = (INSPECT, CORRECT_TOPOLOGY, CORRECT_PARAMETERS, CORRECT_MEASUREMENTS, UNDO, FINISH)
 CORRECTION_TOOLS = (CORRECT_TOPOLOGY, CORRECT_PARAMETERS, CORRECT_MEASUREMENTS)
+#: The actions ``minimal_env_v2`` adds.  Each records something on the state, makes a version and can be undone.
+REDUCE_READINGS = "reduce_readings"
+LOCATE_HIF = "locate_hif"
+LOCATE_UNBALANCE = "locate_unbalance"
+LOCATE_HARMONIC_SOURCE = "locate_harmonic_source"
+DISTURBANCE_TOOLS = (REDUCE_READINGS, LOCATE_HIF, LOCATE_UNBALANCE, LOCATE_HARMONIC_SOURCE)
+TOOLS_V2 = (INSPECT, CORRECT_TOPOLOGY, CORRECT_PARAMETERS, CORRECT_MEASUREMENTS, *DISTURBANCE_TOOLS, UNDO, FINISH)
 
 VIEW_BREAKERS = "breakers"
 VIEW_ESTIMATE = "estimate"
 VIEWS = (VIEW_BREAKERS, VIEW_ESTIMATE)
+VIEW_PHASORS = "phasors"
+VIEW_SPECTRA = "spectra"
+AUXILIARY_VIEWS = (VIEW_PHASORS, VIEW_SPECTRA)
+REDUCTION_SOURCES = (VIEW_PHASORS, VIEW_SPECTRA)
+PHASES = ("a", "b", "c")
 BREAKER_STATUSES = ("open", "closed")
 LINE_STATUSES = ("in", "out")
 OUTCOME_RESOLVED = "resolved"
@@ -55,8 +71,51 @@ def _function(name: str, description: str, properties: dict[str, Any], required:
     }}
 
 
-def tool_schemas(*, breakers: bool, max_flips: int = 8) -> list[dict[str, Any]]:
-    """The tools as the model sees them.  ``breakers`` says whether the system has a breaker model."""
+def views_of(*, breakers: bool, disturbances: bool = False) -> tuple[str, ...]:
+    """The views ``inspect`` takes under a contract, in the order the schema lists them."""
+    return ((VIEW_BREAKERS,) if breakers else ()) + (VIEW_ESTIMATE,) + (AUXILIARY_VIEWS if disturbances else ())
+
+
+def _disturbance_schemas() -> list[dict[str, Any]]:
+    bus = {"type": "integer", "description": "Bus number."}
+    return [
+        _function(
+            REDUCE_READINGS,
+            "Reduce every measurement by what one data source shows is not balanced fundamental power flow. "
+            "'phasors': phase-a minus positive-sequence voltage, and negative- and zero-sequence power. 'spectra': "
+            "true-RMS minus fundamental voltage, and harmonic power in the flows. From then on the estimate, the "
+            "measurement repair and the line fit read the reduced measurements. The state is re-estimated, and the "
+            "new estimate is returned.",
+            {"source": {"type": "string", "enum": list(REDUCTION_SOURCES),
+                        "description": "The data the reduction is computed from."}}, ["source"],
+        ),
+        _function(
+            LOCATE_HIF,
+            "Record a high-impedance fault on one phase of one line. The tool fits the fault's position and "
+            "resistance from the phasors at the line's two ends and the model's line table; from then on the "
+            "estimate also subtracts the fitted fault's effect, recomputed whenever the model changes. The state "
+            "is re-estimated, and the fit and the new estimate are returned.",
+            {"line": {"type": "integer", "description": "Line number."},
+             "phase": {"type": "string", "enum": list(PHASES), "description": "The faulted phase."}},
+            ["line", "phase"],
+        ),
+        _function(
+            LOCATE_UNBALANCE,
+            "Record an unbalanced load at one bus. The record changes no number of the estimate.",
+            {"bus": dict(bus)}, ["bus"],
+        ),
+        _function(
+            LOCATE_HARMONIC_SOURCE,
+            "Record a harmonic source at one bus. From then on the estimate also subtracts the harmonic power "
+            "injected at that bus. The state is re-estimated, and the new estimate is returned.",
+            {"bus": dict(bus)}, ["bus"],
+        ),
+    ]
+
+
+def tool_schemas(*, breakers: bool, max_flips: int = 8, disturbances: bool = False) -> list[dict[str, Any]]:
+    """The tools as the model sees them.  ``breakers`` says whether the system has a breaker model, and
+    ``disturbances`` whether the contract is ``minimal_env_v2``."""
     version = {"type": "integer", "description": "A saved version of the state; the current one when omitted."}
     inspect_properties: dict[str, Any] = {
         "view": {"type": "string", "enum": [VIEW_BREAKERS, VIEW_ESTIMATE] if breakers else [VIEW_ESTIMATE],
@@ -66,6 +125,16 @@ def tool_schemas(*, breakers: bool, max_flips: int = 8) -> list[dict[str, Any]]:
                         if breakers else ""))},
         "version": version,
     }
+    if disturbances:
+        inspect_properties["view"] = {
+            "type": "string", "enum": list(views_of(breakers=breakers, disturbances=True)),
+            "description": (
+                "'estimate': the state estimate of a version, with its tables of buses, lines and meters. "
+                + ("'breakers': the substation estimate of a version, with its table of every breaker. "
+                   if breakers else "")
+                + "'phasors': phase and sequence quantities of every bus and every line, from the phase phasors. "
+                "'spectra': the harmonic voltages of every bus, with the fit of one harmonic source at each bus "
+                "through the network model of a version.")}
     if breakers:
         inspect_properties["flip"] = {
             "type": "array", "items": {"type": "string", "description": "Breaker name."}, "maxItems": int(max_flips),
@@ -109,6 +178,7 @@ def tool_schemas(*, breakers: bool, max_flips: int = 8) -> list[dict[str, Any]]:
             {"meters": {"type": "array", "items": {"type": "integer", "description": "Measurement index."}, "minItems": 1,
                         "description": "Measurement indices."}}, ["meters"],
         ),
+        *(_disturbance_schemas() if disturbances else []),
         _function(
             UNDO,
             "Return to a saved version of the state. Corrections that are not on that version's path are no longer "
@@ -121,7 +191,11 @@ def tool_schemas(*, breakers: bool, max_flips: int = 8) -> list[dict[str, Any]]:
             FINISH,
             "End the episode with the current version as the final state.",
             {"outcome": {"type": "string", "enum": list(OUTCOMES),
-                         "description": "'resolved': every error is corrected. 'unresolved': errors remain."}},
+                         "description": (
+                             "'resolved': every error is corrected, and every disturbance is located and the "
+                             "readings are reduced by what it adds to them. 'unresolved': some remain."
+                             if disturbances else
+                             "'resolved': every error is corrected. 'unresolved': errors remain.")}},
             ["outcome"],
         ),
     ]
@@ -183,7 +257,8 @@ def _only(arguments: Mapping[str, Any], allowed: tuple[str, ...]) -> None:
         raise ActionError(ERROR_ARGUMENTS, f"unknown argument {', '.join(extra)}")
 
 
-def validate(action: Mapping[str, Any], *, breakers: bool, max_flips: int = 8) -> dict[str, Any]:
+def validate(action: Mapping[str, Any], *, breakers: bool, max_flips: int = 8,
+             disturbances: bool = False) -> dict[str, Any]:
     """The call with its arguments typed and in canonical form; ``ActionError`` when the form is wrong.
 
     Whether the named objects exist is the environment's check, because it
@@ -191,11 +266,22 @@ def validate(action: Mapping[str, Any], *, breakers: bool, max_flips: int = 8) -
     """
     tool = action.get("tool")
     arguments = action.get("arguments") or {}
-    if tool not in TOOLS:
+    if tool not in (TOOLS_V2 if disturbances else TOOLS):
         raise ActionError(ERROR_UNKNOWN_TOOL, str(tool))
+    if tool == REDUCE_READINGS:
+        _only(arguments, ("source",))
+        return {"tool": tool, "arguments": {"source": _choice(arguments, "source", REDUCTION_SOURCES)}}
+    if tool == LOCATE_HIF:
+        _only(arguments, ("line", "phase"))
+        return {"tool": tool, "arguments": {"line": _integer(arguments, "line"),
+                                            "phase": _choice(arguments, "phase", PHASES)}}
+    if tool in (LOCATE_UNBALANCE, LOCATE_HARMONIC_SOURCE):
+        _only(arguments, ("bus",))
+        return {"tool": tool, "arguments": {"bus": _integer(arguments, "bus")}}
     if tool == INSPECT:
         _only(arguments, ("view", "version", "flip"))
-        view = _choice(arguments, "view", VIEWS if breakers else (VIEW_ESTIMATE,))
+        view = _choice(arguments, "view", views_of(breakers=breakers, disturbances=True) if disturbances
+                       else (VIEWS if breakers else (VIEW_ESTIMATE,)))
         clean: dict[str, Any] = {"view": view}
         version = _integer(arguments, "version", required=False)
         if version is not None:
@@ -242,9 +328,11 @@ def validate(action: Mapping[str, Any], *, breakers: bool, max_flips: int = 8) -
 
 
 __all__ = [
-    "ActionError", "BREAKER_STATUSES", "CORRECTION_TOOLS", "CORRECT_MEASUREMENTS", "CORRECT_PARAMETERS",
-    "CORRECT_TOPOLOGY", "ERROR_ARGUMENTS", "ERROR_NO_CHANGE", "ERROR_TOOL", "ERROR_UNKNOWN_OBJECT",
-    "ERROR_UNKNOWN_TOOL", "ERROR_UNPARSEABLE", "FINISH", "INSPECT", "LINE_STATUSES", "OUTCOMES",
-    "OUTCOME_RESOLVED", "OUTCOME_UNRESOLVED", "TOOLS", "UNDO", "VIEWS", "VIEW_BREAKERS", "VIEW_ESTIMATE",
-    "parse_action", "tool_schemas", "validate",
+    "AUXILIARY_VIEWS", "ActionError", "BREAKER_STATUSES", "CORRECTION_TOOLS", "CORRECT_MEASUREMENTS",
+    "CORRECT_PARAMETERS", "CORRECT_TOPOLOGY", "DISTURBANCE_TOOLS", "ERROR_ARGUMENTS", "ERROR_NO_CHANGE",
+    "ERROR_TOOL", "ERROR_UNKNOWN_OBJECT", "ERROR_UNKNOWN_TOOL", "ERROR_UNPARSEABLE", "FINISH", "INSPECT",
+    "LINE_STATUSES", "LOCATE_HARMONIC_SOURCE", "LOCATE_HIF", "LOCATE_UNBALANCE", "OUTCOMES", "OUTCOME_RESOLVED",
+    "OUTCOME_UNRESOLVED", "PHASES", "REDUCE_READINGS", "REDUCTION_SOURCES", "TOOLS", "TOOLS_V2", "UNDO", "VIEWS",
+    "VIEW_BREAKERS", "VIEW_ESTIMATE", "VIEW_PHASORS", "VIEW_SPECTRA", "parse_action", "tool_schemas", "validate",
+    "views_of",
 ]

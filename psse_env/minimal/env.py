@@ -19,6 +19,16 @@ scenario and passes it through the evidence profile's sanitizer, so whatever a
 scenario carries beside it (the audit's truth, the grouping) cannot reach a
 tool or an observation.  Scoring is ``psse_env.minimal.scoring``, called by
 the trainer or the evaluator on the finished episode.
+
+``contract=CONTRACT_V2`` (``minimal_env_v2``) adds physical disturbances
+(``psse_env.minimal.disturbances``): four actions that record a reduction of
+the readings or a location on the state, and two views of the phase phasors
+and harmonic spectra.  A recorded term changes what the estimator, the
+measurement repair and the line fit read, never a reading or the line table.
+The phasors and spectra are measurements of the case, taken from the
+execution part before the sanitizer runs; the truth stays where it was.
+Under ``CONTRACT`` nothing of this exists: every observation, result and
+score is what it was.
 """
 from __future__ import annotations
 
@@ -31,14 +41,21 @@ from psse_env.minimal.actions import (
     CORRECT_MEASUREMENTS,
     CORRECT_PARAMETERS,
     CORRECT_TOPOLOGY,
+    DISTURBANCE_TOOLS,
     ERROR_ARGUMENTS,
     ERROR_NO_CHANGE,
     ERROR_TOOL,
     ERROR_UNKNOWN_OBJECT,
     FINISH,
     INSPECT,
+    LOCATE_HARMONIC_SOURCE,
+    LOCATE_HIF,
+    LOCATE_UNBALANCE,
+    REDUCE_READINGS,
     UNDO,
     VIEW_BREAKERS,
+    VIEW_PHASORS,
+    VIEW_SPECTRA,
     ActionError,
     parse_action,
     tool_schemas,
@@ -48,6 +65,9 @@ from psse_env.minimal.kernel import MAX_FLIP_TESTS_PER_CALL, NumericalKernel
 from psse_env.minimal.versions import VersionError, VersionStore, state_changes
 
 CONTRACT = "minimal_env_v1"
+#: ``v1`` with physical disturbances: four more actions, two more views (module docstring).
+CONTRACT_V2 = "minimal_env_v2"
+CONTRACTS = (CONTRACT, CONTRACT_V2)
 DEFAULT_MAX_ACTIONS = 16
 #: The versions whose tables an observation shows: the current one and the one current before it, which is what a
 #: before-and-after reading needs.  A table is about 4,000 tokens (every digit is a token), so showing every
@@ -86,11 +106,21 @@ class MinimalDiagnosisEnv:
     """Saved states, six actions, the numerical kernel; no controller."""
 
     def __init__(self, kernel: NumericalKernel | None = None, *, max_actions: int = DEFAULT_MAX_ACTIONS,
-                 table_versions: int | None = DEFAULT_TABLE_VERSIONS, max_flips: int = MAX_FLIP_TESTS_PER_CALL) -> None:
+                 table_versions: int | None = DEFAULT_TABLE_VERSIONS, max_flips: int = MAX_FLIP_TESTS_PER_CALL,
+                 contract: str = CONTRACT) -> None:
         if isinstance(max_actions, bool) or int(max_actions) < 1:
             raise ValueError(f"max_actions must be a positive integer, got {max_actions!r}")
         if table_versions is not None and int(table_versions) < 1:
             raise ValueError(f"table_versions must be positive or None, got {table_versions!r}")
+        if contract not in CONTRACTS:
+            raise ValueError(f"contract must be one of {CONTRACTS}, got {contract!r}")
+        self.contract = str(contract)
+        self._v2 = self.contract == CONTRACT_V2
+        #: ``v2``: the case's phasors and spectra, what each version's located faults fitted to, and the views
+        #: the model has asked for (they stay in the prompt: the data behind them do not change).
+        self._auxiliary: Any = None
+        self._standing: dict[int, dict[str, Any]] = {}
+        self._views: dict[str, dict[str, Any]] = {}
         self.kernel = kernel or NumericalKernel()
         self.max_actions = int(max_actions)
         #: How many versions show their tables in the observation, most recently current or inspected first;
@@ -115,6 +145,13 @@ class MinimalDiagnosisEnv:
     def reset(self, scenario: Mapping[str, Any]) -> dict[str, Any]:
         execution = execution_part(scenario)
         self.scenario_id = str(execution.get("scenario_id") or execution.get("id") or "scenario")
+        if self._v2:
+            from psse_env.minimal.disturbances import Auxiliary
+
+            metadata = execution.get("metadata")
+            self._auxiliary = Auxiliary.from_metadata(metadata if isinstance(metadata, Mapping) else {})
+        self._standing = {}
+        self._views = {}
         observable = sanitize_execution_for_profile(execution, self.kernel.providers.evidence_profile)
         self.store = VersionStore(
             observable.get("case", observable.get("case_path")),
@@ -124,7 +161,7 @@ class MinimalDiagnosisEnv:
         self.kernel.reset_cost()
         self.done = False
         self.outcome = None
-        self._estimates = {0: self.kernel.estimate(self.store.state(0))}
+        self._estimates = {0: self._estimate_version(0)}
         self._substations = {}
         self._flips = {}
         self._modifications = []
@@ -143,7 +180,20 @@ class MinimalDiagnosisEnv:
         return self._breakers
 
     def tools(self) -> list[dict[str, Any]]:
+        if self._v2:
+            return tool_schemas(breakers=self._breakers, max_flips=self.max_flips, disturbances=True)
         return tool_schemas(breakers=self._breakers, max_flips=self.max_flips)
+
+    def _estimate_version(self, version: int) -> dict[str, Any]:
+        """The estimate of a saved version; under ``v2`` of its readings minus the terms of its disturbance model."""
+        state = self._require_store().state(version)
+        if not self._v2:
+            return self.kernel.estimate(state)
+        from psse_env.minimal.disturbances import reduced_state
+
+        terms = self.kernel.disturbance_terms(state, self._auxiliary)
+        self._standing[version] = terms.standing()
+        return self.kernel.estimate(reduced_state(state, terms))
 
     def _require_store(self) -> VersionStore:
         if self.store is None:
@@ -160,7 +210,10 @@ class MinimalDiagnosisEnv:
         try:
             parsed = parse_action(action)
             event["action"] = parsed
-            call = validate(parsed, breakers=self._breakers, max_flips=self.max_flips)
+            if self._v2:
+                call = validate(parsed, breakers=self._breakers, max_flips=self.max_flips, disturbances=True)
+            else:
+                call = validate(parsed, breakers=self._breakers, max_flips=self.max_flips)
             event["action"] = call
             result = self._dispatch(call)
         except ActionError as error:
@@ -193,6 +246,8 @@ class MinimalDiagnosisEnv:
             self.done = True
             self.outcome = str(arguments["outcome"])
             return {"status": "ok", "outcome": self.outcome}
+        if tool in DISTURBANCE_TOOLS:
+            return self._record_disturbance(tool, arguments)
         return self._correct(tool, arguments)
 
     def _touch(self, version: int) -> None:
@@ -203,6 +258,8 @@ class MinimalDiagnosisEnv:
         version = int(arguments.get("version", store.current))
         if not store.exists(version):
             raise ActionError(ERROR_UNKNOWN_OBJECT, f"version {version}")
+        if arguments["view"] in (VIEW_PHASORS, VIEW_SPECTRA):
+            return self._inspect_auxiliary(str(arguments["view"]), version)
         if arguments["view"] != VIEW_BREAKERS:
             self._touch(version)
             return {"status": "ok", "view": arguments["view"], "version": version}
@@ -224,6 +281,140 @@ class MinimalDiagnosisEnv:
     def _line_count(self, state: Mapping[str, Any]) -> int:
         return int(_load_python_case(str(state["case"]))["branch"].shape[0])
 
+    def _model_version(self, version: int) -> int:
+        """The first version of ``version``'s lineage that has its network model (its case)."""
+        store = self._require_store()
+        case = store.version(version).case
+        return next(index for index in store.lineage(version) if store.version(index).case == case)
+
+    def _inspect_auxiliary(self, view: str, version: int) -> dict[str, Any]:
+        """``v2``: the table of the phasors, or of the spectra on the network model of ``version``.
+
+        The phasor table does not depend on the model, so it is one table for the episode.  The spectra's
+        one-source fits do, so the table shown is the one last asked for, with the version whose model it used.
+        """
+        from psse_env.minimal.disturbances import DisturbanceError
+
+        store = self._require_store()
+        if not self._auxiliary.has(view):
+            raise ActionError(ERROR_TOOL, f"auxiliary_data_missing: the case holds no {view}")
+        state = store.state(version)
+        try:
+            if view == VIEW_PHASORS:
+                self._views[VIEW_PHASORS] = self.kernel.phasor_view(state, self._auxiliary)
+            else:
+                table = self.kernel.spectra_view(state, self._auxiliary)
+                self._views[VIEW_SPECTRA] = {"version": version, "model_version": self._model_version(version), **table}
+        except (DisturbanceError, ValueError, ArithmeticError) as error:
+            raise ActionError(ERROR_TOOL, f"view_failure: {error}") from error
+        result: dict[str, Any] = {"status": "ok", "view": view}
+        if view == VIEW_SPECTRA:
+            result["version"] = version
+        return result
+
+    def _bus_numbers(self, state: Mapping[str, Any]) -> list[int]:
+        return [int(round(float(value))) for value in _load_python_case(str(state["case"]))["bus"][:, 0]]
+
+    def _record_disturbance(self, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """``v2``: record a reduction of the readings or a location on a new version, and re-estimate.
+
+        The checks are of form: the named line or bus exists, the same record is not already there, the case
+        holds the data, and for a fault the numerical routine returned a fit.  Nothing asks whether the
+        phasors or the spectra show the disturbance.
+        """
+        from psse_env.minimal import disturbances as model
+
+        store = self._require_store()
+        before = store.state()
+        current = model.model_of(before["metadata"])
+        report: dict[str, Any] = {}
+        if tool == REDUCE_READINGS:
+            source = str(arguments["source"])
+            if model.has_reduction(current, source):
+                raise ActionError(ERROR_NO_CHANGE, f"the readings are already reduced by {source}")
+            if not self._auxiliary.has(source):
+                raise ActionError(ERROR_TOOL, f"auxiliary_data_missing: the case holds no {source}")
+            updated = model.with_reduction(current, source)
+        elif tool == LOCATE_HIF:
+            line, phase = int(arguments["line"]), str(arguments["phase"])
+            if not 1 <= line <= self._line_count(before):
+                raise ActionError(ERROR_UNKNOWN_OBJECT, f"line {line}")
+            if model.has_hif(current, line, phase):
+                raise ActionError(ERROR_NO_CHANGE, f"a fault on line {line} phase {phase} is already recorded")
+            if not self._auxiliary.has_phasors:
+                raise ActionError(ERROR_TOOL, "auxiliary_data_missing: the case holds no phasors")
+            updated = model.with_hif(current, line, phase)
+            terms = self.kernel.disturbance_terms(before, self._auxiliary, model=updated)
+            fit = next(item for item in terms.hif if item["line"] == line and item["phase"] == phase)
+            if not fit.get("ok"):
+                raise ActionError(ERROR_TOOL, f"hif_fit_failure: {fit.get('reason')}")
+            report = {"position": float(fit["position"]), "resistance": float(fit["resistance"])}
+        else:
+            bus = int(arguments["bus"])
+            if bus not in self._bus_numbers(before):
+                raise ActionError(ERROR_UNKNOWN_OBJECT, f"bus {bus}")
+            if tool == LOCATE_UNBALANCE:
+                if bus in current["unbalance"]:
+                    raise ActionError(ERROR_NO_CHANGE, f"an unbalanced load at bus {bus} is already recorded")
+                updated = model.with_unbalance(current, bus)
+            elif tool == LOCATE_HARMONIC_SOURCE:
+                if bus in current["harmonic_sources"]:
+                    raise ActionError(ERROR_NO_CHANGE, f"a harmonic source at bus {bus} is already recorded")
+                if not self._auxiliary.has_spectra:
+                    raise ActionError(ERROR_TOOL, "auxiliary_data_missing: the case holds no spectra")
+                updated = model.with_harmonic_source(current, bus)
+            else:  # validate() admits no other tool
+                raise ActionError(ERROR_ARGUMENTS, str(tool))
+        parent = store.current
+        try:
+            child = store.apply({"metadata_updates": {model.MODEL_KEY: updated}}, step=self._steps)
+        except VersionError as error:
+            raise ActionError(ERROR_NO_CHANGE, str(error)) from error
+        after = store.state(child)
+        self._estimates[child] = self._estimate_version(child)
+        self._touch(child)
+        record = {
+            "id": len(self._modifications) + 1,
+            "step": self._steps,
+            "tool": tool,
+            "arguments": copy.deepcopy(dict(arguments)),
+            "from_version": parent,
+            "to_version": child,
+            "changes": state_changes(before, after),
+        }
+        if report:
+            record["report"] = report
+        self._modifications.append(record)
+        return {"status": "ok", "modification": record["id"], "from_version": parent, "to_version": child}
+
+    def _reduced_correction(self, tool: str, before: Mapping[str, Any], arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """``v2``: the measurement repair and the line fit on the readings minus the terms.
+
+        A repaired reading is written back as the reading itself: the tool's corrected value plus the terms at
+        that meter, so the saved measurements stay physical readings.
+        """
+        from psse_env.minimal.disturbances import DisturbanceError, reduced_state
+
+        if tool == CORRECT_PARAMETERS:
+            try:
+                fit_state = self.kernel.reduced_scans(before, self._auxiliary)
+            except DisturbanceError as error:
+                raise ActionError(ERROR_TOOL, str(error)) from error
+            return self.kernel.correct_parameters(fit_state, int(arguments["line"]))
+        terms = self.kernel.disturbance_terms(before, self._auxiliary)
+        output = self.kernel.correct_measurements(reduced_state(before, terms), arguments["meters"])
+        if output.get("ok"):
+            modification = dict(output["modification"])
+            if "measurement_updates" in modification:
+                modification["measurement_updates"] = {
+                    int(index): float(value) + float(terms.total[int(index)])
+                    for index, value in modification["measurement_updates"].items()}
+            if "measurements" in modification:
+                modification["measurements"] = [
+                    float(value) + float(term) for value, term in zip(modification["measurements"], terms.total)]
+            output = {**output, "modification": modification}
+        return output
+
     def _correct(self, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         store = self._require_store()
         before = store.state()
@@ -234,9 +425,11 @@ class MinimalDiagnosisEnv:
             unknown = [index for index in arguments["meters"] if not 0 <= int(index) < count]
             if unknown:
                 raise ActionError(ERROR_UNKNOWN_OBJECT, "meter " + ", ".join(map(str, unknown)))
-            output = self.kernel.correct_measurements(before, arguments["meters"])
+            output = (self._reduced_correction(tool, before, arguments) if self._v2
+                      else self.kernel.correct_measurements(before, arguments["meters"]))
         elif tool == CORRECT_PARAMETERS:
-            output = self.kernel.correct_parameters(before, int(arguments["line"]))
+            output = (self._reduced_correction(tool, before, arguments) if self._v2
+                      else self.kernel.correct_parameters(before, int(arguments["line"])))
         elif tool == CORRECT_TOPOLOGY and self._breakers:
             if arguments["breaker"] not in set(self.kernel.breaker_names(before)):
                 raise ActionError(ERROR_UNKNOWN_OBJECT, f"breaker {arguments['breaker']}")
@@ -254,7 +447,7 @@ class MinimalDiagnosisEnv:
         except VersionError as error:
             raise ActionError(ERROR_NO_CHANGE, str(error)) from error
         after = store.state(child)
-        self._estimates[child] = self.kernel.estimate(after)
+        self._estimates[child] = self._estimate_version(child)
         self._touch(child)
         record = {
             "id": len(self._modifications) + 1,
@@ -305,6 +498,9 @@ class MinimalDiagnosisEnv:
             }
             if index in shown:
                 entry["estimate"].update({key: estimate[key] for key in ESTIMATE_TABLE_KEYS if key in estimate})
+            if self._v2:
+                entry["model_version"] = self._model_version(index)
+                entry["disturbance_model"] = self._disturbance_entry(index)
             substation = self._substations.get(index)
             if substation is not None:
                 entry["substation"] = {key: substation[key] for key in SUBSTATION_SUMMARY_KEYS if key in substation}
@@ -312,15 +508,41 @@ class MinimalDiagnosisEnv:
                     entry["substation"]["breakers"] = substation["breakers"]
             versions.append(entry)
         modifications = [dict(record, in_effect=record["to_version"] in lineage) for record in self._modifications]
-        return copy.deepcopy({
-            "contract": CONTRACT,
+        observation = {
+            "contract": self.contract,
             "breaker_model": self._breakers,
             "budget": {"limit": self.max_actions, "used": self._steps, "remaining": max(self.max_actions - self._steps, 0)},
             "current_version": store.current,
             "versions": versions,
             "modifications": modifications,
             "history": self._history,
-        })
+        }
+        if self._v2:
+            observation["views"] = self._views
+        return copy.deepcopy(observation)
+
+    def _disturbance_entry(self, version: int) -> dict[str, Any]:
+        """``v2``: what a version records of physical disturbances, each located fault with what its fit returned."""
+        from psse_env.minimal.disturbances import model_of
+
+        record = model_of(self._require_store().version(version).metadata)
+        fits = {(item["line"], item["phase"]): item for item in (self._standing.get(version) or {}).get("hif") or []}
+        located = []
+        for item in record["hif"]:
+            fit = fits.get((item["line"], item["phase"])) or {}
+            entry: dict[str, Any] = {"line": item["line"], "phase": item["phase"], "fitted": bool(fit.get("ok"))}
+            if fit.get("ok"):
+                entry.update({"position": float(fit["position"]), "resistance": float(fit["resistance"])})
+            located.append(entry)
+        return {"reductions": list(record["reductions"]), "hif": located, "unbalance": list(record["unbalance"]),
+                "harmonic_sources": list(record["harmonic_sources"])}
+
+    def standing(self, version: int | None = None) -> dict[str, Any]:
+        """``v2``, for scoring: the disturbance record of a version with each located fault's fit (empty under ``v1``)."""
+        if not self._v2:
+            return {}
+        store = self._require_store()
+        return copy.deepcopy(self._disturbance_entry(store.current if version is None else int(version)))
 
     # ------------------------------------------------- for the trainer, not the model
 
@@ -347,4 +569,5 @@ class MinimalDiagnosisEnv:
         return {"actions": self._steps, **self.kernel.cost.snapshot()}
 
 
-__all__ = ["CONTRACT", "DEFAULT_MAX_ACTIONS", "DEFAULT_TABLE_VERSIONS", "MinimalDiagnosisEnv", "OUTCOME_BUDGET", "execution_part"]
+__all__ = ["CONTRACT", "CONTRACTS", "CONTRACT_V2", "DEFAULT_MAX_ACTIONS", "DEFAULT_TABLE_VERSIONS", "MinimalDiagnosisEnv",
+           "OUTCOME_BUDGET", "execution_part"]

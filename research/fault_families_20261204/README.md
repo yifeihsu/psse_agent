@@ -24,3 +24,21 @@ repository's own numerical routines and write only to the scratch folder they ar
 | `results/` | The aggregates as printed on 2026-12-04 |
 
 Commands are in section 5 of the findings note. The study populations are drawn by seed and are not stored.
+
+## Suites of `minimal_env_v2` and their gates (added with the build, 2026-12-04)
+
+These three scripts are not part of the study: they build and verify the suites of the `v2` environment
+(`docs/fault_scalability_workplan_20261204.md`, section 9). The truth enters them as it does a truth-built
+sequence: offline, to admit a case and to count what the true diagnosis repairs.
+
+| File | What it does |
+|---|---|
+| `build_suite_v2.py` | Draws every class through the uniform case generator (`psse_env/providers/disturbance_cases.py`), runs the truth-built sequence of each case in the `v2` environment and applies the admission rule; writes the suite, the cases not admitted, one gate record per drawn case, sampled prompts and the healthy cases of the path audit. Shards are stored as they finish (`--resume`) |
+| `gates_v2.py` | The gate report of a built suite: admission and solvable share per class, the rank of the true object in each view, whether the estimate tells a right location from a wrong one, prompt size, the path audit, one form |
+| `count_tokens_v2.py` | Tokens of the sampled prompts through the chat template; needs an environment with the Gemma tokenizer and is run on the suite's folder before the gate report |
+
+```
+python -m research.fault_families_20261204.build_suite_v2 --output-dir output/<name> --workers 24 --path-audit 200
+<python with the tokenizer> -m research.fault_families_20261204.count_tokens_v2 output/<name> <tokenizer folder>
+python -m research.fault_families_20261204.gates_v2 output/<name>
+```

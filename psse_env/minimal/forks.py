@@ -47,6 +47,14 @@ digest of the rendered observation); a branch whose state has drifted is marked 
 ``argument_samples`` adds branches whose forced call is written by a second, sampling policy (every tool but
 ``finish``, the policy's own included): they try other objects of one tool, which a forced tool with the policy's
 own decoding does not.  A sampled call that repeats one already tried at the state is not run again.
+
+``minimal_env_v2`` (physical disturbances).  Two more kinds of call are few enough to try whole, as the outcomes
+of ``finish`` are: the two reductions of the readings, and a look at each of the two auxiliary views.  They are
+given by the harness at every state, so neither needs the policy to have ever written one.  The six tools that
+name an object are forced in the policy's own decoding, as before.  With ``ignore_noop_inspect`` a given call
+that can change nothing at the state is left out of the plan: a look at a view the prompt already shows (the
+phasors; the spectra on the same network model), and a reduction the current version already records.  Both
+are read from the observation, as the look at shown tables is; nothing of the estimate or of the truth enters.
 """
 from __future__ import annotations
 
@@ -63,15 +71,20 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from psse_env.minimal import observation as view
 from psse_env.minimal.actions import (
+    AUXILIARY_VIEWS,
     FINISH,
     INSPECT,
     OUTCOMES,
     OUTCOME_UNRESOLVED,
+    REDUCE_READINGS,
+    REDUCTION_SOURCES,
     VIEW_BREAKERS,
     VIEW_ESTIMATE,
+    VIEW_PHASORS,
+    VIEW_SPECTRA,
     tool_schemas,
 )
-from psse_env.minimal.env import MinimalDiagnosisEnv
+from psse_env.minimal.env import CONTRACT_V2, MinimalDiagnosisEnv
 from psse_env.minimal.episode import run_episode
 from psse_env.minimal.scoring import RewardWeights, max_episode_reward
 from psse_env.rl.rollout import sample_seed, scenario_root
@@ -126,6 +139,8 @@ class ForkSettings:
     stop_on_refused_call: bool = False
     #: Treat a forced ``inspect`` whose requested tables and breaker flips are already shown at that state as a
     #: no-op: end the branch without running its continuation and never select it in ``better_branches``.
+    #: Under ``minimal_env_v2`` the same holds for a look at an auxiliary view the prompt already shows and for
+    #: a reduction the current version already records; a given call of either kind is not planned at all.
     ignore_noop_inspect: bool = False
     #: Skip forking states preceded by more than this many consecutive refused calls in the own episode, avoiding
     #: 16-state runaway refusal loops (``None``: fork every state).
@@ -214,7 +229,43 @@ def state_digest(observation: Mapping[str, Any]) -> str:
 
 def offered_tools(observation: Mapping[str, Any]) -> list[str]:
     """The names of the tools an observation offers, in the order the model is shown them."""
+    if observation.get("contract") == CONTRACT_V2:
+        return [str(row["function"]["name"])
+                for row in tool_schemas(breakers=bool(observation.get("breaker_model")), disturbances=True)]
     return [str(row["function"]["name"]) for row in tool_schemas(breakers=bool(observation.get("breaker_model")))]
+
+
+def is_recorded_reduction(observation: Mapping[str, Any], action: Any) -> bool:
+    """Whether ``action`` is a reduction of the readings the current version already records (``v2``)."""
+    if not isinstance(action, Mapping) or action.get("tool") != REDUCE_READINGS:
+        return False
+    arguments = action.get("arguments")
+    source = arguments.get("source") if isinstance(arguments, Mapping) else None
+    current = observation.get("current_version")
+    for entry in observation.get("versions") or []:
+        if isinstance(entry, Mapping) and entry.get("version") == current:
+            return source in ((entry.get("disturbance_model") or {}).get("reductions") or [])
+    return False
+
+
+def given_calls(observation: Mapping[str, Any], tool: str) -> list[dict[str, Any]] | None:
+    """The whole calls of ``tool`` the harness gives at a state, or ``None`` when the policy writes the call.
+
+    ``finish``: both outcomes.  Under ``minimal_env_v2`` also ``reduce_readings``: both sources.  A look at an
+    auxiliary view is given beside the ``inspect`` the policy writes (:func:`given_looks`).
+    """
+    if tool == FINISH:
+        return [{"tool": FINISH, "arguments": {"outcome": outcome}} for outcome in OUTCOMES]
+    if tool == REDUCE_READINGS and observation.get("contract") == CONTRACT_V2:
+        return [{"tool": REDUCE_READINGS, "arguments": {"source": source}} for source in REDUCTION_SOURCES]
+    return None
+
+
+def given_looks(observation: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Under ``minimal_env_v2``: a look at the phasors and one at the spectra, each as a whole call."""
+    if observation.get("contract") != CONTRACT_V2:
+        return []
+    return [{"tool": INSPECT, "arguments": {"view": view_name}} for view_name in AUXILIARY_VIEWS]
 
 
 def signature(action: Any) -> str:
@@ -239,6 +290,15 @@ def is_noop_inspect(observation: Mapping[str, Any], action: Any) -> bool:
     if not isinstance(entry, Mapping):
         return False
     kind = arguments.get("view")
+    if kind == VIEW_PHASORS:
+        # One table for the episode: once shown it stays shown, whichever version is named.
+        return VIEW_PHASORS in (observation.get("views") or {})
+    if kind == VIEW_SPECTRA:
+        # The spectra's fits are computed on a network model: shown already when the table in the prompt was
+        # computed on the model the named version has.
+        shown = (observation.get("views") or {}).get(VIEW_SPECTRA)
+        return (isinstance(shown, Mapping) and shown.get("model_version") is not None
+                and shown.get("model_version") == entry.get("model_version"))
     if kind == VIEW_ESTIMATE:
         return "meters" in (entry.get("estimate") or {})
     if kind == VIEW_BREAKERS:
@@ -371,7 +431,8 @@ class ForkPolicy:
         if self._seen is not None and signature(self.forced) in self._seen:
             self.status = STATUS_DUPLICATE
             return self._leave()
-        if self._ignore_noop_inspect and is_noop_inspect(observation, self.forced):
+        if self._ignore_noop_inspect and (is_noop_inspect(observation, self.forced)
+                                          or is_recorded_reduction(observation, self.forced)):
             self.noop = True
             self.stopped_early = True
         self.status = STATUS_RAN
@@ -647,21 +708,32 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
                     }
                 plan.append((cand_tool, ARGUMENTS_BEAM, None, beam_rank, copy.deepcopy(dict(cand_action)), gen_info))
 
+        def _changes_nothing(call: Mapping[str, Any]) -> bool:
+            """A given call the state's own observation shows to change nothing, left out under the setting."""
+            return bool(settings.ignore_noop_inspect) and (
+                is_noop_inspect(state["observation"], call) or is_recorded_reduction(state["observation"], call))
+
         for tool in tools:
-            if tool == FINISH:
-                calls = [{"tool": FINISH, "arguments": {"outcome": outcome}} for outcome in OUTCOMES]
-                plan += [(FINISH, ARGUMENTS_GIVEN, None, None, call, None) for call in calls if signature(call) not in seen]
+            calls = given_calls(state["observation"], tool)
+            if calls is not None:
+                # ``finish`` (and ``reduce_readings`` under ``v2``): every call of the tool, whole, the own one left out.
+                plan += [(tool, ARGUMENTS_GIVEN, None, None, call, None) for call in calls
+                         if signature(call) not in seen and not _changes_nothing(call)]
             elif tool != own_tool:
                 if int(settings.tool_beam_size) > 1:
                     _append_beam_candidates(int(settings.tool_beam_size), tool)
                 else:
                     plan.append((tool, ARGUMENTS_GREEDY, None, None, None, None))
+        plan += [(INSPECT, ARGUMENTS_GIVEN, None, None, call, None) for call in given_looks(state["observation"])
+                 if INSPECT in tools and signature(call) not in seen and not _changes_nothing(call)]
         if int(settings.state_beam_size) > 0:
             _append_beam_candidates(int(settings.state_beam_size), None)
         if settings.argument_samples and argument_policy is not None:
-            plan += [(tool, ARGUMENTS_SAMPLED, sample, None, None, None) for tool in tools if tool != FINISH
+            plan += [(tool, ARGUMENTS_SAMPLED, sample, None, None, None) for tool in tools
+                     if given_calls(state["observation"], tool) is None   # every call of the others is tried whole
                      for sample in range(int(settings.argument_samples))]
-        if settings.own_tool_samples and argument_policy is not None and own_tool is not None and own_tool != FINISH:
+        if (settings.own_tool_samples and argument_policy is not None and own_tool is not None
+                and given_calls(state["observation"], str(own_tool)) is None):
             offset = int(settings.argument_samples)
             plan += [(str(own_tool), ARGUMENTS_SAMPLED, offset + sample, None, None, None)
                      for sample in range(int(settings.own_tool_samples))]
@@ -913,6 +985,7 @@ __all__ = [
     "ARGUMENTS_BEAM", "ARGUMENTS_GIVEN", "ARGUMENTS_GREEDY", "ARGUMENTS_SAMPLED", "FORK_CONTRACT", "FORK_SAMPLE",
     "ForkPolicy", "ForkSettings", "ForkStore", "STATUSES", "STATUS_DRIFTED", "STATUS_DUPLICATE", "STATUS_INVALID",
     "STATUS_NO_CALL", "STATUS_RAN", "better_branches", "class_of", "fork_case", "fork_roots", "harmful_branches",
-    "is_noop_inspect", "offered_tools", "run_branch", "signature", "state_digest", "states_above_the_own_return",
+    "given_calls", "given_looks", "is_noop_inspect", "is_recorded_reduction", "offered_tools", "run_branch", "signature",
+    "state_digest", "states_above_the_own_return",
     "summarize",
 ]

@@ -234,7 +234,7 @@ class Case:
         meter = LegacyAnalogWattVarTransducer()
         for order in orders:
             voltages = voltages_by_order[order]
-            i_from, i_to = branch_terminal_currents_both(voltages, self.branch[:, :13], order)
+            i_from, i_to = branch_terminal_currents_both(voltages, self.branch[:, :13], order, bus=self.bus)
             for row0 in range(self.nl):
                 f = self.row_of_bus[int(self.branch[row0, 0])]
                 t = self.row_of_bus[int(self.branch[row0, 1])]

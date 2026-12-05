@@ -35,7 +35,8 @@ def step_row(root: Mapping[str, Any], step: Mapping[str, Any], *, example_id: st
         "network_case": str(grouping.get("case_id") or ""),
         "messages": view.messages(observation) + [view.target_call(step["action"])],
         "tools": view.tools(observation),
-        "metadata": {"protocol": MINIMAL_PROTOCOL, "row_contract": ROW_CONTRACT},
+        # The interface the row's prompt and tool call belong to: ``v1``'s name unless the observation is ``v2``'s.
+        "metadata": {"protocol": str(observation.get("contract") or MINIMAL_PROTOCOL), "row_contract": ROW_CONTRACT},
         "minimal": dict(labels),
     }
 

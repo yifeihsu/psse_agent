@@ -1,6 +1,9 @@
 # Fault families and IEEE 118 in the minimal environment: architecture and experiment workplan (2026-12-04)
 
-**Status: a proposal for sign-off, revised the same day. Nothing in it is built.** Branch
+**Status (2026-12-04, after sign-off): F1 and F2 on IEEE 14 are approved, with the recommendations on
+decisions 1 to 5 and no training before the F2 corpora. F1 is built: section 9 holds its record, the
+verification gates and what differs from sections 3 and 6 as written. Sections 1 to 8 are the proposal as it
+was signed; changes made in the build are marked in place.** Branch
 `claude/psse-agent-fault-scalability-4fcd65`, started at `b1c830b` (`claude/minimal-rl-c1-cell-20261129`).
 
 **Revision of 2026-12-04, after the first reading.** The direction given was: IEEE 14 and the new error types
@@ -15,7 +18,8 @@ cluster action was taken; the worktree `c1-cell-20261129` and `/scratch/yx3882/m
 touched.
 
 Sections: 1 constraints, 2 audit, 3 design for the fault families on IEEE 14, 4 design for IEEE 118 (deferred),
-5 experiments, 6 phases and cost, 7 decisions that need a word, 8 what RL is expected to learn and the risks.
+5 experiments, 6 phases and cost, 7 decisions that need a word, 8 what RL is expected to learn and the risks,
+9 build record.
 
 ## 1. What is asked, and what binds it
 
@@ -337,18 +341,25 @@ New numerical work, all in the kernel and all prototyped outside it
 
 One terminal score for every family, no intermediate term:
 
-- A physical disturbance counts as handled when the final state's located set holds its object: line and phase,
-  or bus. Exact match.
+- A physical disturbance counts as handled when the final state's located set holds its object (line and phase,
+  or bus; exact match) and the reduction of the readings that belongs to it is in effect on that state: `phasors`
+  for a fault or an unbalanced load, `spectra` for a harmonic source. For a fault the two-terminal fit must also
+  return a position within 0.15 of the true one, and a fault whose line the model has taken out of service has
+  no fit and is not handled. **(changed in the build, 2026-12-04)** Before this change a case with one
+  disturbance scored solved without the reduction and one action cheaper, which would have trained a policy to
+  declare `resolved` on an estimate that still fails.
 - A location with no true disturbance behind it is damage, at the weight of a damaged healthy object (0.25 each,
   0.5 in all).
-- A reduction of the readings changes no object and is not scored. It costs an action. **(changed: new)**
+- A reduction of the readings on a case without that disturbance changes no object and is not damage. It costs
+  an action. **(changed: new)**
 - A meter repaired beside a disturbance is compared with the reading before the error, at the tolerance the
   generator already declares for `measurement+hif` (3·sqrt(2) sigma), not with a fault-free reference.
   **(changed)**
 - `solved` is every true error repaired or located and nothing damaged. The reward formula does not change.
   Whether the estimate passes at the end is recorded, as today, and not scored.
-- The fault's position and resistance come from the kernel's fit, not from the model. They are reported per case
-  and not scored. The legacy audit, with its 0.15 tolerance on position, stays as the second read-out it is today.
+- The fault's position and resistance come from the kernel's fit, not from the model. The position is scored at
+  the legacy audit's tolerance of 0.15, so that the two read-outs agree on a fault on a stale line; the
+  resistance is reported and not scored. **(changed in the build)**
 - A case with no error is repaired by `finish` alone; anything else is damage or cost.
 
 ### 3.5 Truth-built sequences, demonstrations, rule expert
@@ -358,7 +369,8 @@ One terminal score for every family, no intermediate term:
   reduction before a meter repair, and a second fit on a stale line that is also the faulted one. Which order
   works, per class, is a result to report.
 - **Two things in a demonstration are decided by the truth and by nothing the student sees.** When to look: a
-  view once, before the first location that needs it, and never on a case without a disturbance. When to
+  view once, before the first reduction or location that reads that data (as built; the first version said
+  before the first location), and never on a case without a disturbance. When to
   reduce: on a case with a disturbance, because otherwise the demonstration would declare `resolved` on an
   estimate that still fails, against everything `v1` taught; and never elsewhere. In the admitted suites the
   estimate carries a footprint the student can read, but a supervised student may still look or reduce too
@@ -381,6 +393,8 @@ One terminal score for every family, no intermediate term:
 3. **References and admission.** Each case carries the noise-free readings with the disturbance present and the
    reading before any meter error. A case whose estimate still fails after the true diagnosis is not admitted
    (5 to 7% per family in the study), as the balanced families already do; the count is reported per class.
+   **(changed in the build: "fails" is read at the generator's level, and a case the true diagnosis cannot
+   repair stays in the suite; section 9.1.)**
    Each atom alone is admitted at an effect ratio of at least 1.5, as today. Disturbances that are silent in
    SCADA are outside the main suites.
 4. **Classes, in two stages.**
@@ -577,3 +591,121 @@ recommend and the alternative.
   must come from one three-phase solve.
 - Risk: zero-shot on IEEE 118 may be low for reasons of format (a page header and non-contiguous bus numbers the
   adapters never saw). The whole-table arm and the first adaptation steps tell format from substance.
+
+## 9. Build record
+
+### 9.1 F1: `minimal_env_v2` and the stage-1 suite (2026-12-04)
+
+Built on this machine. No cluster action; the live worktree and the live cluster directory were not touched.
+
+| Part | Where |
+|---|---|
+| Contract switch (`minimal_env_v1` stays the default), ten tools, the views `phasors` and `spectra`, the terms on a version | `psse_env/minimal/{actions,env,kernel,disturbances,versions,observation,rows}.py` |
+| Terminal score and truth-built sequences for the three disturbances | `psse_env/minimal/{scoring,truth}.py` |
+| Forks: both reductions and a look at each auxiliary view as given calls | `psse_env/minimal/forks.py` |
+| One case form from three generation paths (node/breaker solve, three-phase solve, harmonic synthesis) | `psse_env/providers/disturbance_cases.py` |
+| Suite builder with admission, the gate report, the token count | `research/fault_families_20261204/{build_suite_v2,gates_v2,count_tokens_v2}.py` |
+| Harmonic routines find a bus's row in the bus table, not from its number | `Harmonics/{hse_utils,ieee14_verification}.py`, `Transmission/generate_hse_traces.py`, `mcp_server/matpower_server.py` |
+| Tests | `psse_env/minimal/test_minimal_env_v2.py` (34), `psse_env/providers/test_disturbance_cases.py` (15), `tests/test_harmonic_bus_numbering.py` (6) |
+
+**Three suggestions that came with the approval.**
+
+1. *Score a disturbance only with its reduction in effect, and score the fault's position.* Sound, and adopted
+   (section 3.4). As first written, a case with one disturbance scored solved without the reduction, one action
+   cheaper, on an estimate that still fails. The flag form is built: the location on the final state, the
+   reduction that belongs to it in effect there, and for a fault a fit within 0.15 of the true position. The
+   form offered as equivalent, comparing the final reduced readings with a clean positive-sequence reference,
+   is not built: it would make the named bus irrelevant for an unbalanced load and a harmonic source (the
+   reduction alone would satisfy it), and a clean reference belongs to another operating state.
+2. *Bus rows in the harmonic routines.* Sound, and done, in six places and not two. The premise was narrower
+   than stated: on IEEE 14 as numbered nothing mis-indexed. It matters from stage 2 on, because the true
+   network of a breaker case is a contracted case whose buses are renumbered.
+3. *Fork pruning and visibility.* Sound, and done. With `ignore_noop_inspect` (off by default, as before) a
+   given look at a view the prompt already shows and a given reduction the current version already records are
+   left out of a state's plan; both are read from the observation, nothing from the estimate or the truth.
+   Every version in the prompt carries one line, `Disturbance model:`, with its reductions and locations, and a
+   recorded fault's fitted position and resistance or `no fit`.
+
+**Gates.** Suite `output/fault_families_v2_stage1_20261204` (seed 20261204; not tracked), report
+`gates_report.md` in it.
+
+- *`v1` identity.* 28 stored `v1` cases, the export of `34abceb` against the working tree, once under hash
+  seed 0 and once under hash seed 1: prompts (system, tools, user) at every state, a scripted episode and an episode of
+  refused calls (the new tools' names among them) with scores and rewards, truth-built sequences,
+  demonstration rows, the recovery, refusal and breakers-last paths, and forks with and without the no-op
+  setting. Identical in every digest. 13 module files on that path differ from the base.
+- *Tests.* 125 pass (the three new files with the existing `test_minimal_env.py` and `test_forks.py`).
+- *Admission and solvable share.* 1,120 cases drawn, 12 not admitted, 1,108 admitted, 1,079 of them repaired
+  by the true diagnosis. Every admitted case with a physical disturbance is repaired (811 of 811; the
+  mechanics-only classes left out). Of the 29 not repaired, 27 keep a line the fit does not recover (16 in
+  `v1` classes, 11 with a stale line beside a fault) and 2 a fault on a stale line whose fitted position is
+  off; they stay as failures of every arm.
+
+  | Class | Drawn | Not admitted | Admitted | Repaired by the true diagnosis | Of these, final estimate fails the environment's test |
+  |---|---|---|---|---|---|
+  | `hif` | 128 | 0 | 128 | 128 | 7 |
+  | `unbalance` | 160 | 0 | 160 | 160 | 9 |
+  | `harmonic` | 120 | 0 | 120 | 120 | 8 |
+  | `meter_hif` | 129 | 4 | 125 | 125 | 4 |
+  | `meter_unbalance` | 162 | 3 | 159 | 159 | 5 |
+  | `meter_harmonic` | 120 | 1 | 119 | 119 | 3 |
+  | `rx_hif_same_line`, mechanics only | 30 | 3 | 27 | 25 | 5 |
+  | `rx_hif_shared_bus`, mechanics only | 30 | 0 | 30 | 28 | 0 |
+  | `rx_hif_distant`, mechanics only | 29 | 1 | 28 | 19 | 2 |
+  | `no_error` | 100 | 0 | 100 | 100 | 4 |
+  | the 14 classes of `v1`, 8 each | 112 | 0 | 112 | 96 | 4 |
+
+  Refused at the draw, before any count above: 12 single disturbances that do not alarm (6 harmonic, 3 fault,
+  2 unbalance, 1 fault beside a stale line) and 7 that are silent beside the meter error. The true path takes
+  5 actions for a single disturbance, 6 beside a meter error, 2 for `no_error` (medians).
+- *The true object in each view.* Faulted line first by `s0` in 338 of 338 cases (0.1008 against 0.0003183 for
+  the best other line), the phase first in 338 of 338. Unbalanced bus first by signed `p2` in 319 of 319
+  (0.0005946 against 1.803e-05); by `v2` in 271 of 319. Harmonic source first by `fit` in 239 of 239 (145
+  against 7.2e+05); by `total` in 35 of 239.
+- *Does the estimate judge the location* (single-disturbance cases; every other line and phase, or bus, named
+  instead). Fault: 16 of 1,111 wrong locations also clear the estimate (1.4%, in 2 of 128 cases). Unbalanced
+  load: 1,963 of 2,080 (94.4%). Harmonic source: 1,456 of 1,560 (93.3%). As section 3.3 says: for these two
+  only the view and the terminal score tell the bus.
+- *Prompt size.* Tokens of the whole rendered prompt, median and largest of 216 sampled prompts: 6,236 and
+  6,336 at the first state; 11,443 and 11,585 with both views; 15,834 and 16,189 at the end of a true
+  diagnosis with both views. Section 3.2 expected about 13,000.
+- *Path audit.* 200 healthy cases per path at the same load levels, one format. A gradient-boosted classifier
+  (area under the curve, 0.5 = cannot tell) tells no pair of paths apart on the 122 readings (0.477 to 0.498)
+  or on readings minus phasors (0.471 to 0.502), and not harmonic synthesis from the node/breaker path on
+  anything (0.504 with everything together). The two pairs with the three-phase path sit a little above the
+  level of meaningless labels on the summary features (0.590 +- 0.062 and 0.549 +- 0.037, against 0.510 +-
+  0.026 and 0.523 +- 0.018) and with everything together (0.545 and 0.536 against 0.513 and 0.498). One
+  feature carries it: the positive-sequence voltage of bus 1 in the phasors (0.331 as a single feature).
+  **This gate is not clean yet;** the cause and the repair are in item 2 below.
+- *One form.* One set of fields and formats over the 1,108 admitted cases; load levels alike in every class.
+
+**What differs from the plan as written, and what was found.**
+
+1. *Admission.* The environment tests the chi-square at 0.05 (118.8 at 95 degrees of freedom); the generator
+   admits at 0.01 (130.0). So 4 to 5% of repaired or healthy cases end on an estimate that fails the
+   environment's test, in every class, the classes of `v1` included (51 of the 1,079 here), and the "5 to 7%
+   per family" of section 3.3 was mostly this gap. As built: a case is not admitted when the true diagnosis
+   repairs every error and the final estimate still alarms at the generator's level (12 of 1,120). A case the
+   true diagnosis cannot repair is kept and marked, as `v1` suites do, so that results are read against the
+   solvable set with the full count beside it.
+2. *Two tells between the paths, both in the generator, neither in the estimator.* (a) The node/breaker path
+   solves the network with breaker impedances and the other two did not; healthy cases were separable until
+   every path's readings carried that effect. (b) The three-phase model's source has a finite short-circuit
+   level and leaves bus 1 about 1e-5 pu under the dispatch's 1.06, which a balanced solve holds exactly. The
+   repair is to regulate the source inside the three-phase solve and to replay every window through it,
+   which is how F2 generates (measured in a prototype: with the source regulated a healthy three-phase state
+   agrees with the dispatch to 5e-8 pu in voltage and 1.3e-6 in power).
+3. *A stale line beside a fault* is an edit of the line table in stage 1, enough to verify the terms and the
+   order of actions, not a case to train on. Stage 2 replaces it with a true changed impedance in the
+   three-phase solve.
+4. *`v1` prints one cell by set order.* After a bus split at bus 2, `_breaker_effect` in
+   `psse_env/providers/matpower.py` breaks a tie by the order of a set, so one cell of the breakers table
+   depends on the interpreter's hash seed. It was there before this work and is not changed: the repair is one
+   line, and it changes `v1` text. The identity gate compares under one fixed seed at a time.
+5. *Populations.* Faults on the 13.8 kV lines at 100 to 1,000 ohm do not alarm (0 of 45 windows drawn), so
+   fault windows stay on the seven 69 kV lines; a lower resistance range there is a choice still open.
+6. *Demonstrations* look at a view before the first reduction or location that reads it (section 3.5).
+
+Open, for F2: phasors and spectra after a bus split (which section a bus's row stands for); the review of the
+three-phase generator model (the unbalance windows carry a negative-sequence background); `no_error` drawn
+through all three paths, not only the node/breaker path.

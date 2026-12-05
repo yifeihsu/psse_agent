@@ -90,10 +90,14 @@ def build_trace(
     bus = BUS if bus is None else np.asarray(bus, dtype=float)[:, :13]
     branch = BRANCH if branch is None else np.asarray(branch, dtype=float)[:, :13]
     nb = bus.shape[0]
+    # Bus numbers are resolved through the bus table, as build_ybus does, so a network whose numbers are not
+    # 1..nb in row order is indexed correctly; ``source_bus_1based`` is the source's bus number.
+    index_of = h_ver.bus_index_map(bus)
     if (isinstance(source_bus_1based, bool) or not isinstance(source_bus_1based, Integral)
-            or not 1 <= source_bus_1based <= nb):
+            or int(source_bus_1based) not in index_of):
         raise ValueError("source_bus_1based must identify one bus in the supplied network")
     source_bus_1based = int(source_bus_1based)
+    source_row = index_of[source_bus_1based]
     # The ideal source that holds zero harmonic voltage is the case's reference bus
     # (BUS_TYPE 3); row 0 when no reference row is declared, the legacy behaviour.
     reference_rows = np.flatnonzero(bus[:, 1] == 3)
@@ -105,7 +109,7 @@ def build_trace(
     I1_load = fundamental_load_currents(bus, V1, BASE_MVA)
     
     # 2. Harmonic Injections (Unit Scale)
-    src_idx = [source_bus_1based - 1]
+    src_idx = [source_row]
     spectrum = ABB_6PULSE_WITH_CHOKE
     
     # Inject at unit scale to find scaling factor
@@ -114,7 +118,7 @@ def build_trace(
     
     # 3. Scale to Target THD
     # The requested severity is source-bus voltage THD, not network maximum.
-    thd_unit_at_source = h_ver.voltage_thd(V_unit, source_bus_1based - 1, harmonic_orders)
+    thd_unit_at_source = h_ver.voltage_thd(V_unit, source_row, harmonic_orders)
     
     if thd_unit_at_source < 1e-12:
         if target_thd > 0:
@@ -144,9 +148,9 @@ def build_trace(
     
     for h in all_h:
         if h == 1:
-            If, It = branch_terminal_currents_both(V1, branch, 1)
+            If, It = branch_terminal_currents_both(V1, branch, 1, bus=bus)
         else:
-            If, It = branch_terminal_currents_both(V_final[h], branch, h)
+            If, It = branch_terminal_currents_both(V_final[h], branch, h, bus=bus)
         Ibranch_f_by_h[h] = If
         Ibranch_t_by_h[h] = It
             
@@ -178,7 +182,7 @@ def build_trace(
     
     # Helper for branch power
     def get_flow_reading(k, side_is_to):
-        bus_idx = int(branch[k, 1]) - 1 if side_is_to else int(branch[k, 0]) - 1
+        bus_idx = index_of[int(round(float(branch[k, 1 if side_is_to else 0])))]
         I_dict = Ibranch_t_by_h if side_is_to else Ibranch_f_by_h
         
         Vpoint = {}
@@ -237,7 +241,7 @@ def build_trace(
         vh_meas[str(h)] = []
         for i in range(nb):
              vh_meas[str(h)].append({
-                 "bus_1based": i + 1,
+                 "bus_1based": int(round(float(bus[i, 0]))),
                  "V_complex_true": complex_to_list(vh_true[i]),
                  "V_complex_noisy": complex_to_list(vh_noisy[i]),
                  "sigma": sigma_pmu_component,
@@ -245,7 +249,7 @@ def build_trace(
                  "sigma_complex_rms": sigma_pmu,
              })
 
-    actual_thd = h_ver.voltage_thd(V_final, source_bus_1based - 1, harmonic_orders)
+    actual_thd = h_ver.voltage_thd(V_final, source_row, harmonic_orders)
     bus_thd = [float(h_ver.voltage_thd(V_final, i, harmonic_orders)) for i in range(nb)]
     maximum_bus = int(np.argmax(bus_thd))
             
@@ -266,7 +270,7 @@ def build_trace(
         "physical_severity": {
             "source_voltage_thd": float(actual_thd),
             "maximum_voltage_thd": bus_thd[maximum_bus],
-            "maximum_voltage_thd_bus_1based": maximum_bus + 1,
+            "maximum_voltage_thd_bus_1based": int(round(float(bus[maximum_bus, 0]))),
             "voltage_thd_by_bus": bus_thd,
             "thd_units": "ratio_to_fundamental_voltage_magnitude",
             "source_count": 1 if target_thd > 0 else 0,

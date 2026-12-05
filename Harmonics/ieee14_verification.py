@@ -207,19 +207,35 @@ def solve_harmonic_voltages(Yh: np.ndarray, Iinj: np.ndarray,
     return V
 
 
+def branch_terminal_rows(br: np.ndarray, index_of: Optional[Dict[int, int]]) -> Tuple[int, int]:
+    """The rows of a branch's two buses in ``V``.
+
+    With ``index_of`` (``bus_index_map`` of the case's bus table) the endpoints are looked up by bus number, as
+    ``build_ybus`` and ``build_ybus_h`` do.  Without it the numbers are taken as consecutive and 1-based, which
+    holds for the stored case14 and for a rendering that only appends buses, and for nothing else.
+    """
+    f_number, t_number = int(round(float(br[0]))), int(round(float(br[1])))
+    if index_of is None:
+        return f_number - 1, t_number - 1
+    return index_of[f_number], index_of[t_number]
+
+
 def branch_terminal_currents(V: np.ndarray, branch: np.ndarray, h: int = 1,
-                             r_model: str = "sqrt") -> np.ndarray:
+                             r_model: str = "sqrt", bus: Optional[np.ndarray] = None) -> np.ndarray:
     """
     Return If[k] = current injected into branch k at the FROM terminal.
+
+    ``bus`` is the case's bus table, in the row order of ``V``: pass it whenever the bus numbers may not be
+    1..nb in row order (``branch_terminal_rows``).
     """
     nbranch = branch.shape[0]
     If = np.zeros(nbranch, dtype=complex)
+    index_of = None if bus is None else bus_index_map(bus)
 
     for k, br in enumerate(branch):
         if not branch_in_service(br):
             continue  # an open branch carries no current
-        f = int(round(float(br[0]))) - 1
-        t = int(round(float(br[1]))) - 1
+        f, t = branch_terminal_rows(br, index_of)
 
         r1, x1, b1 = float(br[2]), float(br[3]), float(br[4])
         if h == 1:
@@ -239,21 +255,24 @@ def branch_terminal_currents(V: np.ndarray, branch: np.ndarray, h: int = 1,
     return If
 
 def branch_terminal_currents_both(V: np.ndarray, branch: np.ndarray, h: int = 1,
-                             r_model: str = "sqrt") -> Tuple[np.ndarray, np.ndarray]:
+                             r_model: str = "sqrt", bus: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray]:
     """
     Return (If, It) where:
       If[k] = current injected into branch k at the FROM terminal.
       It[k] = current injected into branch k at the TO terminal.
+
+    ``bus`` is the case's bus table, in the row order of ``V``: pass it whenever the bus numbers may not be
+    1..nb in row order (``branch_terminal_rows``).
     """
     nbranch = branch.shape[0]
     If = np.zeros(nbranch, dtype=complex)
     It = np.zeros(nbranch, dtype=complex)
+    index_of = None if bus is None else bus_index_map(bus)
 
     for k, br in enumerate(branch):
         if not branch_in_service(br):
             continue  # an open branch carries no current
-        f = int(round(float(br[0]))) - 1
-        t = int(round(float(br[1]))) - 1
+        f, t = branch_terminal_rows(br, index_of)
 
         r1, x1, b1 = float(br[2]), float(br[3]), float(br[4])
         if h == 1:
@@ -501,11 +520,12 @@ def scada_line_flow_measurements(
     # currents per harmonic
     If_by_h: Dict[int, np.ndarray] = {}
     for h in harmonics:
-        If_by_h[h] = branch_terminal_currents(V_by_h[h], branch, h=h, r_model=r_model)
+        If_by_h[h] = branch_terminal_currents(V_by_h[h], branch, h=h, r_model=r_model, bus=bus)
 
+    index_of = bus_index_map(bus)
     z = []
     for k in measured_branch_idx:
-        f_bus = int(branch[k, 0]) - 1
+        f_bus = index_of[int(round(float(branch[k, 0])))]
 
         Vpoint = {h: V_by_h[h][f_bus] for h in harmonics}
         Ipoint = {h: If_by_h[h][k] for h in harmonics}
@@ -554,8 +574,9 @@ def run_time_series_demo(
     V1 = fundamental_bus_voltages(BUS)
     I1_load = fundamental_load_currents(BUS, V1, BASE_MVA)
 
-    src_idx = [b - 1 for b in source_buses_1based]
-    thd_idx = target_thd_bus_1based - 1
+    index_of = bus_index_map(BUS)
+    src_idx = [index_of[int(b)] for b in source_buses_1based]
+    thd_idx = index_of[int(target_thd_bus_1based)]
 
     # Build "unit-scale" harmonic injections once (fixed phases for persistence)
     Iinj_unit = make_harmonic_current_injections(nb, src_idx, spectrum, I1_load, rng, inj_scale=1.0)
