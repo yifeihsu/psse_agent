@@ -9,7 +9,9 @@ Writes ``gates_report.md`` and ``gates_summary.json`` beside them.
 Gates:
 
 1. Admission and solvable share per class, and by where a disturbance sits against the other error of its case.
-2. The true object in each view: its rank in the column that carries it.
+2. The true object in each view: its rank in the column that carries it, at the first state and after the case's
+   other errors are corrected (both tables are drawn on the operator's model as it stands), and whether every bus
+   the true diagnosis names for a load or a source is a row of the table shown at that step.
 3. Wrong locations: how often the estimate also clears with the disturbance located somewhere else, or not at
    all (cases built with ``--wrong-locations``).
 4. Prompt size.
@@ -124,8 +126,17 @@ def shape_of(envelope: Mapping[str, Any]) -> str:
     def kinds(row: Mapping[str, Any]) -> list[tuple[str, str]]:
         return sorted((key, type(value).__name__ if not isinstance(value, list) else f"list{len(value)}") for key, value in row.items())
 
+    def named(rows: Sequence[Mapping[str, Any]], *keys: str) -> list[list[Any]]:
+        return [[row.get(key) for key in keys] for row in rows]
+
     scans = metadata.get("auxiliary_scans") or []
-    parts = [sorted(metadata), sorted(execution), kinds(metadata["three_phase_voltages"][0]), kinds(metadata["three_phase_branch_currents"][0]),
+    # the places the rows are read at (nodes of the substation model, or buses in a folder of the first build):
+    # the same in every case, whatever it holds
+    places = [named(metadata["three_phase_voltages"], "node", "substation", "bus"),
+              named(metadata["three_phase_branch_currents"], "branch", "from_node", "to_node", "from_bus", "to_bus"),
+              named(metadata["harmonic_measurements"], "node", "substation", "bus"),
+              [[key, len(scan[key])] for scan in scans for key in sorted(scan)]]
+    parts = [places, sorted(metadata), sorted(execution), kinds(metadata["three_phase_voltages"][0]), kinds(metadata["three_phase_branch_currents"][0]),
              kinds(metadata["harmonic_measurements"][0]), len(metadata["three_phase_voltages"]), len(metadata["three_phase_branch_currents"]),
              len(metadata["harmonic_measurements"]), len(scans), sorted(scans[0]) if scans else None,
              sorted(metadata["parameter_scans"]), len(metadata["parameter_scans"]["z_scans"]), sorted(telemetry),
@@ -232,6 +243,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     checks.append(("1. admission", "counts", f"{total['admitted']} admitted of {total['drawn']} drawn, "
                    f"{total['solved']} solvable" + (f"; fewer drawn than asked in {', '.join(short)}" if short else "")))
 
+    three_phase = [record for record in drawn if isinstance((record.get("source") or {}).get("three_phase"), Mapping)]
+    careful = [record for record in three_phase if record["source"]["three_phase"].get("careful_solve")]
+    if three_phase:
+        beside = Counter(str(atom["cb_name"]) for record in careful for atom in record["atoms"] if atom["kind"] == "breaker")
+        out += ["", f"Three-phase solves: {len(three_phase)} cases drawn hold a fault or an unbalanced load; {len(careful)} of them were "
+                    "solved with the careful iteration of the units' voltage regulation (the default one did not converge)"
+                    + (": by class " + ", ".join(f"{name} {count}" for name, count in sorted(Counter(record["class"] for record in careful).items()))
+                       + "; by the breaker error beside it " + (", ".join(f"{name} {count}" for name, count in sorted(beside.items())) or "none")
+                       if careful else "") + "."]
+        summary["careful_solves"] = {"cases": len(three_phase), "careful": len(careful), "by_breaker": dict(beside),
+                                     "by_class": dict(Counter(record["class"] for record in careful))}
+
     # by where the disturbance sits
     out += ["", "Where a disturbance sits against the other error of its case (cases drawn; a bus split and a hanging line "
                 "end are the two effects of a breaker error):", "",
@@ -263,7 +286,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "|---|---|---|---|---|---|---|---|"]
     summary["ranks"] = {}
     columns = (("hif", "line_rank_s0", "s0 of the line", "s0", "next_s0"), ("hif", "phase_rank", "largest of sa, sb, sc on the line", None, None),
-               ("unbalance", "bus_rank_p2", "p2 of the bus", "p2", "next_p2"), ("unbalance", "bus_rank_v2", "v2 of the bus", "v2", None),
+               ("unbalance", "bus_rank_p2", "p2 of the bus", "p2", "next_p2"), ("unbalance", "bus_rank_p0", "p0 of the bus", "p0", None),
+               ("unbalance", "bus_rank_v2", "v2 of the bus", "v2", None),
                ("harmonic", "bus_rank_fit", "fit of the bus (smallest)", "fit", "next_fit"),
                ("harmonic", "bus_rank_total", "total of the bus", None, None))
     for kind, key, label, own, other in columns:
@@ -276,53 +300,121 @@ def main(argv: Sequence[str] | None = None) -> int:
         other_text = f"{np.median([row[other] for row in rows]):.4g}" if other else ""
         out.append(f"| {kind} | {label} | {len(rows)} | {share(first, len(rows))} | {near} | {len(rows) - first - near} | {own_text} | {other_text} |")
         summary["ranks"][f"{kind}:{key}"] = {"cases": len(rows), "rank1": first, "rank2or3": near}
-    out += ["", "The same by class, for the column that carries the object (rank 1 of cases):", "",
-            "| class | fault line by s0 | unbalanced bus by p2 | source bus by fit |", "|---|---|---|---|"]
+    carried = (("hif", "line_rank_s0", "hif", "faulted line by s0"), ("unbalance", "bus_rank_p2", "unbalance", "unbalanced bus by p2"),
+               ("unbalance", "bus_rank_p0", "unbalance_p0", "unbalanced bus by p0"), ("harmonic", "bus_rank_fit", "harmonic", "source bus by fit"))
+    out += ["", "The same by class, for the columns that carry the object (rank 1 of cases):", "",
+            "| class | " + " | ".join(label for _kind, _key, _tag, label in carried) + " |", "|---|" + "---|" * len(carried)]
     summary["ranks_by_class"] = {}
     for name in manifest["classes"]:
         cells = []
-        for kind, key in (("hif", "line_rank_s0"), ("unbalance", "bus_rank_p2"), ("harmonic", "bus_rank_fit")):
+        for kind, key, tag, _label in carried:
             rows = [record["views"][kind] for record in by_class.get(name, []) if record.get("admitted", True)
                     and kind in (record.get("views") or {}) and record["views"][kind].get(key) is not None]
             cells.append(share(sum(int(row[key]) == 1 for row in rows), len(rows)) if rows else "")
             if rows:
-                summary["ranks_by_class"][f"{name}:{kind}"] = {"cases": len(rows), "rank1": sum(int(row[key]) == 1 for row in rows)}
+                summary["ranks_by_class"][f"{name}:{tag}"] = {"cases": len(rows), "rank1": sum(int(row[key]) == 1 for row in rows)}
         if any(cells):
             out.append(f"| {name} | " + " | ".join(cells) + " |")
     # where the column does not put the true object first
-    behind = [record for record in records if "unbalance" in (record.get("views") or {})
-              and int(record["views"]["unbalance"]["bus_rank_p2"]) != 1]
+    ranked = [record for record in records if ((record.get("views") or {}).get("unbalance") or {}).get("bus_rank_p2") is not None]
+    behind = [record for record in ranked if int(record["views"]["unbalance"]["bus_rank_p2"]) != 1]
     if behind:
         with_fault = [record for record in behind if "first_bus_p2_at_fault_end" in record["views"]["unbalance"]]
         at_end = sum(bool(record["views"]["unbalance"]["first_bus_p2_at_fault_end"]) for record in with_fault)
+        by_p0 = [record for record in behind if record["views"]["unbalance"].get("bus_rank_p0") is not None]
+        p0_first = sum(int(record["views"]["unbalance"]["bus_rank_p0"]) == 1 for record in by_p0)
         out += ["", f"Unbalanced bus not first by `p2`: {len(behind)} cases ({dict(Counter(record['class'] for record in behind))}); "
-                    f"{len(with_fault)} of them also hold a fault, and in {at_end} of these the first bus is an end of the faulted line."]
-        summary["unbalance_not_first"] = {"cases": len(behind), "with_fault": len(with_fault), "first_bus_at_fault_end": at_end}
-    after = [record for record in records if "harmonic" in (record.get("views_after_corrections") or {})
-             and record["views"]["harmonic"].get("bus_rank_fit") is not None
-             and record["views_after_corrections"]["harmonic"].get("bus_rank_fit") is not None]
+                    f"{len(with_fault)} of them also hold a fault, and in {at_end} of these the first bus is an end of the faulted line."
+                    + (f"  By `p0` the bus is first in {p0_first} of these {len(by_p0)}." if by_p0 else "")]
+        summary["unbalance_not_first"] = {"cases": len(behind), "with_fault": len(with_fault), "first_bus_at_fault_end": at_end,
+                                          "first_by_p0": p0_first if by_p0 else None}
+    two = [record["views"]["unbalance"] for record in ranked if record["views"]["unbalance"].get("bus_rank_p0") is not None]
+    if two:
+        either = sum(1 in (int(row["bus_rank_p2"]), int(row["bus_rank_p0"])) for row in two)
+        both = sum(int(row["bus_rank_p2"]) == 1 and int(row["bus_rank_p0"]) == 1 for row in two)
+        out += ["", f"Unbalanced bus first by `p2` and by `p0`: {share(both, len(two))}; by one of the two: {share(either, len(two))}; "
+                    f"by neither: {len(two) - either}."]
+        summary["unbalance_two_columns"] = {"cases": len(two), "both": both, "either": either}
+    without_row = Counter()
+    for record in records:
+        for stage in ("views", "views_after_corrections"):
+            found = record.get(stage) or {}
+            if "unbalance" in found and "row_bus" in found["unbalance"] and found["unbalance"].get("bus_rank_p2") is None:
+                without_row[f"{stage}: unbalanced load"] += 1
+            if "harmonic" in found and "row_bus" in found["harmonic"] and found["harmonic"].get("bus_rank_total") is None:
+                without_row[f"{stage}: harmonic source"] += 1
+    summary["object_without_row"] = dict(without_row)
+    if without_row:
+        out += ["", "The bus that holds the load or the source has no row in the table: " + ", ".join(f"{key} {count}" for key, count in sorted(without_row.items())) + "."]
+
+    after_records = [record for record in records if record.get("views_after_corrections")]
+    summary["after_corrections"] = {}
     summary["harmonic_after_corrections"] = {}
-    if after:
-        out += ["", "The spectra's fit goes through the operator's network model.  Source bus first by `fit` at the first state, "
-                    "and after the case's other errors are corrected with the tools (the true corrections, each as its tool "
-                    "performs it on the readings as they are):", "",
-                "| class | cases | first at the first state | first after the corrections | corrections that failed |", "|---|---|---|---|---|"]
+    if after_records:
+        out += ["", "Both tables are drawn on the operator's network model as it stands: a row for every bus of that model, the "
+                    "currents summed over the lines that end on a bus in it, and the spectra's fit through its network.  The true "
+                    "object first in its column at the first state, and after the case's other errors are corrected with the tools "
+                    "(the true corrections of breakers, lines and meters, each as its tool performs it on the readings as they are).  "
+                    "A breaker correction that splits a bus gives the tables a bus more; the load or the source is then looked up on "
+                    "the bus that holds it.", "",
+                "| class | column | cases | first at the first state | first after the corrections | tables with another number of buses "
+                "after | object on a bus of another number after | corrections that failed |", "|---|---|---|---|---|---|---|---|"]
         for name in manifest["classes"]:
-            rows = [record for record in after if record["class"] == name]
-            if not rows:
-                continue
-            before_first = sum(int(record["views"]["harmonic"]["bus_rank_fit"]) == 1 for record in rows)
-            after_first = sum(int(record["views_after_corrections"]["harmonic"]["bus_rank_fit"]) == 1 for record in rows)
-            failed = sum(status != "ok" for record in rows for status in record["views_after_corrections"].get("statuses") or [])
-            out.append(f"| {name} | {len(rows)} | {share(before_first, len(rows))} | {share(after_first, len(rows))} | {failed} |")
-            summary["harmonic_after_corrections"][name] = {"cases": len(rows), "first_before": before_first, "first_after": after_first,
-                                                           "failed_corrections": failed}
+            for kind, key, tag, label in carried:
+                rows = [record for record in after_records if record["class"] == name and kind in record["views_after_corrections"]
+                        and kind in record["views"] and record["views"][kind].get(key) is not None
+                        and record["views_after_corrections"][kind].get(key) is not None]
+                if not rows:
+                    continue
+                before_first = sum(int(record["views"][kind][key]) == 1 for record in rows)
+                after_first = sum(int(record["views_after_corrections"][kind][key]) == 1 for record in rows)
+                resized = sum(record["views_after_corrections"].get("bus_rows") != record["views"].get("bus_rows") for record in rows)
+                renamed = sum(record["views_after_corrections"][kind].get("row_bus") not in (None, record["views_after_corrections"][kind].get("bus"))
+                              for record in rows)
+                failed = sum(status != "ok" for record in rows for status in record["views_after_corrections"].get("statuses") or [])
+                out.append(f"| {name} | {label} | {len(rows)} | {share(before_first, len(rows))} | {share(after_first, len(rows))} | {resized} | "
+                           f"{'' if kind == 'hif' else renamed} | {failed} |")
+                summary["after_corrections"][f"{name}:{tag}"] = {"cases": len(rows), "first_before": before_first, "first_after": after_first,
+                                                                 "resized": resized, "renamed": renamed, "failed_corrections": failed}
+                if tag == "harmonic":
+                    summary["harmonic_after_corrections"][name] = {"cases": len(rows), "first_before": before_first, "first_after": after_first,
+                                                                   "failed_corrections": failed}
+
+    # the true diagnosis's own path: is every bus it names a row of the table it was shown?
+    if any("located_rows" in record["truth_pass"] for record in records):
+        tool_of = {"unbalance": "locate_unbalance", "harmonic_source": "locate_harmonic_source"}
+        located = [(record, item) for record in records for item in record["truth_pass"].get("located_rows") or []]
+        outside = [record["class"] for record, item in located if item["in_table"] is False]
+        unseen = [record["class"] for record, item in located if item["in_table"] is None]
+        elsewhere = 0
+        for record, item in located:
+            planning = {tool_of[atom["kind"]]: int(atom["bus"]) for atom in record["atoms"] if atom["kind"] in tool_of}
+            elsewhere += int(item["bus"] != planning.get(item["tool"]))
+        twice = Counter(view for record in records for view, count in Counter(record["truth_pass"].get("looks") or []).items()
+                        if count > 1 and view != "breakers")
+        skipped = sum(int(record["truth_pass"].get("skipped_looks") or 0) for record in records)
+        out += ["", f"The true diagnosis's own path: {len(located)} locations of a load or a source.  The bus named is a row of the table "
+                    f"shown at that step in {len(located) - len(outside) - len(unseen)}"
+                    + (f", not a row in {len(outside)} ({dict(Counter(outside))})" if outside else "")
+                    + (f", named with the view not shown in {len(unseen)} ({dict(Counter(unseen))})" if unseen else "")
+                    + f"; in {elsewhere} the load or the source sits on a bus of another number than its planning bus.  Cases that look at "
+                    f"a view a second time because a breaker correction changed the buses in between: "
+                    + (", ".join(f"{view} {count}" for view, count in sorted(twice.items())) or "none")
+                    + f"; looks left out for lack of actions: {skipped}."]
+        summary["located_rows"] = {"locations": len(located), "outside": len(outside), "view_not_shown": len(unseen),
+                                   "on_another_bus": elsewhere, "looked_twice": dict(twice), "skipped_looks": skipped}
+        checks.append(("2b. located bus in the shown table", "PASS" if not outside and not unseen and not without_row else "FAIL",
+                       f"{len(located) - len(outside) - len(unseen)} of {len(located)} buses the true diagnosis names are rows of the table "
+                       f"shown at that step" + (f"; objects without a row: {dict(without_row)}" if without_row else "")))
     worst = min((entry["rank1"] / entry["cases"] for key, entry in summary["ranks"].items()
                  if key in {"hif:line_rank_s0", "unbalance:bus_rank_p2", "harmonic:bus_rank_fit"}), default=float("nan"))
-    checks.append(("2. views", "counts", "true object first in its column: " + "; ".join(
+    # after the 2b line, so the order of the checks stays that of the report
+    position = next((index for index, check in enumerate(checks) if check[0].startswith("2b.")), len(checks))
+    checks.insert(position, ("2. views", "counts", "true object first in its column: " + "; ".join(
         f"{label} {share(summary['ranks'][key]['rank1'], summary['ranks'][key]['cases'])}"
-        for key, label in (("hif:line_rank_s0", "faulted line"), ("unbalance:bus_rank_p2", "unbalanced bus"),
-                           ("harmonic:bus_rank_fit", "source bus")) if key in summary["ranks"])))
+        for key, label in (("hif:line_rank_s0", "faulted line by s0"), ("unbalance:bus_rank_p2", "unbalanced bus by p2"),
+                           ("unbalance:bus_rank_p0", "unbalanced bus by p0"), ("harmonic:bus_rank_fit", "source bus by fit"))
+        if key in summary["ranks"])))
     summary["ranks_worst_share"] = worst
     out.append("")
 
@@ -356,10 +448,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     out.append("")
 
     # ---------------------------------------------------------------- 4. prompt size
-    out += ["## 4. Prompt size", "", "Characters of the user message (system prompt and tool list are fixed).", "",
+    out += ["## 4. Prompt size", "", "Characters of the user message (system prompt and tool list are fixed).  The last stage, where "
+            "the folder has it: the true diagnosis's own actions, its looks included, with the phasors and the spectra shown "
+            "first and the breakers read at the last version, so that the three views and two versions' tables are in the "
+            "prompt (the stage before it leaves the breaker table out).", "",
             "| stage | median | largest | system | tools |", "|---|---|---|---|---|"]
     summary["prompt_chars"] = {}
-    for stage in ("first", "both_views", "after_true_diagnosis_with_both_views"):
+    for stage in ("first", "both_views", "after_true_diagnosis_with_both_views", "end_of_true_diagnosis_with_every_view"):
+        if not all(stage in record["prompt"] for record in records):
+            continue
         sizes = [record["prompt"][stage]["user"] for record in records]
         system = sorted({record["prompt"][stage]["system"] for record in records})
         tools = sorted({record["prompt"][stage]["tools"] for record in records})
@@ -703,10 +800,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             + "; ".join(f"{kind}: {used[kind]} uses of {distinct_labels[kind]} labels" for kind in sorted(used)) + "."]
     out.append("")
 
+    model = manifest.get("three_phase_model") or {}
+    if model:
+        reactances = model.get("machine_x2_pu") or {}
+        form = (f"Three-phase model `{model.get('name')}`: loads of {str(model.get('loads')).replace('_', ' ')}"
+                + ("; units with a reactance to the negative sequence, in per unit of 100 MVA: "
+                   + ", ".join(f"bus {bus} {float(value):.4f}" for bus, value in sorted(reactances.items(), key=lambda item: int(item[0])))
+                   if reactances else "") + f".  Phasor and spectrum rows: `{manifest.get('auxiliary_rows')}`.")
+    else:
+        form = ("Three-phase model and row form are not in this manifest: a folder of the first build (stiff source at bus 1 as the "
+                "only path of negative-sequence current, loads of constant power, rows per bus).")
+    summary["three_phase_model"] = model or None
+    summary["auxiliary_rows"] = manifest.get("auxiliary_rows")
     head = [f"# Verification gates: {folder.name}", "",
-            f"Split `{manifest.get('split')}`, seed {manifest['seed']}, source commit `{manifest.get('source_commit')}`.  "
+            f"Split `{manifest.get('split')}`, seed {manifest['seed']}, source commit `{manifest.get('source_commit')}`"
+            + (f" with {len(manifest['source_changes'])} files changed or untracked" if manifest.get("source_changes") else "") + ".  "
             f"{len(drawn)} cases drawn in {len(manifest['classes'])} classes, {manifest['roots']} admitted "
-            f"({manifest['solvable']} of them repaired by the true diagnosis), {manifest['not_admitted']} not admitted.", "",
+            f"({manifest['solvable']} of them repaired by the true diagnosis), {manifest['not_admitted']} not admitted.", "", form, "",
             "| gate | result | what was found |", "|---|---|---|"]
     head += [f"| {name} | {verdict} | {detail} |" for name, verdict, detail in checks]
     head += ["", "`counts`: a gate that reports numbers and has no pass mark.", ""]

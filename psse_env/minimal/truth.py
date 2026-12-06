@@ -76,10 +76,16 @@ footprint (``phasors`` for a fault or an unbalanced load, ``spectra`` for a
 harmonic source).  The default order is breakers, reductions, locations,
 lines, meters; the order search is the one above.  Two decisions of such a
 path are the truth's and rest on nothing the student has seen: to look at a
-view (once, before the first reduction or location that reads that data, and
-never on a case without a disturbance), and so, on the first estimate, which
-family the case holds.  After the look the reduction and the location follow
-from a table the student is shown.  When the queue ends with a true line or
+view (before the first reduction or location that reads that data, and never
+on a case without a disturbance), and so, on the first estimate, which family
+the case holds.  After the look the reduction and the location follow from a
+table the student is shown.  A view has a row for every bus of the network
+model it was drawn on, so the look is made again where a breaker correction
+has since split or merged a bus (in the first order tried the breakers come
+first, and there is one look).  A load or a source is located by the bus that
+holds it in the operator's model as it stands (``bus_of_load``): after a
+breaker correction that splits its bus that is one of the two sections, and
+the tables of that model show both.  When the queue ends with a true line or
 meter still unrepaired, their corrections run once more (at most twice): a
 line fitted before the fault on it was located is fitted on readings that
 still held the fault's effect.  A case without a disturbance gets the path
@@ -149,6 +155,31 @@ def disturbance_actions(root: Mapping[str, Any]) -> list[dict[str, Any]]:
     for bus in truth["harmonic_sources"]:
         actions.append({"tool": LOCATE_HARMONIC_SOURCE, "arguments": {"bus": int(bus)}})
     return actions
+
+
+def bus_of_load(env: MinimalDiagnosisEnv, planning_bus: int, version: int | None = None) -> int:
+    """The bus of the operator's model of a version (the current one) that holds the load of a planning bus.
+
+    The planning bus itself, unless a breaker correction that splits or merges buses has stored a layout whose
+    sections put the load's node on another bus.  Read from the state's layout: a privileged reading, for the
+    demonstrations and the offline checks.
+    """
+    state = env.final_state() if version is None else env.store.state(int(version))  # type: ignore[union-attr]
+    layout = (state.get("metadata") or {}).get("operator_layout")
+    node_to_bus = layout.get("node_to_bus") if isinstance(layout, Mapping) else None
+    if not isinstance(node_to_bus, Mapping):
+        return int(planning_bus)
+    node = env.kernel.providers._node_breaker_model().equipment["load"].get(int(planning_bus))
+    number = node_to_bus.get(node) if node is not None else None
+    return int(planning_bus) if number is None else int(number)
+
+
+def _bound(run: "_Run", action: Mapping[str, Any]) -> dict[str, Any]:
+    """``action`` with a located load or source named by the bus that holds it now (module docstring)."""
+    out = copy.deepcopy(dict(action))
+    if out.get("tool") in (LOCATE_UNBALANCE, LOCATE_HARMONIC_SOURCE):
+        out["arguments"]["bus"] = bus_of_load(run.env, int(out["arguments"]["bus"]))
+    return out
 
 
 def truth_corrections(root: Mapping[str, Any], *, disturbances: bool = False) -> list[dict[str, Any]]:
@@ -277,10 +308,24 @@ def _view_of(action: Mapping[str, Any]) -> str | None:
     return VIEW_OF_TOOL.get(str(action.get("tool")))
 
 
+def _view_shown(observation: Mapping[str, Any], view: str) -> bool:
+    """Whether the table of ``view`` in the prompt has a row for every bus of the current network model."""
+    shown = (observation.get("views") or {}).get(view)
+    if not isinstance(shown, Mapping):
+        return False
+    current = next((entry for entry in observation.get("versions") or []
+                    if entry.get("version") == observation.get("current_version")), {})
+    return shown.get("layout_version") == current.get("layout_version")
+
+
 def _look_auxiliary(run: _Run, before: Mapping[str, Any], kind: str) -> bool:
-    """``v2``: look at the phasors or the spectra before the first reduction or location that reads them."""
+    """``v2``: look at the phasors or the spectra before a reduction or location that reads them.
+
+    Once, unless a breaker correction has since given the network model other buses than the table shown has:
+    the bus a location names is then a row of a table the student is shown.
+    """
     view = _view_of(before)
-    if view is None or run.env.done or view in (run.observation.get("views") or {}):
+    if view is None or run.env.done or _view_shown(run.observation, view):
         return False
     if not run.room(reserve=2):
         run.skipped_looks += 1
@@ -307,7 +352,7 @@ def _apply_corrections(run: _Run, queue: Sequence[Mapping[str, Any]], *, kind: s
         if _look_auxiliary(run, action, inspect_kind):
             continue
         source.pop(0)
-        result = run.act(action, kind)
+        result = run.act(_bound(run, action), kind)
         if result.get("status") != "ok":
             failed.append({"action": action, "error_code": result.get("error_code"), "error_detail": result.get("error_detail")})
             if retry and _signature(action) not in tried:
@@ -580,6 +625,6 @@ def recovery_plan(root: Mapping[str, Any], order: Sequence[Mapping[str, Any]], *
 __all__ = [
     "DEMONSTRATION_CONTRACT", "KIND_CORRECTION", "KIND_ERROR", "KIND_FINISH", "KIND_INSPECT", "KIND_PREFIX", "KIND_REFUSED",
     "KIND_UNDO", "LOOK_AFTER_BREAKERS", "LOOK_EVERY_VERSION", "LOOK_NEEDED", "LOOK_RULES", "TARGET_KINDS",
-    "breakers_last", "build_breakers_last", "build_recovery", "build_refusal", "build_success", "disturbance_actions",
+    "breakers_last", "build_breakers_last", "build_recovery", "build_refusal", "build_success", "bus_of_load", "disturbance_actions",
     "orders", "plausible_errors", "recovery_plan", "run_order", "truth_corrections",
 ]

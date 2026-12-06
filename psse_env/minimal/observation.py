@@ -56,12 +56,13 @@ LEGEND_V2 = (
     "is given with the position (the fraction of the line from its from end) and the resistance (per unit) the "
     "tool fitted with that version's model, and the fitted fault's effect is subtracted as well; 'no fit' means "
     "the tool finds no fault on that line and phase with that version's model, and nothing is subtracted for it.\n"
-    "- phasors (shown once inspected): for a bus, va, vb, vc are the phase voltage magnitudes, v0, v1, v2 the "
-    "zero-, positive- and negative-sequence voltage magnitudes, and p2 and p0 the negative- and zero-sequence "
-    "active power the bus sends into its lines, signed. For a line, sa, sb, sc are the magnitudes of the sum of "
-    "the currents entering the line at its two ends, per phase; s0 and s2 are the zero- and negative-sequence "
-    "magnitudes of that sum; f0, f1, f2 and t0, t1, t2 are the sequence current magnitudes at the from end and "
-    "at the to end. All per unit.\n"
+    "- phasors (shown once inspected): one row for every bus and every line of the network model of the version "
+    "named. For a bus, va, vb, vc are the phase voltage magnitudes, v0, v1, v2 the zero-, positive- and "
+    "negative-sequence voltage magnitudes, and p2 and p0 the negative- and zero-sequence active power the bus "
+    "sends into its lines, signed. For a line, from and to are its buses in that model; sa, sb, sc are the "
+    "magnitudes of the sum of the currents entering the line at its two ends, per phase; s0 and s2 are the zero- "
+    "and negative-sequence magnitudes of that sum; f0, f1, f2 and t0, t1, t2 are the sequence current magnitudes "
+    "at the from end and at the to end. All per unit.\n"
     "- spectra (shown once inspected): for a bus, h5 and the like are the harmonic voltage magnitudes at each "
     "order (per unit) and total is their root sum of squares; fit is the weighted sum of squared residuals when "
     "the spectra are fitted with one harmonic source at that bus through the network model of the version named. "
@@ -220,7 +221,7 @@ def _result_text(result: Mapping[str, Any]) -> str:
     if "modification" in result:
         return f"ok: modification {result['modification']}, version {result['from_version']} -> {result['to_version']}"
     if result.get("view") == VIEW_PHASORS:
-        return "ok: table of the phasors"
+        return f"ok: table of the phasors, on the network model of version {result['version']}"
     if result.get("view") == VIEW_SPECTRA:
         return f"ok: table of the spectra, on the network model of version {result['version']}"
     if "substation" in result:
@@ -279,7 +280,8 @@ def _view_blocks(views: Mapping[str, Any]) -> list[str]:
     out: list[str] = []
     phasors = views.get(VIEW_PHASORS)
     if phasors is not None:
-        out += ["", "== Phasors ==", "buses"] + _table(PHASOR_BUS_COLUMNS, phasors.get("buses") or [])
+        out += ["", f"== Phasors (network model of version {phasors['version']}) ==", "buses"]
+        out += _table(PHASOR_BUS_COLUMNS, phasors.get("buses") or [])
         out += ["lines"] + _table(PHASOR_LINE_COLUMNS, phasors.get("lines") or [])
     spectra = views.get(VIEW_SPECTRA)
     if spectra is not None:

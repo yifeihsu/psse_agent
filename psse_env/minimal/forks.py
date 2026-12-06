@@ -291,8 +291,11 @@ def is_noop_inspect(observation: Mapping[str, Any], action: Any) -> bool:
         return False
     kind = arguments.get("view")
     if kind == VIEW_PHASORS:
-        # One table for the episode: once shown it stays shown, whichever version is named.
-        return VIEW_PHASORS in (observation.get("views") or {})
+        # The table has a row per bus of a network model: shown already when the table in the prompt was drawn
+        # on the buses the named version's model has.
+        shown = (observation.get("views") or {}).get(VIEW_PHASORS)
+        return (isinstance(shown, Mapping) and shown.get("layout_version") is not None
+                and shown.get("layout_version") == entry.get("layout_version"))
     if kind == VIEW_SPECTRA:
         # The spectra's fits are computed on a network model: shown already when the table in the prompt was
         # computed on the model the named version has.

@@ -19,6 +19,12 @@ shares are labels read from a corpus file: ``--split`` names the files and the s
 shared between the train, dev and test suites.  Within one suite a label is used at most once per class and may
 appear in several classes.
 
+The three-phase model a fault or an unbalanced load is solved in has a reactance to the negative sequence at
+every unit and loads of constant impedance (``--three-phase-model``; ``three_phase_cases``).  The phasors and the
+spectra of a case are read at every node of the substation model, so the two views have a row for every bus of
+the operator's model as it stands, and a load or a source is looked up on the bus that holds it then
+(``truth.bus_of_load``).
+
 Every drawn case is put through the true diagnosis in the environment (``truth_pass``).  Two outcomes are kept
 apart.  A case whose errors the true diagnosis does repair, by the terminal score, while the estimate still
 alarms at the level the generator admits cases at, is not admitted: nothing in it says when the work is done.
@@ -40,6 +46,7 @@ Nothing here is read by the environment or by a policy.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import subprocess
@@ -126,8 +133,14 @@ def final_estimate(env: Any, envelope: Mapping[str, Any], actions: Sequence[Mapp
     for action in actions:
         if action["tool"] == "finish":
             break
-        env.step(action)
+        env.step(copy.deepcopy(dict(action)))
     return estimate_record(env.estimate(), alpha=alpha, residual_limit=residual_limit)
+
+
+def performed(built: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The actions of a truth pass as it made them: its looks, each location on the bus that held the load or the
+    source then, a correction made again after the disturbance terms were in effect, and ``finish`` last."""
+    return [copy.deepcopy(dict(step["action"])) for step in built["steps"]]
 
 
 def _rank(values: Sequence[float], position: int, *, largest: bool) -> int:
@@ -147,10 +160,12 @@ def view_ranks(env: Any, envelope: Mapping[str, Any], atoms: Sequence[Mapping[st
                first: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
     """Where the true object stands in the columns of the two views at the first state.
 
-    With ``first``, the corrections of the case's other errors: the same after they are applied.  The phasor
-    table does not depend on the model; the spectra's one-source fit goes through the operator's network, so a
-    wrong line or breaker can move it.
+    With ``first``, the corrections of the case's other errors: the same after they are applied.  Either table
+    has a row for every bus of the operator's model as it stands, and the spectra's one-source fit goes through
+    that model's network, so a wrong line or breaker can move both.  A load or a source is looked up on the bus
+    that holds it in that model (``row_bus``): after a breaker correction that splits its bus, one of the two.
     """
+    from psse_env.minimal import truth
     from psse_env.minimal.actions import VIEW_BREAKERS, VIEW_PHASORS, VIEW_SPECTRA
 
     env.reset(envelope)
@@ -166,6 +181,7 @@ def view_ranks(env: Any, envelope: Mapping[str, Any], atoms: Sequence[Mapping[st
     lines, buses, fits = phasors["lines"], phasors["buses"], spectra["buses"]
     scores = [row["fit"] for row in fits if row.get("fit") is not None]
     out: dict[str, Any] = {
+        "bus_rows": len(buses),
         "background": {**{f"max_{key}": max(abs(row[key]) for row in buses) for key in QUIET_BUS_COLUMNS},
                        **{f"max_{key}": max(abs(row[key]) for row in lines) for key in QUIET_LINE_COLUMNS},
                        "max_total": max(row["total"] for row in fits),
@@ -186,26 +202,47 @@ def view_ranks(env: Any, envelope: Mapping[str, Any], atoms: Sequence[Mapping[st
                           "phase_rank": _rank(phases, "abc".index(str(atom["phase"]).lower()), largest=True),
                           "next_s0": sorted((item["s0"] for index, item in enumerate(lines) if index != position), reverse=True)[0]}
         elif atom.get("kind") == "unbalance":
-            position = next(index for index, row in enumerate(buses) if row["bus"] == int(atom["bus"]))
-            signed = [row["p2"] for row in buses]
-            out["unbalance"] = {"bus": int(atom["bus"]), "p2": signed[position], "v2": buses[position]["v2"],
-                                "bus_rank_p2": _rank(signed, position, largest=True),
-                                "bus_rank_v2": _rank([row["v2"] for row in buses], position, largest=True),
-                                "next_p2": sorted((value for index, value in enumerate(signed) if index != position), reverse=True)[0],
-                                "first_bus_p2": int(buses[int(np.argmax(signed))]["bus"])}
+            holder = truth.bus_of_load(env, int(atom["bus"]))
+            position = next((index for index, row in enumerate(buses) if row["bus"] == holder), None)
+            out["unbalance"] = {"bus": int(atom["bus"]), "row_bus": holder}
+            if position is None:
+                continue      # the bus that holds the load has no row: counted by the gates
+            signed, zero = [row["p2"] for row in buses], [row["p0"] for row in buses]
+            out["unbalance"].update({
+                "p2": signed[position], "p0": zero[position], "v2": buses[position]["v2"],
+                "bus_rank_p2": _rank(signed, position, largest=True), "bus_rank_p0": _rank(zero, position, largest=True),
+                "bus_rank_v2": _rank([row["v2"] for row in buses], position, largest=True),
+                "next_p2": sorted((value for index, value in enumerate(signed) if index != position), reverse=True)[0],
+                "first_bus_p2": int(buses[int(np.argmax(signed))]["bus"]), "first_bus_p0": int(buses[int(np.argmax(zero))]["bus"])})
             if fault_ends:
                 out["unbalance"]["first_bus_p2_at_fault_end"] = out["unbalance"]["first_bus_p2"] in fault_ends
         elif atom.get("kind") == "harmonic_source":
+            holder = truth.bus_of_load(env, int(atom["bus"]))
             scored = [(index, row) for index, row in enumerate(fits) if row.get("fit") is not None]
-            position = next((rank for rank, (_index, row) in enumerate(scored) if row["bus"] == int(atom["bus"])), None)
+            position = next((rank for rank, (_index, row) in enumerate(scored) if row["bus"] == holder), None)
             values = [row["fit"] for _index, row in scored]
-            out["harmonic"] = {"bus": int(atom["bus"]),
+            total_at = next((index for index, row in enumerate(fits) if row["bus"] == holder), None)
+            out["harmonic"] = {"bus": int(atom["bus"]), "row_bus": holder,
                                "bus_rank_fit": None if position is None else _rank(values, position, largest=False),
                                "fit": None if position is None else values[position],
                                "next_fit": None if position is None else sorted(value for rank, value in enumerate(values) if rank != position)[0],
                                "first_bus_fit": int(scored[int(np.argmin(values))][1]["bus"]) if scored else None,
-                               "bus_rank_total": _rank([row["total"] for row in fits],
-                                                       next(index for index, row in enumerate(fits) if row["bus"] == int(atom["bus"])), largest=True)}
+                               "bus_rank_total": None if total_at is None else _rank([row["total"] for row in fits], total_at, largest=True)}
+    return out
+
+
+def located_rows(steps: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """For every bus a path locates a load or a source at: was it a row of the table the action was chosen on?"""
+    out = []
+    for step in steps:
+        action = step["action"]
+        view = {"locate_unbalance": "phasors", "locate_harmonic_source": "spectra"}.get(action["tool"])
+        if view is None:
+            continue
+        shown = ((step.get("observation") or {}).get("views") or {}).get(view)
+        bus = int(action["arguments"]["bus"])
+        out.append({"tool": action["tool"], "bus": bus,
+                    "in_table": None if shown is None else bus in [int(row["bus"]) for row in shown.get("buses") or []]})
     return out
 
 
@@ -250,8 +287,15 @@ def wrong_locations(env: Any, envelope: Mapping[str, Any], atoms: Sequence[Mappi
     return out
 
 
-def prompt_sizes(env: Any, envelope: Mapping[str, Any], order: Sequence[Mapping[str, Any]], keep_text: bool) -> dict[str, Any]:
-    """Characters of the prompt at the first state, with both views shown, and at the end of the true diagnosis."""
+def prompt_sizes(env: Any, envelope: Mapping[str, Any], actions: Sequence[Mapping[str, Any]], keep_text: bool) -> dict[str, Any]:
+    """Characters of the prompt at the first state, with both views shown, and at the end of the true diagnosis.
+
+    ``actions``: the truth pass's own (``performed``).  Its end is measured twice, each time with the phasors and
+    the spectra shown first: after its corrections alone, and after all of its actions (its looks included) and a
+    look at the breakers at the last version.  A prompt holds the tables of the last two versions in full, and
+    the breaker table inside the version it was read at, so the second is the largest prompt on that path: the
+    three views and two versions' tables.
+    """
     from psse_env.minimal import observation as view
 
     def size(observation: Mapping[str, Any]) -> dict[str, Any]:
@@ -262,17 +306,24 @@ def prompt_sizes(env: Any, envelope: Mapping[str, Any], order: Sequence[Mapping[
             entry["text"] = {"system": texts["system"], "user": texts["user"], "tools": view.tools(observation)}
         return entry
 
-    first = env.reset(envelope)
-    out = {"first": size(first)}
-    env.step({"tool": "inspect", "arguments": {"view": "phasors"}})
-    both, _result = env.step({"tool": "inspect", "arguments": {"view": "spectra"}})
-    out["both_views"] = size(both)
-    last = both
-    for action in order:
-        if env.done:
-            break
-        last, _result = env.step(action)
-    out["after_true_diagnosis_with_both_views"] = size(last)
+    def both_views() -> Mapping[str, Any]:
+        env.reset(envelope)
+        env.step({"tool": "inspect", "arguments": {"view": "phasors"}})
+        return env.step({"tool": "inspect", "arguments": {"view": "spectra"}})[0]
+
+    def end(steps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        last = both_views()
+        for action in steps:
+            if env.done:
+                break
+            last, _result = env.step(copy.deepcopy(dict(action)))
+        return size(last)
+
+    out = {"first": size(env.reset(envelope)), "both_views": size(both_views())}
+    acted = [action for action in actions if action["tool"] != "finish"]
+    out["after_true_diagnosis_with_both_views"] = end([action for action in acted if action["tool"] != "inspect"])
+    breakers = [{"tool": "inspect", "arguments": {"view": "breakers"}}] if env.breakers else []
+    out["end_of_true_diagnosis_with_every_view"] = end(acted + breakers)
     return out
 
 
@@ -341,12 +392,13 @@ def build_shard(payload: Mapping[str, Any]) -> dict[str, Any]:
     from psse_env.minimal import truth
     from psse_env.minimal.env import CONTRACT_V2, MinimalDiagnosisEnv
     from psse_env.minimal.kernel import NumericalKernel
-    from psse_env.providers.disturbance_cases import UniformCases, read_labels, suite_classes
+    from psse_env.providers.disturbance_cases import MODEL_MACHINES, UniformCases, read_labels, suite_classes
     from research.compound_errors.build_suite import envelope_of
 
     started = time.perf_counter()
     name, seed = str(payload["class"]), int(payload["seed"])
-    cases = UniformCases(seed=seed, derived_case_dir=str(payload["derived_case_dir"]))
+    cases = UniformCases(seed=seed, derived_case_dir=str(payload["derived_case_dir"]),
+                         three_phase_model=str(payload.get("three_phase_model") or MODEL_MACHINES))
     kernel = NumericalKernel(derived_case_dir=str(payload["derived_case_dir"]))
     given: dict[str, int] = {}
     for kind, source in (payload.get("labels") or {}).items():
@@ -369,7 +421,8 @@ def build_shard(payload: Mapping[str, Any]) -> dict[str, Any]:
         atoms = list(compound["atoms"])
         built = truth.build_success(envelope, env())
         score = built["score"]
-        final = final_estimate(env(), envelope, built["order"], alpha=alpha, residual_limit=residual_limit)
+        acted = performed(built)      # the planned order names a load by its planning bus and holds no second fit
+        final = final_estimate(env(), envelope, acted, alpha=alpha, residual_limit=residual_limit)
         admitted = not (bool(built["solved"]) and final["alarms_at_admission_level"])
         record: dict[str, Any] = {
             "scenario_id": envelope["execution"]["scenario_id"], "class": name, "load_scale": compound["load_scale"],
@@ -388,6 +441,8 @@ def build_shard(payload: Mapping[str, Any]) -> dict[str, Any]:
                 "failed_corrections": [{"action": describe(item["action"]), "error_code": item.get("error_code")}
                                        for item in built["failed_corrections"]],
                 "refits": [describe(action) for action in built.get("refits") or []],
+                "looks": [str(step["action"]["arguments"].get("view")) for step in built["steps"] if step["action"]["tool"] == "inspect"],
+                "skipped_looks": int(built["skipped_looks"]), "located_rows": located_rows(built["steps"]),
                 "errors": [{key: item[key] for key in ("kind", "line", "bus", "breaker", "meter", "repaired", "located", "fitted",
                                                         "reduction_in_effect", "position_error", "not_applicable") if key in item}
                            for item in score["physical"]["errors"]],
@@ -398,14 +453,14 @@ def build_shard(payload: Mapping[str, Any]) -> dict[str, Any]:
         disturbances = [atom for atom in atoms if atom.get("kind") in DISTURBANCE_KINDS]
         record["views"] = view_ranks(env(), envelope, disturbances)
         others = [action for action in built["truth_corrections"] if action["tool"] in MODEL_TOOLS]
-        if others and any(atom.get("kind") == "harmonic_source" for atom in disturbances):
+        if others and disturbances:
             record["views_after_corrections"] = view_ranks(env(), envelope, disturbances, first=others)
         if payload.get("wrong_locations"):
             record["wrong_locations"] = wrong_locations(env(), envelope, atoms, cases.case14)
         if int(payload.get("order_sweep") or 0) > 0 and len(built["truth_corrections"]) > 1:
             record["order_sweep"] = order_sweep(env, envelope, built["truth_corrections"], int(payload["order_sweep"]),
                                                 alpha=alpha, residual_limit=residual_limit)
-        record["prompt"] = prompt_sizes(env(), envelope, built["order"], keep_text=position < int(payload.get("prompt_samples", 0)))
+        record["prompt"] = prompt_sizes(env(), envelope, acted, keep_text=position < int(payload.get("prompt_samples", 0)))
         records.append(record)
         if position < int(payload.get("null_identity") or 0):
             identity.append(null_identity(cases, envelope))
@@ -466,7 +521,8 @@ def shards_of(name: str, wanted: int, seed: int, derived: str, labels: Mapping[s
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    from psse_env.providers.disturbance_cases import read_labels, suite_classes
+    from psse_env.providers import three_phase_cases
+    from psse_env.providers.disturbance_cases import AUXILIARY_ROWS, MODEL_MACHINES, THREE_PHASE_MODELS, read_labels, suite_classes
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output-dir", required=True, type=Path)
@@ -483,6 +539,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--order-sweep", type=int, default=0, help="run up to this many orders of the true corrections per case")
     parser.add_argument("--null-identity", type=int, default=0, help="cases per shard checked with disturbances of no size")
     parser.add_argument("--resume", action="store_true", help="keep the shards already stored in the folder by the same command")
+    parser.add_argument("--three-phase-model", choices=THREE_PHASE_MODELS, default=MODEL_MACHINES,
+                        help="the model a fault or an unbalanced load is solved in (default: machines and impedance loads)")
     args = parser.parse_args(argv)
 
     split = SPLITS[args.split]
@@ -511,7 +569,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         for stale in shards.glob("*.json"):
             stale.unlink()
     options = {"wrong_locations": bool(args.wrong_locations), "order_sweep": int(args.order_sweep),
-               "null_identity": int(args.null_identity), "prompt_samples": PROMPT_SAMPLES}
+               "null_identity": int(args.null_identity), "prompt_samples": PROMPT_SAMPLES,
+               "three_phase_model": str(args.three_phase_model)}
     payloads = [payload for name, wanted in plan.items() for payload in shards_of(name, wanted, seed, str(derived), labels, options)]
     for payload in payloads:      # prompt texts from the first shard of a class only
         if payload["shard"] != 0:
@@ -566,10 +625,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 for kind, given in result["labels_given"].items():
                     used[kind] += int(given) - int(result["labels_left"][kind])
                 for record in result["records"]:
-                    for stage in record["prompt"].values():
+                    for stage_name, stage in record["prompt"].items():
                         text = stage.pop("text", None)
                         if text is not None:
-                            prompts.write(json.dumps({"scenario_id": record["scenario_id"], "class": name, **text}, sort_keys=True) + "\n")
+                            prompts.write(json.dumps({"scenario_id": record["scenario_id"], "class": name, "stage": stage_name, **text},
+                                                     sort_keys=True) + "\n")
                     gates.write(json.dumps(record, sort_keys=True) + "\n")
             by_class[name] = {"asked": sum(result["asked"] for result in mine), "drawn": sum(result["drawn"] for result in mine),
                               "admitted": len(rows), "not_admitted": len(left_out),
@@ -589,6 +649,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         "not_admitted": sum(entry["not_admitted"] for entry in by_class.values()),
         "labels": {kind: {"corpus": labels[kind]["corpus"], "rows": pool[kind]} for kind in labels},
         "null_identity_cases": len(identity_rows), "options": options,
+        "three_phase_model": {
+            "name": str(args.three_phase_model),
+            "machine_x2_pu": ({str(bus): value for bus, value in three_phase_cases.MACHINE_X2_PU.items()}
+                              if args.three_phase_model == MODEL_MACHINES else None),
+            "loads": "constant_impedance" if args.three_phase_model == MODEL_MACHINES else "constant_power",
+            "careful_solves": sum(bool(((record.get("source") or {}).get("three_phase") or {}).get("careful_solve"))
+                                  for result in results for record in result["records"]),
+        },
+        "auxiliary_rows": AUXILIARY_ROWS,
         "source_commit": source_commit(), "source_changes": source_changes(),
         "command": ["python -m research.fault_families_20261204.build_suite_v2",
                     *(argv if argv is not None else sys.argv[1:])],

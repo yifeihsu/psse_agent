@@ -132,7 +132,8 @@ def tool_schemas(*, breakers: bool, max_flips: int = 8, disturbances: bool = Fal
                 "'estimate': the state estimate of a version, with its tables of buses, lines and meters. "
                 + ("'breakers': the substation estimate of a version, with its table of every breaker. "
                    if breakers else "")
-                + "'phasors': phase and sequence quantities of every bus and every line, from the phase phasors. "
+                + "'phasors': phase and sequence quantities of every bus and every line of a version's network "
+                "model, from the phase phasors. "
                 "'spectra': the harmonic voltages of every bus, with the fit of one harmonic source at each bus "
                 "through the network model of a version.")}
     if breakers:

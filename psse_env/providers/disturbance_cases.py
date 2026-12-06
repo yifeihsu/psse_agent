@@ -24,9 +24,16 @@ family without any physics.  Here every case is made the same way:
   with the disturbance laid over (``compound_disturbance``) and attaches the phasors and spectra.
 * **One form of auxiliary data.**  Every case carries phase voltages, both-end phase currents and harmonic
   voltages for its snapshot and for each scan, at one sensor sigma, in one row format and one angle reference.
-
-After a bus split a planning bus has two sections.  Its row of phasors and of spectra is that of the section its
-voltage meter sits on, as its SCADA voltage reading is.
+  The voltages and the spectra are read wherever the substation model has a voltage reading: one row per node of
+  the node/breaker model (65), each with a sensor draw of its own, and the currents of a line end name the node
+  of its terminal.  A bus that a breaker error splits therefore has the phasors and the spectra of both its
+  sections, as it has their SCADA voltage readings, and the operator's model as it stands says which rows stand
+  for its buses (``psse_env.minimal.disturbances``).  The rows are the same for every class.
+* **Machines and loads.**  The three-phase solves take every unit as a synchronous machine (its dispatch in the
+  positive sequence, a reactance in the negative one, ``three_phase_cases.MACHINE_X2_PU``) and every load as a
+  constant impedance that draws its dispatched power at the dispatch's voltage.  ``three_phase_model`` selects
+  this or the checked-in model (a stiff source at bus 1 beside units and loads that hold their power in every
+  phase), which stays for comparison.
 
 Nothing here is read by the environment.  These are generator-side routines; the labels they write go to the
 audit side of the envelope, and the only fields a policy can reach are measurements.
@@ -80,6 +87,13 @@ GENERATOR_OPTIONS: dict[str, Any] = {
     "evidence_profile": "scada_only", "admission_mode": "physical", "normalized_residual_threshold": 4.0,
     "min_measurement_error_sigma": 10.0, "validate": True,
 }
+#: The three-phase model a disturbance is solved in (``three_phase_cases.solve``): machines and constant-impedance
+#: loads, or the checked-in files as they are.
+MODEL_MACHINES = "machines_impedance_loads"
+MODEL_CHECKED_IN = "checked_in"
+THREE_PHASE_MODELS = (MODEL_MACHINES, MODEL_CHECKED_IN)
+#: The form of the auxiliary rows a case declares: one voltage row and one spectrum row per node.
+AUXILIARY_ROWS = "per_node"
 DISTURBANCES = ("hif", "unbalance", "harmonic")
 #: Where a fault's line may sit against the stale line of the same case.
 FAULT_RELATIONS = ("any", "same_line", "shared_bus", "distant")
@@ -103,43 +117,55 @@ def positive_sequence(values: Sequence[complex]) -> complex:
     return (a + _A * b + _A * _A * c) / 3.0
 
 
-def phasors_of_rows(voltage_rows: Sequence[Mapping[str, Any]], current_rows: Sequence[Mapping[str, Any]],
-                    rows: Mapping[int, str] | None = None) -> tuple[dict[int, np.ndarray], list[np.ndarray], list[np.ndarray]]:
-    """Complex phase values of exporter rows: by planning bus, and by branch row at the from and the to end.
-
-    ``rows`` names the exporter row that stands for each planning bus (``b4``, or ``b4s`` where the bus's
-    voltage meter sits on the section a breaker error cut off); without it every bus is its own row.
-    """
+def named_phasors(voltage_rows: Sequence[Mapping[str, Any]], current_rows: Sequence[Mapping[str, Any]],
+                  ) -> tuple[dict[str, np.ndarray], list[np.ndarray], list[np.ndarray]]:
+    """Complex phase values of exporter rows: by bus name of the three-phase model, and by branch row at both ends."""
 
     def polar(magnitudes: Any, angles: Any) -> np.ndarray:
         return np.asarray(magnitudes, dtype=float) * np.exp(1j * np.deg2rad(np.asarray(angles, dtype=float)))
 
     by_name = {str(row["bus"]).strip().lower(): polar(row["vln_pu"], row["ang_deg"]) for row in voltage_rows}
-    rows = {bus: f"b{bus}" for bus in range(1, NB + 1)} if rows is None else {int(bus): str(name).lower() for bus, name in rows.items()}
     ends = {int(row["branch_row0"]): (polar(row["i_from_pu"], row["ang_from_deg"]), polar(row["i_to_pu"], row["ang_to_deg"]))
             for row in current_rows}
-    if sorted(rows) != list(range(1, NB + 1)) or set(rows.values()) - set(by_name) or sorted(ends) != list(range(NL)):
+    if sorted(ends) != list(range(NL)):
+        raise ValueError("phasor rows must cover the 20 branches once each")
+    return by_name, [ends[row0][0] for row0 in range(NL)], [ends[row0][1] for row0 in range(NL)]
+
+
+def phasors_of_rows(voltage_rows: Sequence[Mapping[str, Any]], current_rows: Sequence[Mapping[str, Any]],
+                    rows: Mapping[int, str] | None = None) -> tuple[dict[int, np.ndarray], list[np.ndarray], list[np.ndarray]]:
+    """Complex phase values of exporter rows: by planning bus, and by branch row at the from and the to end.
+
+    ``rows`` names the exporter row that stands for each planning bus (``b4``, or ``b4s`` for the section a
+    breaker error cut off); without it every bus is its own row.
+    """
+    by_name, i_from, i_to = named_phasors(voltage_rows, current_rows)
+    rows = {bus: f"b{bus}" for bus in range(1, NB + 1)} if rows is None else {int(bus): str(name).lower() for bus, name in rows.items()}
+    if sorted(rows) != list(range(1, NB + 1)) or set(rows.values()) - set(by_name):
         raise ValueError("phasor rows must cover the 14 buses and the 20 branches once each")
-    return ({bus: by_name[rows[bus]] for bus in range(1, NB + 1)},
-            [ends[row0][0] for row0 in range(NL)], [ends[row0][1] for row0 in range(NL)])
+    return {bus: by_name[rows[bus]] for bus in range(1, NB + 1)}, i_from, i_to
 
 
-def one_reference(voltage: Mapping[int, np.ndarray], i_from: Sequence[np.ndarray], i_to: Sequence[np.ndarray],
-                  ) -> tuple[dict[int, np.ndarray], list[np.ndarray], list[np.ndarray]]:
-    """The same phasors with the positive-sequence voltage of bus 1 at angle zero.
+def one_reference(voltage: Mapping[Any, np.ndarray], i_from: Sequence[np.ndarray], i_to: Sequence[np.ndarray],
+                  reference: Any = 1) -> tuple[dict[Any, np.ndarray], list[np.ndarray], list[np.ndarray]]:
+    """The same phasors with the positive-sequence voltage of bus 1 (the entry ``reference``) at angle zero.
 
     Two solves leave bus 1 at slightly different angles; turned to one reference, the angle of a stored phasor
     says nothing about which solve made it, and the phasors of two solves can be subtracted.
     """
-    turn = cmath.exp(-1j * cmath.phase(positive_sequence(voltage[1])))
+    turn = cmath.exp(-1j * cmath.phase(positive_sequence(voltage[reference])))
     return ({bus: np.asarray(values, dtype=complex) * turn for bus, values in voltage.items()},
             [np.asarray(values, dtype=complex) * turn for values in i_from],
             [np.asarray(values, dtype=complex) * turn for values in i_to])
 
 
-def phasor_rows(case: Mapping[str, Any], voltage: Mapping[int, np.ndarray], i_from: Sequence[np.ndarray],
-                i_to: Sequence[np.ndarray]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Exporter rows of complex phase values: the one emitter of every case's phasors."""
+def node_phasor_rows(case: Mapping[str, Any], model: Any, voltage: Mapping[str, np.ndarray], i_from: Sequence[np.ndarray],
+                     i_to: Sequence[np.ndarray]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Rows of complex phase values, the voltages at every node of the substation model: the emitter of a case's phasors.
+
+    A voltage row is a node's (``node``, and ``substation``: the planning bus whose yard the node lies in).  A
+    current row is a line's, as before, and names the node of its terminal at each end.
+    """
     from psse_env.providers.balanced_phasors import _branch_names, _bus_kv
 
     kv = _bus_kv(case)
@@ -151,9 +177,11 @@ def phasor_rows(case: Mapping[str, Any], voltage: Mapping[int, np.ndarray], i_fr
         return [float(abs(value)) for value in values], [float(math.degrees(cmath.phase(value))) for value in values]
 
     voltage_rows = []
-    for bus in range(1, NB + 1):
-        magnitudes, angles = polar(voltage[bus])
-        voltage_rows.append({"bus": f"b{bus}", "kvbase_ln": kv[bus] / math.sqrt(3.0), "vln_pu": magnitudes, "ang_deg": angles})
+    for node, entry in model.nodes.items():
+        planning = int(entry.planning_bus)
+        magnitudes, angles = polar(voltage[str(node)])
+        voltage_rows.append({"node": str(node), "substation": planning, "kvbase_ln": kv[planning] / math.sqrt(3.0),
+                             "vln_pu": magnitudes, "ang_deg": angles})
     current_rows = []
     for row0 in range(NL):
         from_bus, to_bus = int(branch[row0, 0]), int(branch[row0, 1])
@@ -161,6 +189,7 @@ def phasor_rows(case: Mapping[str, Any], voltage: Mapping[int, np.ndarray], i_fr
         to_magnitudes, to_angles = polar(i_to[row0])
         current_rows.append({
             "branch": names[row0], "branch_row0": row0, "from_bus": f"b{from_bus}", "to_bus": f"b{to_bus}",
+            "from_node": str(model.terminals[(from_bus, to_bus)]), "to_node": str(model.terminals[(to_bus, from_bus)]),
             "ibase_from_a": 100e6 / (math.sqrt(3.0) * kv[from_bus] * 1e3),
             "ibase_to_a": 100e6 / (math.sqrt(3.0) * kv[to_bus] * 1e3),
             "i_from_pu": from_magnitudes, "ang_from_deg": from_angles, "i_to_pu": to_magnitudes, "ang_to_deg": to_angles,
@@ -168,19 +197,19 @@ def phasor_rows(case: Mapping[str, Any], voltage: Mapping[int, np.ndarray], i_fr
     return voltage_rows, current_rows
 
 
-def spectra_rows(spectra: Mapping[int, Sequence[complex]] | None, rng: np.random.Generator) -> list[dict[str, Any]]:
-    """One sensor draw of the harmonic voltage at every bus and monitored order (noise alone without ``spectra``)."""
+def node_spectra_rows(model: Any, spectra: Mapping[int, Mapping[str, complex]] | None, rng: np.random.Generator) -> list[dict[str, Any]]:
+    """One sensor draw of the harmonic voltage at every node, all monitored orders in a row (noise alone without ``spectra``)."""
     rows = []
-    for bus in range(1, NB + 1):
-        for order in ORDERS:
-            value = complex(spectra[order][bus - 1]) if spectra else 0j
-            rows.append({
-                "bus": bus, "h": order,
-                "V_real": float(value.real + rng.normal(0.0, SPECTRA_SIGMA)),
-                "V_imag": float(value.imag + rng.normal(0.0, SPECTRA_SIGMA)),
-                "sigma": SPECTRA_SIGMA, "sigma_semantics": "per_component",
-                "sigma_complex_rms": float(HARMONIC_MONITOR_SIGMA_COMPLEX_RMS),
-            })
+    for node, entry in model.nodes.items():
+        values = np.array([complex(spectra[order].get(str(node), 0j)) if spectra else 0j for order in ORDERS], dtype=complex)
+        real = values.real + rng.normal(0.0, SPECTRA_SIGMA, len(ORDERS))
+        imag = values.imag + rng.normal(0.0, SPECTRA_SIGMA, len(ORDERS))
+        rows.append({
+            "node": str(node), "substation": int(entry.planning_bus), "h": [int(order) for order in ORDERS],
+            "V_real": [float(value) for value in real], "V_imag": [float(value) for value in imag],
+            "sigma": SPECTRA_SIGMA, "sigma_semantics": "per_component",
+            "sigma_complex_rms": float(HARMONIC_MONITOR_SIGMA_COMPLEX_RMS),
+        })
     return rows
 
 
@@ -301,11 +330,11 @@ class Scene:
     """The noise-free physical state one case is made from."""
 
     telemetry: dict[str, Any]                      # noise-free substation telemetry of the true state
-    voltage: dict[int, np.ndarray]                 # bus -> the three phase voltages (per unit, bus 1 at angle zero)
+    voltage: dict[str, np.ndarray]                 # node -> the three phase voltages (per unit, bus 1 at angle zero)
     i_from: list[np.ndarray]                       # branch row -> the three phase currents entering at the from end
     i_to: list[np.ndarray]                         # ... and at the to end
     network: Network
-    spectra: dict[int, np.ndarray] | None = None   # order -> harmonic voltage at each bus (None: no distortion)
+    spectra: dict[int, dict[str, complex]] | None = None    # order -> harmonic voltage at each node (None: no distortion)
     truth: dict[str, list[dict[str, Any]]] = field(default_factory=dict)    # disturbance labels (audit side)
     atoms: list[dict[str, Any]] = field(default_factory=list)              # the disturbances, as the audit record lists them
     source: dict[str, Any] = field(default_factory=dict)                   # where the state came from
@@ -331,11 +360,12 @@ def scene_gap(first: Scene, second: Scene) -> dict[str, float]:
     for key in ("node_vm", "node_pinj", "node_qinj", "branch_pf", "branch_qf", "branch_pt", "branch_qt", "cb_p", "cb_q"):
         a, b = numbers(first.telemetry[key]), numbers(second.telemetry[key])
         gap[key] = float(np.max(np.abs(a - b))) if a.size else 0.0
-    gap["phasor_voltage"] = max(float(np.max(np.abs(first.voltage[bus] - second.voltage[bus]))) for bus in first.voltage)
+    gap["phasor_voltage"] = max(float(np.max(np.abs(first.voltage[node] - second.voltage[node]))) for node in first.voltage)
     gap["phasor_current"] = max(float(np.max(np.abs(a - b))) for a, b in zip([*first.i_from, *first.i_to], [*second.i_from, *second.i_to]))
-    zeros = {order: np.zeros(NB, dtype=complex) for order in ORDERS}
+    zeros: dict[int, dict[str, complex]] = {order: {} for order in ORDERS}
     a, b = first.spectra or zeros, second.spectra or zeros
-    gap["spectra"] = max(float(np.max(np.abs(np.asarray(a[order]) - np.asarray(b[order])))) for order in ORDERS)
+    gap["spectra"] = max((abs(complex(a[order].get(node, 0j)) - complex(b[order].get(node, 0j)))
+                          for order in ORDERS for node in set(a[order]) | set(b[order])), default=0.0)
     return gap
 
 
@@ -343,7 +373,10 @@ class UniformCases:
     """Draws cases of every family in the form of the compound suites, with their auxiliary data."""
 
     def __init__(self, *, seed: int, derived_case_dir: Any, generator_options: Mapping[str, Any] | None = None,
-                 solo_effects: bool = True) -> None:
+                 solo_effects: bool = True, three_phase_model: str = MODEL_MACHINES) -> None:
+        if three_phase_model not in THREE_PHASE_MODELS:
+            raise ValueError(f"three_phase_model must be one of {THREE_PHASE_MODELS}")
+        self.three_phase_model = str(three_phase_model)
         self.seed = int(seed)
         self.generator = Round0ScenarioGenerator(seed=self.seed, derived_case_dir=str(derived_case_dir),
                                                  compound_solo_effects=bool(solo_effects),
@@ -388,8 +421,8 @@ class UniformCases:
     def balanced_scene(self, network: Network, telemetry: Mapping[str, Any]) -> Scene:
         """A true network without a disturbance: its telemetry, and the phasors of its dispatch with ideal breakers.
 
-        The voltage of a bus is that of the section its voltage meter sits on; the current of a line is what it
-        carries at its two ends.
+        The voltage of a node is that of the bus of the true network it lies on (zero where the telemetry has it
+        de-energised); the current of a line is what it carries at its two ends.
         """
         from pypower.idx_brch import BR_STATUS, F_BUS, PF, PT, QF, QT, T_BUS
         from pypower.idx_bus import BUS_I, VA, VM
@@ -411,13 +444,13 @@ class UniformCases:
         def current(power: complex, level: complex) -> np.ndarray:
             return balanced((power / level).conjugate()) if abs(level) > 0.0 else np.zeros(3, dtype=complex)
 
-        voltage = {number: balanced(at(network.meter_nodes[number])) for number in range(1, NB + 1)}
+        voltage = {str(node): balanced(at(node)) for node in self.model.nodes}
         i_from, i_to = [], []
         for row in branch:
             live = row[BR_STATUS] > 0
             i_from.append(current(complex(row[PF], row[QF]) / base, volts(row[F_BUS])) if live else np.zeros(3, dtype=complex))
             i_to.append(current(complex(row[PT], row[QT]) / base, volts(row[T_BUS])) if live else np.zeros(3, dtype=complex))
-        voltage, i_from, i_to = one_reference(voltage, i_from, i_to)
+        voltage, i_from, i_to = one_reference(voltage, i_from, i_to, reference=str(network.meter_nodes[1]))
         return Scene(telemetry=copy.deepcopy(dict(telemetry)), voltage=voltage, i_from=i_from, i_to=i_to, network=network,
                      source={"kind": "node_breaker_solve", "operating_point": "ac_opf"})
 
@@ -438,6 +471,22 @@ class UniformCases:
         entry = next(entry for entry in self.generator._compound_breaker_catalogue() if entry["cb_name"] == name)
         return section_of(entry)
 
+    def _load_levels(self, network: Network) -> dict[int, float]:
+        """The dispatch's voltage at the node of every load: where a load's impedance draws its dispatched power."""
+        from pypower.idx_bus import BUS_I, PD, QD, VM
+
+        level = {int(row[BUS_I]): float(row[VM]) for row in np.asarray(network.dispatch["bus"], dtype=float)}
+        planning = np.asarray(network.true_reference["bus"], dtype=float)
+        out: dict[int, float] = {}
+        for row in planning:
+            bus = int(row[BUS_I])
+            number = network.node_to_bus.get(self.model.equipment["load"][bus])
+            if number is not None and int(number) in level and level[int(number)] > 0.0:
+                out[bus] = level[int(number)]
+            elif row[PD] != 0.0 or row[QD] != 0.0:
+                raise ScenarioRejected("load_on_no_bus_of_the_true_network", f"bus {bus}")
+        return out
+
     def disturbed(self, scene: Scene, *, fault: Mapping[str, Any] | None = None, unbalance: Mapping[str, Any] | None = None,
                   harmonic: Mapping[str, Any] | None = None) -> Scene:
         """``scene`` with disturbances on its true network: their change of the readings and of the phasors laid over.
@@ -453,7 +502,7 @@ class UniformCases:
         voltage = {bus: np.array(values, dtype=complex) for bus, values in scene.voltage.items()}
         i_from = [np.array(values, dtype=complex) for values in scene.i_from]
         i_to = [np.array(values, dtype=complex) for values in scene.i_to]
-        spectra = None if scene.spectra is None else {order: np.array(values, dtype=complex) for order, values in scene.spectra.items()}
+        spectra = None if scene.spectra is None else {order: dict(values) for order, values in scene.spectra.items()}
         detail: dict[str, Any] = {}
 
         if fault or unbalance:
@@ -466,11 +515,29 @@ class UniformCases:
                                for atom in network.parameters],
                 "section": section,
             }
+            if self.three_phase_model == MODEL_MACHINES:
+                common["machines"] = dict(three_phase_cases.MACHINE_X2_PU)
+                common["load_voltages"] = self._load_levels(network)
             level = {"bus": int(unbalance["bus"]), "fractions": (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)} if unbalance else None
+
+            def pair(careful: bool) -> tuple[Any, Any]:
+                """The network with the disturbance and without it, both solved the same way."""
+                return (three_phase_cases.solve(fault=fault, unbalance=unbalance, careful=careful, **common),
+                        three_phase_cases.solve(fault={**fault, "open": True} if fault else None, unbalance=level,
+                                                careful=careful, **common))
+
             try:
                 common["op_point"] = three_phase_cases.operating_point_of(network.dispatch, network.true_reference, network.load_scale)
-                with_it = three_phase_cases.solve(fault=fault, unbalance=unbalance, **common)
-                without = three_phase_cases.solve(fault={**fault, "open": True} if fault else None, unbalance=level, **common)
+                careful = False
+                try:
+                    with_it, without = pair(careful)
+                except RuntimeError as error:
+                    # A unit's bus weakly tied to the network (a breaker error beside it): the default iteration
+                    # of the units' voltage regulation does not converge there, and a shorter step does.
+                    if "did not converge" not in str(error):
+                        raise
+                    careful = True
+                    with_it, without = pair(careful)
             except OPFDispatchError as error:
                 raise ScenarioRejected("three_phase_dispatch_unavailable", str(error)) from error
             except RuntimeError as error:
@@ -480,24 +547,29 @@ class UniformCases:
             names = bus_names(self.model, network.node_to_bus, section)
             delta = delta.plus(three_phase_readings(with_it, names).minus(three_phase_readings(without, names)))
             cut = set(section["nodes"]) if section else set()
-            rows = {bus: (f"b{bus}s" if network.meter_nodes[bus] in cut else f"b{bus}") for bus in range(1, NB + 1)}
-            new = one_reference(*phasors_of_rows(with_it.voltage_rows, with_it.current_rows, rows))
-            old = one_reference(*phasors_of_rows(without.voltage_rows, without.current_rows, rows))
-            for bus in voltage:
-                if np.any(np.abs(voltage[bus]) > 0.0):          # a de-energised meter section stays at zero
-                    voltage[bus] = voltage[bus] + new[0][bus] - old[0][bus]
+            # The bus of the three-phase model every node lies on: ``b4``, or ``b4s`` on the section cut off bus 4.
+            row_of = {str(node): (f"b{int(entry.planning_bus)}s" if node in cut else f"b{int(entry.planning_bus)}")
+                      for node, entry in self.model.nodes.items()}
+            reference = row_of[str(network.meter_nodes[1])]
+            new = one_reference(*named_phasors(with_it.voltage_rows, with_it.current_rows), reference=reference)
+            old = one_reference(*named_phasors(without.voltage_rows, without.current_rows), reference=reference)
+            for node in voltage:
+                if np.any(np.abs(voltage[node]) > 0.0):         # a de-energised node stays at zero
+                    voltage[node] = voltage[node] + new[0][row_of[node]] - old[0][row_of[node]]
             i_from = [values + new[1][row0] - old[1][row0] for row0, values in enumerate(i_from)]
             i_to = [values + new[2][row0] - old[2][row0] for row0, values in enumerate(i_to)]
             detail["three_phase"] = {"source_rounds": [int(with_it.source_rounds), int(without.source_rounds)],
-                                     "section_bus": with_it.section_bus}
+                                     "section_bus": with_it.section_bus, "model": self.three_phase_model,
+                                     "careful_solve": bool(careful)}
 
         if harmonic:
             planning = int(harmonic["bus"])
             number = int(network.node_to_bus[self.model.equipment["load"][planning]])
             change, by_bus, actual = harmonic_footprint(network.dispatch, number, float(harmonic["thd"]), int(harmonic["seed"]))
             delta = delta.plus(change)
-            spectra = {int(order): np.array([complex(values[int(network.node_to_bus[network.meter_nodes[bus]])])
-                                             for bus in range(1, NB + 1)]) for order, values in by_bus.items()}
+            spectra = {int(order): {str(node): complex(values[int(network.node_to_bus[node])]) for node in self.model.nodes
+                                    if node in network.node_to_bus and float(scene.telemetry["node_vm"][node]) > 0.0}
+                       for order, values in by_bus.items()}
             detail["harmonic"] = {"actual_thd": float(actual)}
 
         telemetry = overlay_telemetry(self.model, scene.telemetry, network.states, network.node_to_bus, delta,
@@ -628,15 +700,16 @@ class UniformCases:
         from psse_env.providers.balanced_phasors import noisy_phasors
 
         rng = np.random.default_rng([self.seed & 0xFFFFFFFF, zlib.crc32(str(scenario["scenario_id"]).encode("utf-8")), 20261204])
-        clean_voltages, clean_currents = phasor_rows(self.case14, scene.voltage, scene.i_from, scene.i_to)
+        clean_voltages, clean_currents = node_phasor_rows(self.case14, self.model, scene.voltage, scene.i_from, scene.i_to)
 
         def draw() -> dict[str, Any]:
             voltages, currents = noisy_phasors(clean_voltages, clean_currents, rng, SENSOR_SIGMA)
             return {"three_phase_voltages": voltages, "three_phase_branch_currents": currents,
-                    "harmonic_measurements": spectra_rows(scene.spectra, rng)}
+                    "harmonic_measurements": node_spectra_rows(self.model, scene.spectra, rng)}
 
         metadata = scenario["metadata"]
         metadata.update(draw())
+        metadata["auxiliary_rows"] = AUXILIARY_ROWS
         metadata["three_phase_sigma"] = SENSOR_SIGMA
         metadata["branch_current_sigma_pu"] = SENSOR_SIGMA
         metadata["harmonic_orders"] = list(ORDERS)
@@ -699,7 +772,8 @@ class UniformCases:
 
 
 __all__ = [
-    "CONTRACT", "DISTURBANCES", "DISTURBANCE_CLASSES", "DisturbanceSpec", "GENERATOR_OPTIONS", "Network", "ORDERS", "PROFILE",
-    "SENSOR_SIGMA", "SPECTRA_SIGMA", "Scene", "UniformCases", "balanced", "one_reference", "phasor_rows", "phasors_of_rows",
-    "positive_sequence", "read_labels", "scene_gap", "spectra_rows", "suite_classes",
+    "AUXILIARY_ROWS", "CONTRACT", "DISTURBANCES", "DISTURBANCE_CLASSES", "DisturbanceSpec", "GENERATOR_OPTIONS", "MODEL_CHECKED_IN",
+    "MODEL_MACHINES", "Network", "ORDERS", "PROFILE", "SENSOR_SIGMA", "SPECTRA_SIGMA", "Scene", "THREE_PHASE_MODELS",
+    "UniformCases", "balanced", "named_phasors", "node_phasor_rows", "node_spectra_rows", "one_reference", "phasors_of_rows",
+    "positive_sequence", "read_labels", "scene_gap", "suite_classes",
 ]

@@ -1,22 +1,37 @@
-120 unbalanced loads solved (labels of unbalance_dev_20261206), buses {2: 14, 3: 11, 4: 11, 5: 8, 6: 14, 9: 13, 10: 8, 11: 12, 12: 12, 13: 8, 14: 9}
+120 unbalanced loads solved in each of the three models (labels of unbalance_dev_20261206), buses {2: 14, 3: 11, 4: 11, 5: 8, 6: 14, 9: 13, 10: 8, 11: 12, 12: 12, 13: 8, 14: 9}
+reactance of each unit to the negative sequence, per unit of 100 MVA: {1: 0.0602, 2: 0.1429, 3: 0.2, 6: 0.2, 8: 0.2}
 
-1. as the model is
+model checked_in
+   the load's negative-sequence current, taken by the elements of bus 1: median share 1.309; of the unit buses 2, 3, 6 and 8 together: 0.089; of all other buses: 0.261 (sums of magnitudes: they need not add to one)
+   largest negative-sequence voltage of a case: median 0.00906 per unit (90.6 phasor sigmas); against the checked-in model's: median factor 1.000 (quartiles 1.000 to 1.000); at the load's bus: median factor 1.000
+   the load's bus is first of the fourteen by negative-sequence voltage in 66 of 120 cases, by signed negative-sequence power in 120, by signed zero-sequence power in 120
+   where the largest negative-sequence voltage sits otherwise: {3: 2, 6: 2, 9: 14, 10: 3, 11: 1, 12: 11, 13: 4, 14: 17}
+   signed negative-sequence power leaving the load's bus: median 9.857e-05 per unit; zero-sequence: 9.626e-05
+   largest zero-sequence voltage of a case: median 0.0091 per unit; largest difference between a bus's phase-a magnitude and its positive-sequence magnitude: median 0.0058 per unit (5.8 sigmas of a voltage reading)
+   by bus (cases; median factor of the largest voltage; load's bus first by voltage, by negative-sequence power, by zero-sequence power): 2: 14; 1.000; 0, 14, 14; 3: 11; 1.000; 9, 11, 11; 4: 11; 1.000; 0, 11, 11; 5: 8; 1.000; 0, 8, 8; 6: 14; 1.000; 12, 14, 14; 9: 13; 1.000; 10, 13, 13; 10: 8; 1.000; 5, 8, 8; 11: 12; 1.000; 11, 12, 12; 12: 12; 1.000; 9, 12, 12; 13: 8; 1.000; 4, 8, 8; 14: 9; 1.000; 6, 9, 9
+
+model machines
+   the load's negative-sequence current, taken by the elements of bus 1: median share 0.307; of the unit buses 2, 3, 6 and 8 together: 0.916; of all other buses: 0.214 (sums of magnitudes: they need not add to one)
+   largest negative-sequence voltage of a case: median 0.00519 per unit (51.9 phasor sigmas); against the checked-in model's: median factor 0.611 (quartiles 0.555 to 0.678); at the load's bus: median factor 0.611
+   the load's bus is first of the fourteen by negative-sequence voltage in 94 of 120 cases, by signed negative-sequence power in 120, by signed zero-sequence power in 120
+   where the largest negative-sequence voltage sits otherwise: {3: 1, 4: 1, 9: 1, 10: 3, 11: 3, 12: 16, 14: 1}
+   signed negative-sequence power leaving the load's bus: median 4.326e-05 per unit; zero-sequence: 8.483e-05
+   largest zero-sequence voltage of a case: median 0.0085 per unit; largest difference between a bus's phase-a magnitude and its positive-sequence magnitude: median 0.0048 per unit (4.8 sigmas of a voltage reading)
+   by bus (cases; median factor of the largest voltage; load's bus first by voltage, by negative-sequence power, by zero-sequence power): 2: 14; 0.875; 14, 14, 14; 3: 11; 0.542; 10, 11, 11; 4: 11; 0.661; 10, 11, 11; 5: 8; 0.679; 8, 8, 8; 6: 14; 0.397; 0, 14, 14; 9: 13; 0.600; 12, 13, 13; 10: 8; 0.633; 5, 8, 8; 11: 12; 0.606; 9, 12, 12; 12: 12; 0.611; 10, 12, 12; 13: 8; 0.549; 8, 8, 8; 14: 9; 0.694; 8, 9, 9
+
+model machines_impedance_loads
+   the load's negative-sequence current, taken by the elements of bus 1: median share 0.222; of the unit buses 2, 3, 6 and 8 together: 0.774; of all other buses: 0.071 (sums of magnitudes: they need not add to one)
+   largest negative-sequence voltage of a case: median 0.00452 per unit (45.2 phasor sigmas); against the checked-in model's: median factor 0.539 (quartiles 0.479 to 0.628); at the load's bus: median factor 0.539
+   the load's bus is first of the fourteen by negative-sequence voltage in 96 of 120 cases, by signed negative-sequence power in 120, by signed zero-sequence power in 120
+   where the largest negative-sequence voltage sits otherwise: {2: 2, 3: 2, 4: 2, 5: 1, 6: 2, 9: 4, 10: 3, 11: 4, 12: 1, 13: 3}
+   signed negative-sequence power leaving the load's bus: median 3.789e-05 per unit; zero-sequence: 8.502e-05
+   largest zero-sequence voltage of a case: median 0.0074 per unit; largest difference between a bus's phase-a magnitude and its positive-sequence magnitude: median 0.0042 per unit (4.2 sigmas of a voltage reading)
+   by bus (cases; median factor of the largest voltage; load's bus first by voltage, by negative-sequence power, by zero-sequence power): 2: 14; 0.812; 12, 14, 14; 3: 11; 0.458; 9, 11, 11; 4: 11; 0.639; 9, 11, 11; 5: 8; 0.632; 7, 8, 8; 6: 14; 0.338; 12, 14, 14; 9: 13; 0.494; 9, 13, 13; 10: 8; 0.528; 5, 8, 8; 11: 12; 0.537; 8, 12, 12; 12: 12; 0.562; 11, 12, 12; 13: 8; 0.474; 5, 8, 8; 14: 9; 0.603; 9, 9, 9
+
+the forecast of the first build (a what-if on the checked-in solve; the measurement is the model `machines`, which changes the units alone, and `machines_impedance_loads`, which is built)
    line equations of the positive-sequence network on the solved negative-sequence quantities: largest residual 6.5e-08 of the largest injection
-   share of the load's negative-sequence current that returns at bus 1: median 1.309, smallest 1.051
-   sum of what every other bus's elements take: median 0.354, largest 0.418
-   largest negative-sequence voltage of a case: median 0.0091 per unit (91 phasor sigmas); it sits at the load's bus in 66 of 120 cases
-   where it sits otherwise: {12: 11, 9: 14, 14: 17, 3: 2, 13: 4, 10: 3, 11: 1, 6: 2}
-   largest zero-sequence voltage of a case: median 0.0091 per unit; largest difference between a bus's phase-a magnitude (what its SCADA meter reads) and its positive-sequence magnitude: median 0.0058 per unit (5.8 sigmas of a voltage reading)
-
-2. with machines, X2 = 0.2 per unit on 100 MVA at buses (1, 2, 3, 6, 8)
-   largest negative-sequence voltage against the model's: median factor 0.611 (quartiles 0.583 to 0.790); median 0.00588 per unit (58.8 phasor sigmas)
-   at the load's bus: median factor 0.611; the load's bus has the largest in 98 of 120 cases
-   signed negative-sequence power leaving the load's bus: median factor 0.380; it is the largest of the network in 100 of 120 cases
-   by bus (cases, median factor of the largest voltage, load's bus first by voltage, by power): 2: 14, 1.234, 12, 10; 3: 11, 0.581, 11, 7; 4: 11, 0.792, 9, 10; 5: 8, 0.810, 6, 7; 6: 14, 0.384, 11, 11; 9: 13, 0.613, 9, 10; 10: 8, 0.620, 8, 8; 11: 12, 0.594, 8, 11; 12: 12, 0.608, 10, 11; 13: 8, 0.539, 6, 7; 14: 9, 0.691, 8, 8
-
-2. with machines, X2 = 0.2 per unit on each machine's rating {1: 350.0, 2: 150.0, 3: 50.0, 6: 50.0, 8: 50.0} MVA
-   largest negative-sequence voltage against the model's: median factor 0.696 (quartiles 0.684 to 0.761); median 0.00598 per unit (59.8 phasor sigmas)
-   at the load's bus: median factor 0.696; the load's bus has the largest in 96 of 120 cases
-   signed negative-sequence power leaving the load's bus: median factor 0.433; it is the largest of the network in 105 of 120 cases
-   by bus (cases, median factor of the largest voltage, load's bus first by voltage, by power): 2: 14, 0.891, 9, 12; 3: 11, 0.696, 9, 9; 4: 11, 0.775, 10, 9; 5: 8, 0.762, 7, 7; 6: 14, 0.535, 12, 14; 9: 13, 0.687, 10, 9; 10: 8, 0.694, 5, 7; 11: 12, 0.683, 10, 12; 12: 12, 0.704, 10, 11; 13: 8, 0.650, 6, 6; 14: 9, 0.755, 8, 9
+   with 0.2 per unit on 100 MVA at every unit: largest negative-sequence voltage at a median factor of 0.611 (quartiles 0.583 to 0.790); the load's bus first by voltage in 98 of 120 cases, by signed negative-sequence power in 120
+   with 0.2 per unit on the ratings {1: 350.0, 2: 150.0, 3: 50.0, 6: 50.0, 8: 50.0} MVA: largest negative-sequence voltage at a median factor of 0.696 (quartiles 0.684 to 0.761); the load's bus first by voltage in 96 of 120 cases, by signed negative-sequence power in 120
+   with the reactances built: largest negative-sequence voltage at a median factor of 0.597 (quartiles 0.536 to 0.674); the load's bus first by voltage in 94 of 120 cases, by signed negative-sequence power in 120
+   of the 0 cases the forecast with the built reactances puts behind by power, the solve of `machines` has the load's bus first in 0 and of `machines_impedance_loads` in 0
 

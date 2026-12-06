@@ -18,6 +18,16 @@ What is computed, and from what (``research/fault_families_20261204`` holds the 
     From the harmonic spectra: true-RMS minus fundamental voltage on every voltage channel, and the harmonic
     power the watt/var transducer reads in the flows, with harmonic branch currents from the operator's line
     table.
+
+Where a voltage is read.  The auxiliary data of a suite case hold a phasor and a spectrum at every node of the
+substation model, and every line end's currents name the node of its terminal (``Auxiliary``).  A bus of the
+operator's model as it stands is a section of a substation, and its voltage is the one read at that section's
+voltage meter, the node its SCADA voltage reading comes from (``Layout.meter_nodes``).  A line end's voltage is
+the one read at its own terminal node, whatever the breakers around it are reported to be.  So a bus that a
+breaker correction splits has the phasors and the spectra of both its sections, and nothing here asks which
+breaker status is true.  Data with one row per bus (a case without a substation model) are read as before: a
+bus is its own place, and a line end's voltage is its bus's.
+
 ``locate_hif(line, phase)``
     The two-terminal estimate of a shunt fault on that line and phase from the phasors and the operator's line
     table (position and resistance), and the effect of that fault on every channel: the prediction of the
@@ -33,8 +43,9 @@ refuses on the size of any quantity: a reduction is carried out whatever the pha
 refused only when its numerical routine returns no result (a transformer has no two-terminal estimate; the
 estimate has no positive resistance; the prediction's state fit does not converge).
 
-The two views are complete tables of fixed transforms of the auxiliary data (``phasor_view``, ``spectra_view``):
-no row is left out, nothing is flagged, and no printed quantity depends on the angle reference.
+The two views are complete tables of fixed transforms of the auxiliary data (``phasor_view``, ``spectra_view``),
+one row per bus of the operator's model as it stands: no row is left out, nothing is flagged, and no printed
+quantity depends on the angle reference.
 """
 from __future__ import annotations
 
@@ -166,8 +177,22 @@ class Auxiliary:
         self.current_rows = list(currents or [])
         self.spectra_rows = list(spectra or [])
         self.scans = None if scans is None else list(scans)
-        self._voltages: dict[int, list[complex]] | None = None
+        self._voltages: dict[Any, list[complex]] | None = None
         self._currents: dict[int, dict[str, Any]] | None = None
+        self._spectra: tuple[list[int], dict[Any, dict[int, complex]], dict[Any, float]] | None = None
+
+    @staticmethod
+    def _per_node(rows: Sequence[Any]) -> bool:
+        return bool(rows) and isinstance(rows[0], Mapping) and "node" in rows[0]
+
+    @property
+    def voltages_by_node(self) -> bool:
+        """Whether the phase voltages are read per node of the substation model (else one row per bus)."""
+        return self._per_node(self.voltage_rows)
+
+    @property
+    def spectra_by_node(self) -> bool:
+        return self._per_node(self.spectra_rows)
 
     @classmethod
     def from_metadata(cls, metadata: Mapping[str, Any] | None) -> "Auxiliary":
@@ -192,12 +217,72 @@ class Auxiliary:
         return self.has_phasors if source == SOURCE_PHASORS else self.has_spectra
 
     @property
-    def voltages(self) -> dict[int, list[complex]]:
+    def voltages(self) -> dict[Any, list[complex]]:
+        """The phase voltages by place: by node name, or by bus number where the rows are per bus."""
         if self._voltages is None:
             from three_phase_nlm.branch_current_analysis import voltage_rows_to_phasors
 
-            self._voltages = voltage_rows_to_phasors(self.voltage_rows)
+            if self.voltages_by_node:
+                parsed = voltage_rows_to_phasors([{**row, "bus": position + 1} for position, row in enumerate(self.voltage_rows)])
+                self._voltages = {str(row["node"]): parsed[position + 1]
+                                  for position, row in enumerate(self.voltage_rows) if position + 1 in parsed}
+            else:
+                self._voltages = voltage_rows_to_phasors(self.voltage_rows)
         return self._voltages
+
+    def terminal_place(self, row0: int, side: int) -> Any:
+        """Where the voltage of a line end is read (``side`` 0: from, 1: to): its terminal node, or its bus."""
+        if self.voltages_by_node or self.spectra_by_node:
+            for row in self.current_rows:
+                if isinstance(row, Mapping) and row.get("branch_row0") is not None and int(row["branch_row0"]) == int(row0):
+                    node = row.get("from_node" if side == 0 else "to_node")
+                    return None if node is None else str(node)
+            return None
+        item = self.currents.get(int(row0))
+        return None if item is None else int(item["from_bus" if side == 0 else "to_bus"])
+
+    def terminal_voltage(self, row0: int, side: int) -> list[complex] | None:
+        place = self.terminal_place(row0, side)
+        return None if place is None else self.voltages.get(place)
+
+    def terminal_rows(self, row0: int) -> list[dict[str, Any]] | None:
+        """Voltage rows of a line's two ends under the bus names its current row uses (for the two-terminal estimate)."""
+        if not self.voltages_by_node:
+            return self.voltage_rows
+        current = next((row for row in self.current_rows
+                        if isinstance(row, Mapping) and row.get("branch_row0") is not None and int(row["branch_row0"]) == int(row0)), None)
+        if current is None:
+            return None
+        by_node = {str(row["node"]): row for row in self.voltage_rows if isinstance(row, Mapping) and "node" in row}
+        ends = [(current.get("from_node"), current.get("from_bus")), (current.get("to_node"), current.get("to_bus"))]
+        if any(node is None or str(node) not in by_node for node, _name in ends):
+            return None
+        return [{**by_node[str(node)], "bus": name} for node, name in ends]
+
+    @property
+    def spectra(self) -> tuple[list[int], dict[Any, dict[int, complex]], dict[Any, float]]:
+        """The monitored orders, the harmonic voltages by place and order, and each place's sigma per component.
+
+        A row is one place and one order, or one place with a list over the orders.  A row that declares the RMS
+        of the complex error is divided by ``sqrt(2)``, as the harmonic estimation entry does.
+        """
+        if self._spectra is None:
+            values: dict[Any, dict[int, complex]] = {}
+            sigma: dict[Any, float] = {}
+            for row in self.spectra_rows:
+                place: Any = str(row["node"]) if "node" in row else int(row["bus"])
+                level = float(row.get("sigma", 1e-4))
+                if row.get("sigma_semantics", "per_component") == "complex_rms":
+                    level /= math.sqrt(2.0)
+                sigma[place] = level
+                if isinstance(row["h"], Sequence) and not isinstance(row["h"], (str, bytes)):
+                    for order, real, imaginary in zip(row["h"], row["V_real"], row["V_imag"]):
+                        values.setdefault(place, {})[int(order)] = complex(float(real), float(imaginary))
+                else:
+                    values.setdefault(place, {})[int(row["h"])] = complex(float(row["V_real"]), float(row["V_imag"]))
+            orders = sorted({order for item in values.values() for order in item})
+            self._spectra = (orders, values, sigma)
+        return self._spectra
 
     @property
     def currents(self) -> dict[int, dict[str, Any]]:
@@ -233,6 +318,31 @@ class Layout:
         self.row_of_bus = {number: row for row, number in enumerate(self.numbers)}
         self.residual_threshold = providers.normalized_residual_threshold
         self._internal: Mapping[str, Any] | None = None
+        #: The node each bus of the operator's model reads its voltage at: the voltage meter of the bus's section
+        #: (the layout a structural breaker correction stored, else the planning buses' meters).
+        self.meter_nodes = self._meter_nodes(state.get("metadata") if isinstance(state.get("metadata"), Mapping) else {})
+
+    @staticmethod
+    def _meter_nodes(metadata: Mapping[str, Any]) -> dict[int, str]:
+        layout = metadata.get("operator_layout")
+        sections = layout.get("sections") if isinstance(layout, Mapping) else None
+        raw: Mapping[Any, Any] = {}
+        if isinstance(sections, Mapping):
+            raw = {number: section.get("meter_node") for number, section in sections.items() if isinstance(section, Mapping)}
+        elif isinstance(metadata.get("operator_voltage_meter_nodes"), Mapping):
+            raw = metadata["operator_voltage_meter_nodes"]
+        out: dict[int, str] = {}
+        for number, node in raw.items():
+            try:
+                if node is not None:
+                    out[int(number)] = str(node)
+            except (TypeError, ValueError):
+                continue
+        return out
+
+    def bus_place(self, number: int, by_node: bool) -> Any:
+        """Where the voltage of a bus of the operator's model is read: its section's meter node, or the bus itself."""
+        return self.meter_nodes.get(int(number)) if by_node else int(number)
 
     @property
     def internal(self) -> Mapping[str, Any]:
@@ -268,28 +378,41 @@ class Layout:
 # ------------------------------------------------------------------ the terms
 
 
+def bus_voltages(layout: Layout, auxiliary: Auxiliary) -> dict[int, list[complex]]:
+    """The phase voltages read at each bus of the operator's model as it stands (a bus without a reading is left out)."""
+    out: dict[int, list[complex]] = {}
+    for number in layout.numbers:
+        place = layout.bus_place(number, auxiliary.voltages_by_node)
+        values = None if place is None else auxiliary.voltages.get(place)
+        if values is not None:
+            out[int(number)] = values
+    return out
+
+
 def phasor_reduction(layout: Layout, auxiliary: Auxiliary) -> np.ndarray:
     """What the phasors show is not positive sequence in each reading (module docstring)."""
-    from psse_env.providers.suspicion_gated import phase_voltage_offsets
     from three_phase_nlm.branch_current_analysis import sequence_components
 
     shift = np.zeros(layout.count)
-    shift[layout.index["Vm"]] = phase_voltage_offsets(auxiliary.voltage_rows, layout.bus)
-    sequences = {number: sequence_components(*values) for number, values in auxiliary.voltages.items()}
+    offsets = np.zeros(layout.nb)
+    for number, values in bus_voltages(layout, auxiliary).items():
+        # The SCADA voltage channel reads phase a; the balanced model predicts the positive-sequence magnitude.
+        _zero, positive, _negative = sequence_components(*values)
+        offsets[layout.row_of_bus[number]] = abs(values[0]) - abs(positive)
+    shift[layout.index["Vm"]] = offsets
     net = np.zeros(layout.nb, dtype=complex)
     for row0, item in auxiliary.currents.items():
         row0 = int(row0)
         if not 0 <= row0 < layout.nl:
             continue
         model_ends = layout.ends(row0)
-        for side, (bus_key, current_key, p_name, q_name) in enumerate(
-                (("from_bus", "i_from", "Pf", "Qf"), ("to_bus", "i_to", "Pt", "Qt"))):
-            # The voltage of a terminal is the one measured at the bus the phasor row names; the injection it
-            # adds to is that of the bus the operator's model connects the terminal to.
-            sequence = sequences.get(int(item[bus_key]))
-            if sequence is None:
+        for side, (current_key, p_name, q_name) in enumerate((("i_from", "Pf", "Qf"), ("i_to", "Pt", "Qt"))):
+            # The voltage of a terminal is the one measured at the terminal; the injection it adds to is that of
+            # the bus the operator's model connects the terminal to.
+            values = auxiliary.terminal_voltage(row0, side)
+            if values is None:
                 continue
-            v0, _v1, v2 = sequence
+            v0, _v1, v2 = sequence_components(*values)
             i0, _i1, i2 = sequence_components(*item[current_key])
             power = v2 * np.conj(i2) + v0 * np.conj(i0)
             shift[layout.index[p_name].start + row0] = power.real
@@ -305,25 +428,52 @@ def phasor_reduction(layout: Layout, auxiliary: Auxiliary) -> np.ndarray:
 def spectra_by_order(layout: Layout, auxiliary: Auxiliary) -> tuple[list[int], dict[int, np.ndarray], np.ndarray, np.ndarray]:
     """Measured harmonic voltages by order in the operator's bus order; which buses have them; their sigma.
 
-    The sigma is per component: a row that declares the RMS of the complex error is divided by ``sqrt(2)``, as
-    the harmonic estimation entry does.
+    The voltage of a bus is the one read at its section's voltage meter (module docstring); the sigma is per
+    component.
     """
-    rows = auxiliary.spectra_rows
-    orders = sorted({int(row["h"]) for row in rows})
+    orders, values, levels = auxiliary.spectra
     measured = {order: np.zeros(layout.nb, dtype=complex) for order in orders}
     have = np.zeros(layout.nb, dtype=bool)
     sigma = np.full(layout.nb, 1e-4)
-    for row in rows:
-        position = layout.row_of_bus.get(int(row["bus"]))
-        if position is None:
+    for position, number in enumerate(layout.numbers):
+        place = layout.bus_place(number, auxiliary.spectra_by_node)
+        item = None if place is None else values.get(place)
+        if item is None:
             continue
-        measured[int(row["h"])][position] = complex(float(row["V_real"]), float(row["V_imag"]))
+        for order in orders:
+            measured[order][position] = item.get(order, 0j)
         have[position] = True
-        value = float(row.get("sigma", 1e-4))
-        if row.get("sigma_semantics", "per_component") == "complex_rms":
-            value /= math.sqrt(2.0)
-        sigma[position] = value
+        sigma[position] = levels[place]
     return orders, measured, have, sigma
+
+
+def _terminal_spectra(layout: Layout, auxiliary: Auxiliary, measured: Mapping[int, np.ndarray], have: np.ndarray,
+                      ) -> tuple[dict[int, np.ndarray], np.ndarray]:
+    """Harmonic voltages at the two ends of every line, by order (rows ``2 k`` and ``2 k + 1``), and which lines have both.
+
+    Read at the terminal nodes where the spectra are per node, else at the buses the operator's model gives the line.
+    """
+    orders = sorted(measured)
+    at_ends = {order: np.zeros(2 * layout.nl, dtype=complex) for order in orders}
+    known = np.zeros(layout.nl, dtype=bool)
+    values = auxiliary.spectra[1] if auxiliary.spectra_by_node else {}
+    for row0 in range(layout.nl):
+        ends = []
+        for side, number in enumerate(layout.ends(row0)):
+            if auxiliary.spectra_by_node:
+                place = auxiliary.terminal_place(row0, side)
+                ends.append(values.get(place) if place is not None else None)
+            else:
+                position = layout.row_of_bus.get(number)
+                ends.append(None if position is None or not have[position]
+                            else {order: measured[order][position] for order in orders})
+        if any(item is None for item in ends):
+            continue
+        known[row0] = True
+        for side, item in enumerate(ends):
+            for order in orders:
+                at_ends[order][2 * row0 + side] = item.get(order, 0j)
+    return at_ends, known
 
 
 def spectra_reduction(layout: Layout, auxiliary: Auxiliary, z: np.ndarray) -> np.ndarray:
@@ -338,16 +488,20 @@ def spectra_reduction(layout: Layout, auxiliary: Auxiliary, z: np.ndarray) -> np
     vm = np.asarray(z, dtype=float)[layout.index["Vm"]]
     shift[layout.index["Vm"]] = vm - np.sqrt(np.maximum(vm ** 2 - total, 0.0))
     meter = LegacyAnalogWattVarTransducer()
+    at_ends, known = _terminal_spectra(layout, auxiliary, measured, have)
+    # Every line between two places of its own (rows 2 k and 2 k + 1), so that its harmonic current follows from
+    # the voltages at its two ends and the operator's line table.
+    ends = np.arange(1, 2 * layout.nl + 1, dtype=float).reshape(-1, 1)
+    lines = np.array(layout.branch[:, :13], dtype=float)
+    lines[:, 0], lines[:, 1] = ends[0::2, 0], ends[1::2, 0]
     for order in orders:
-        voltages = measured[order]
-        i_from, i_to = branch_terminal_currents_both(voltages, layout.branch[:, :13], order, bus=layout.bus)
+        voltages = at_ends[order]
+        i_from, i_to = branch_terminal_currents_both(voltages, lines, order, bus=ends)
         for row0 in range(layout.nl):
-            from_number, to_number = layout.ends(row0)
-            f, t = layout.row_of_bus.get(from_number), layout.row_of_bus.get(to_number)
-            if f is None or t is None or not (have[f] and have[t]) or not layout.in_service(row0):
+            if not known[row0] or not layout.in_service(row0):
                 continue  # a line with an end the spectra do not cover has no harmonic current to compute
-            for bus_row, current, p_name, q_name in ((f, i_from[row0], "Pf", "Qf"), (t, i_to[row0], "Pt", "Qt")):
-                p, q = meter.measure_PQ_pu({order: voltages[bus_row]}, {order: current})
+            for end, current, p_name, q_name in ((2 * row0, i_from[row0], "Pf", "Qf"), (2 * row0 + 1, i_to[row0], "Pt", "Qt")):
+                p, q = meter.measure_PQ_pu({order: voltages[end]}, {order: current})
                 shift[layout.index[p_name].start + row0] += p
                 shift[layout.index[q_name].start + row0] += q
     return shift
@@ -384,8 +538,10 @@ def hif_fit(layout: Layout, auxiliary: Auxiliary, line: int, phase: str) -> dict
     from three_phase_nlm.branch_current_analysis import line_parameters_from_case, two_terminal_hif_estimate
 
     row0 = int(line) - 1
-    estimate = two_terminal_hif_estimate(auxiliary.voltage_rows, auxiliary.current_rows, branch_row0=row0,
-                                         phase=str(phase).upper(), line_parameters=line_parameters_from_case(layout.ppc))
+    voltage_rows = auxiliary.terminal_rows(row0)      # the voltages at the line's own two ends
+    estimate = None if voltage_rows is None else two_terminal_hif_estimate(
+        voltage_rows, auxiliary.current_rows, branch_row0=row0, phase=str(phase).upper(),
+        line_parameters=line_parameters_from_case(layout.ppc))
     if estimate is None:
         return {"ok": False, "reason": "no two-terminal estimate on this line"}
     position, resistance = float(estimate["alpha_from_from_bus"]), float(estimate["r_hif_pu"])
@@ -507,18 +663,31 @@ def reduced_scans(providers: Any, state: Mapping[str, Any], auxiliary: Auxiliary
 
 
 def phasor_view(layout: Layout, auxiliary: Auxiliary) -> dict[str, Any]:
-    """Every bus and every line of the phasor set as fixed transforms (magnitudes and signed sequence power)."""
+    """Every bus and every line of the phasor set as fixed transforms (magnitudes and signed sequence power).
+
+    Where the voltages are read per node, a row is a bus of the operator's model as it stands: its voltage is the
+    one at its section's voltage meter, its lines are the ends that model connects to it, and a line's ``from``
+    and ``to`` are that model's.  Where they are read per bus, the rows are the data's own.
+    """
     from three_phase_nlm.branch_current_analysis import sequence_components
 
-    voltages, currents = auxiliary.voltages, auxiliary.currents
+    currents = auxiliary.currents
+    by_node = auxiliary.voltages_by_node
+    voltages = bus_voltages(layout, auxiliary) if by_node else auxiliary.voltages
+    order = [number for number in layout.numbers if number in voltages] if by_node else sorted(voltages)
+
+    def ends(row0: int, item: Mapping[str, Any]) -> tuple[int, int]:
+        if by_node and 0 <= int(row0) < layout.nl:
+            return layout.ends(int(row0))
+        return int(item["from_bus"]), int(item["to_bus"])
+
     leaving = {number: [0j, 0j, 0j] for number in voltages}
-    for item in currents.values():
-        for bus_key, current_key in (("from_bus", "i_from"), ("to_bus", "i_to")):
-            number = int(item[bus_key])
+    for row0, item in currents.items():
+        for number, current_key in zip(ends(row0, item), ("i_from", "i_to")):
             if number in leaving:
                 leaving[number] = [a + b for a, b in zip(leaving[number], item[current_key])]
     buses = []
-    for number in sorted(voltages):
+    for number in order:
         values = voltages[number]
         v0, v1, v2 = sequence_components(*values)
         i0, _i1, i2 = sequence_components(*leaving[number])
@@ -533,7 +702,8 @@ def phasor_view(layout: Layout, auxiliary: Auxiliary) -> dict[str, Any]:
         f0, f1, f2 = sequence_components(*item["i_from"])
         t0, t1, t2 = sequence_components(*item["i_to"])
         note = "xfmr" if 0 <= int(row0) < layout.nl and layout.is_transformer(int(row0)) else None
-        lines.append({"line": int(row0) + 1, "from": int(item["from_bus"]), "to": int(item["to_bus"]),
+        from_number, to_number = ends(row0, item)
+        lines.append({"line": int(row0) + 1, "from": from_number, "to": to_number,
                       "sa": abs(sums[0]), "sb": abs(sums[1]), "sc": abs(sums[2]), "s0": abs(s0), "s2": abs(s2),
                       "f0": abs(f0), "f1": abs(f1), "f2": abs(f2), "t0": abs(t0), "t1": abs(t1), "t2": abs(t2),
                       "note": note})
@@ -574,7 +744,7 @@ def spectra_columns(orders: Sequence[int]) -> tuple[str, ...]:
 __all__ = [
     "Auxiliary", "CURRENTS_KEY", "DisturbanceError", "Layout", "MODEL_KEY", "PHASES", "PHASOR_BUS_COLUMNS",
     "PHASOR_LINE_COLUMNS", "SCANS_KEY", "SOURCES", "SOURCE_PHASORS", "SOURCE_SPECTRA", "SPECTRA_KEY", "Terms",
-    "VOLTAGES_KEY", "compute_terms", "empty_model", "harmonic_injection", "has_hif", "has_reduction", "hif_effect",
+    "VOLTAGES_KEY", "bus_voltages", "compute_terms", "empty_model", "harmonic_injection", "has_hif", "has_reduction", "hif_effect",
     "hif_fit", "is_empty", "model_changes", "model_of", "phasor_reduction", "phasor_view", "reduced_scans",
     "reduced_state", "spectra_by_order", "spectra_columns", "spectra_reduction", "spectra_view", "with_harmonic_source",
     "with_hif", "with_reduction", "with_unbalance",

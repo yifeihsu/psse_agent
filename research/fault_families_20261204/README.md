@@ -25,19 +25,26 @@ repository's own numerical routines and write only to the scratch folder they ar
 
 Commands are in section 5 of the findings note. The study populations are drawn by seed and are not stored.
 
-## Suites of `minimal_env_v2` and their gates (2026-12-04 and 12-05)
+## Suites of `minimal_env_v2` and their gates (2026-12-04 to 12-06)
 
 These scripts are not part of the study: they build and verify the suites of the `v2` environment
 (`docs/fault_scalability_workplan_20261204.md`, section 9). The truth enters them as it does a truth-built
 sequence: offline, to admit a case and to count what the true diagnosis repairs.
 
+The suites were built twice. The first build (section 9.2 of the workplan) solved a fault or an unbalanced load
+in the checked-in three-phase model and stored one phasor and one spectrum row per bus. The second (section 9.3)
+solves them in a model with a reactance to the negative sequence at every unit and loads of constant impedance,
+and stores a row per node of the substation model, so that both views have a row for every bus of the
+operator's network model as it stands. `--three-phase-model checked_in` selects the first model again; the row
+form is the second's in either case.
+
 | File | What it does |
 |---|---|
 | `make_label_corpora.py` | Runs the repository's two corpus generators once per split (train, dev, test), each with the split's seed: the faults (100 to 1000 ohm on the seven 69 kV lines) and the unbalanced loads a suite draws. A suite uses only their labels |
-| `build_suite_v2.py` | Draws the 32 classes (the 14 compound classes of `v1`, 17 with a physical disturbance, one with nothing wrong) through the compound generator on each case's true network (`psse_env/providers/disturbance_cases.py`), runs the truth-built sequence of each case in the `v2` environment and applies the admission rule. Writes the suite, the cases not admitted, one gate record per drawn case and sampled prompts; with its options also what a wrong location does to the estimate, what every order of the true corrections ends in, and the check that a disturbance of no size leaves a case's undisturbed state as it is. `--split` names the seed and the label corpora. Shards are stored as they finish (`--resume`) |
-| `gates_v2.py` | The gate report of a built suite: admission and solvable share per class and by where a disturbance sits against the other error, the rank of the true object in each view, whether the estimate tells a right location from a wrong one, prompt size, the leak audit (a disturbance of no size, the view columns a disturbance does not touch compared across classes and by a classifier, one form), coverage, the order sweep, and what the splits share |
+| `build_suite_v2.py` | Draws the 32 classes (the 14 compound classes of `v1`, 17 with a physical disturbance, one with nothing wrong) through the compound generator on each case's true network (`psse_env/providers/disturbance_cases.py`), runs the truth-built sequence of each case in the `v2` environment and applies the admission rule to the estimate that sequence ends on. Writes the suite, the cases not admitted, one gate record per drawn case and sampled prompts; with its options also what a wrong location does to the estimate, what every order of the true corrections ends in, and the check that a disturbance of no size leaves a case's undisturbed state as it is. `--split` names the seed and the label corpora. Shards are stored as they finish (`--resume`) |
+| `gates_v2.py` | The gate report of a built suite: admission and solvable share per class and by where a disturbance sits against the other error, the rank of the true object in each view at the first state and after the case's other errors are corrected, whether every bus the true diagnosis names is a row of the table shown at that step, whether the estimate tells a right location from a wrong one, prompt size, the leak audit (a disturbance of no size, the view columns a disturbance does not touch compared across classes and by a classifier, one form), coverage, the order sweep, and what the splits share. It also reads a folder of the first build |
 | `count_tokens_v2.py` | Tokens of the sampled prompts through the chat template; needs an environment with the Gemma tokenizer and is run on the suite's folder before the gate report |
-| `generator_model_check.py` | A measurement, not a gate: where the negative-sequence current of an unbalanced load returns in the three-phase model (its generators hold per-phase power, its source at bus 1 is stiff), and what machine reactances at the five machine buses would change. Result in `results/generator_model_check.txt` |
+| `generator_model_check.py` | A measurement, not a gate: where the negative-sequence current of an unbalanced load returns in the checked-in model, in the model with machine reactances and in the built one (machine reactances and loads of constant impedance), where the load's bus stands in the columns a policy reads it from, and the first build's forecast beside it. Result in `results/generator_model_check.txt` |
 
 ```
 python -m research.fault_families_20261204.make_label_corpora

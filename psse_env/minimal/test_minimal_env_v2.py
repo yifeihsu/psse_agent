@@ -302,14 +302,19 @@ class ContractTests(unittest.TestCase):
 class ViewTests(unittest.TestCase):
     def test_the_phasor_table_is_whole_and_stays(self) -> None:
         env, results = _run("hif", [LOOK_PHASORS, REDUCE_PHASORS])
-        self.assertEqual(results[0], {"status": "ok", "view": "phasors"})
+        self.assertEqual(results[0], {"status": "ok", "view": "phasors", "version": 0})
         observation = env.observation()
         table = observation["views"]["phasors"]
+        self.assertEqual((table["version"], table["layout_version"]), (0, 0))
         self.assertEqual([row["bus"] for row in table["buses"]], list(range(1, 15)))
         self.assertEqual([row["line"] for row in table["lines"]], list(range(1, 21)))
+        # A reduction leaves the buses of the network model as they are: the table drawn on version 0 is version 1's.
+        self.assertEqual([entry["layout_version"] for entry in observation["versions"]], [0, 0])
         text = view.user_text(observation)
-        self.assertIn("== Phasors ==", text)
-        self.assertLess(text.index("== Phasors =="), text.index("== Version 1"))
+        header = "== Phasors (network model of version 0) =="
+        self.assertIn(header, text)
+        self.assertLess(text.index(header), text.index("== Version 1"))
+        self.assertIn("ok: table of the phasors, on the network model of version 0", text)
         fault = _fault()
         by_line = {row["line"]: row for row in table["lines"]}
         phase_column = "s" + fault["phase"]
@@ -713,13 +718,30 @@ class ForkPlanTests(unittest.TestCase):
         self.assertTrue(forks.is_recorded_reduction(shown, REDUCE_SPECTRA))
         self.assertFalse(forks.is_recorded_reduction(shown, REDUCE_PHASORS))
         self.assertFalse(forks.is_noop_inspect(shown, LOOK_PHASORS))
+        env.step(LOOK_PHASORS)
+        self.assertTrue(forks.is_noop_inspect(env.observation(), LOOK_PHASORS))
         self.assertEqual(env.step({"tool": "correct_topology", "arguments": {"line": 1, "status": "out"}})[1]["status"], "ok")
         changed = env.observation()
         self.assertEqual(changed["current_version"], 2)
         self.assertFalse(forks.is_noop_inspect(changed, LOOK_SPECTRA))        # another network model: the fits are others
         self.assertTrue(forks.is_noop_inspect(changed, {"tool": "inspect", "arguments": {"view": "spectra", "version": 1}}))
+        self.assertTrue(forks.is_noop_inspect(changed, LOOK_PHASORS))         # a line out of service: the buses are the same
         self.assertTrue(forks.is_recorded_reduction(changed, REDUCE_SPECTRA))    # the record goes on with the version
         self.assertNotEqual(forks.state_digest(first), forks.state_digest(shown))
+
+    def test_a_phasor_table_is_shown_for_the_buses_it_was_drawn_on(self) -> None:
+        """The check reads two fields of the observation: the buses the shown table has and those of the version named."""
+        look = {"tool": "inspect", "arguments": {"view": "phasors"}}
+        versions = [{"version": 0, "layout_version": 0}, {"version": 1, "layout_version": 0}, {"version": 2, "layout_version": 2}]
+        drawn_on_0 = {"contract": CONTRACT_V2, "current_version": 2, "versions": versions,
+                      "views": {"phasors": {"version": 1, "layout_version": 0, "buses": [], "lines": []}}}
+        self.assertFalse(forks.is_noop_inspect(drawn_on_0, look))             # version 2 has other buses: a look draws another table
+        self.assertTrue(forks.is_noop_inspect(drawn_on_0, {**look, "arguments": {"view": "phasors", "version": 1}}))
+        self.assertTrue(forks.is_noop_inspect(drawn_on_0, {**look, "arguments": {"view": "phasors", "version": 0}}))
+        drawn_on_2 = {**drawn_on_0, "views": {"phasors": {"version": 2, "layout_version": 2, "buses": [], "lines": []}}}
+        self.assertTrue(forks.is_noop_inspect(drawn_on_2, look))
+        self.assertFalse(forks.is_noop_inspect(drawn_on_2, {**look, "arguments": {"view": "phasors", "version": 0}}))
+        self.assertFalse(forks.is_noop_inspect({**drawn_on_0, "views": {}}, look))
 
 
 class PromptTests(unittest.TestCase):

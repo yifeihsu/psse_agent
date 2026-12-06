@@ -16,6 +16,24 @@ generators' own calls, so a tracked window replays exactly.  The source is regul
 makes: the checked-in source has a small internal impedance, which leaves its bus about 1e-5 per unit under the
 dispatch's voltage while a balanced solve holds it exactly, and that difference would name the generation path.
 
+Machines and loads (``machines``, ``load_voltages``; both off in a replay of a tracked window).  The checked-in
+model has a stiff source at bus 1 and four ``Generator`` elements that hold the same power in every phase, as its
+loads do.  Such an element is no path for negative-sequence current: it answers a negative-sequence voltage with
+a zero-sequence current and a zero-sequence voltage with a negative-sequence one, so the whole negative-sequence
+current of an unbalanced load or a fault returned at bus 1, across the network.  With ``machines`` every unit is
+what a synchronous machine is to the three sequences: its dispatched power and regulated voltage in the positive
+sequence, a reactance in the negative sequence (``MACHINE_X2_PU``), and no path in the zero sequence, which stays
+grounded at bus 1 as it was.  With ``load_voltages`` every load is a constant impedance in each phase that draws
+its nominal power at the voltage the dispatch gives its bus: a passive element, the same admittance to every
+sequence.  ``research/fault_families_20261204/generator_model_check.py`` measures both on solved cases.
+
+The solver's iteration (``careful``).  A unit holds its voltage by an iteration on its reactive power, in steps
+of a fixed share of what its bus seems to need (the solver's ``pvfactor``, 0.1 as shipped).  Where a breaker
+error leaves a unit's bus weakly tied to the network that step is too long and the solve does not converge.
+``careful`` halves the step (``CAREFUL_STEP``); the iteration then stops when a twice smaller move is under the
+tolerance, so the tolerance is halved with it (``CAREFUL_TOLERANCE``) and the solve ends as near its fixed point
+as a default one.  It changes how the solution is reached and nothing of the network.
+
 Nothing here is read by the environment or by a policy: it is the physics of the data.
 """
 from __future__ import annotations
@@ -32,6 +50,19 @@ MODEL_ZBASE_OHM = 0.01
 #: The source's bus is held within this many per unit of the dispatch's voltage.
 SOURCE_TOLERANCE_PU = 1e-9
 SOURCE_MAX_ROUNDS = 8
+#: Negative-sequence reactance of the unit at each machine bus, per unit on 100 MVA: 0.2 per unit on the unit's
+#: own rating, which is taken as its largest active output in the case file (332.4, 140, 100, 100 and 100 MW).
+MACHINE_RATING_MVA = {1: 332.4, 2: 140.0, 3: 100.0, 6: 100.0, 8: 100.0}
+MACHINE_X2_ON_RATING_PU = 0.2
+MACHINE_X2_PU = {bus: MACHINE_X2_ON_RATING_PU * 100.0 / rating for bus, rating in MACHINE_RATING_MVA.items()}
+#: What stands for no path in a machine's branch, per unit.  The branch is a reactor of this reactance in the
+#: positive and the zero sequence beside a capacitor bank of the same size, so the two cancel there exactly and
+#: only the negative sequence sees the machine.  The solver builds a sequence-defined reactor with a rotation
+#: constant of six digits, which adds about 2e-7 of this value to the negative-sequence impedance: 2e-5 per unit.
+MACHINE_OPEN_PU = 100.0
+#: The careful solve: the step of a unit's voltage regulation (the solver's default is 0.1) and the tolerance.
+CAREFUL_STEP = 0.05
+CAREFUL_TOLERANCE = 5e-9
 _A = cmath.exp(2j * math.pi / 3.0)
 
 
@@ -131,9 +162,75 @@ def _load_draw(names: Sequence[str]) -> np.ndarray:
     return drawn
 
 
+def _machine_branch(bus: int) -> tuple[str, str]:
+    return f"Reactor.M{int(bus)}", f"Capacitor.MC{int(bus)}"
+
+
+def _apply_machines(reactance: Mapping[int, float]) -> None:
+    """Make every unit of the active circuit a machine (module docstring); ``reactance`` is per unit on 100 MVA."""
+    import opendssdirect as dss  # type: ignore
+
+    for bus, x2 in sorted(reactance.items()):
+        bus, x2 = int(bus), float(x2)
+        if not x2 > 0.0:
+            raise ValueError(f"the machine at bus {bus} needs a positive negative-sequence reactance")
+        if bus == 1:
+            # The source stays as stiff as it was to the positive and the zero sequence.
+            dss.Vsources.Name("source")
+            r1, x1, r0, x0 = (float(dss.Properties.Value(name)) for name in ("R1", "X1", "R0", "X0"))
+            dss.Text.Command(f"Edit Vsource.source Z1=[{r1:.12g} {x1:.12g}] Z2=[0 {x2 * MODEL_ZBASE_OHM:.12g}] "
+                             f"Z0=[{r0:.12g} {x0:.12g}]")
+            continue
+        # A unit connected in delta holds its power between the phases: its line currents are positive sequence
+        # (a negative-sequence voltage adds a current that circulates in the delta, and it has no neutral).
+        dss.Text.Command(f"Edit Generator.B{bus} conn=delta")
+        reactor, capacitor = _machine_branch(bus)
+        branch = 1.0 / (1.0 / x2 + 1.0 / MACHINE_OPEN_PU)       # beside the capacitor bank this is x2
+        open_ohm = MACHINE_OPEN_PU * MODEL_ZBASE_OHM
+        dss.Text.Command(f"New {reactor} phases=3 Bus1=B{bus} Z1=[0 {open_ohm:.12g}] Z2=[0 {branch * MODEL_ZBASE_OHM:.12g}] "
+                         f"Z0=[0 {open_ohm:.12g}]")
+        dss.Text.Command(f"New {capacitor} phases=3 Bus1=B{bus} kV=1 kvar={100e3 / MACHINE_OPEN_PU:.12g}")
+
+
+def _apply_constant_impedance_loads(voltages: Mapping[int, float]) -> None:
+    """Make every load of the active circuit an impedance that draws its nominal power at its bus's voltage."""
+    import opendssdirect as dss  # type: ignore
+
+    for name in dss.Loads.AllNames() or []:
+        dss.Loads.Name(name)
+        if str(name).lower().startswith("hif_") or not bool(dss.CktElement.Enabled()):
+            continue
+        bus = str((dss.CktElement.BusNames() or [""])[0]).split(".")[0].lower()
+        number = int(bus[1:])
+        if number not in voltages:
+            raise ValueError(f"no voltage is given for the load at bus {number}")
+        base = float(voltages[number]) * (1.0 if int(dss.Loads.Phases()) == 3 else 1.0 / math.sqrt(3.0))
+        dss.Text.Command(f"Edit Load.{name} model=2 kV={base:.12g}")
+
+
+def _machine_branch_draw(names: Sequence[str], machines: Mapping[int, float]) -> np.ndarray:
+    """Complex power each bus's machine branches draw, per unit of 100 MVA (the exporter counts units, not these)."""
+    import opendssdirect as dss  # type: ignore
+    from IEEE_14_OpenDSS.export_measurement_series import element_pq_3ph_per_terminal
+
+    position = {str(name).lower(): index for index, name in enumerate(names)}
+    drawn = np.zeros(len(position), dtype=complex)
+    for bus in machines:
+        if int(bus) == 1:
+            continue
+        for element in _machine_branch(int(bus)):
+            dss.Circuit.SetActiveElement(element)
+            at = str((dss.CktElement.BusNames() or [""])[0]).split(".")[0].lower()
+            powers = element_pq_3ph_per_terminal()
+            megawatts, megavars = powers[0] if powers else (0.0, 0.0)
+            drawn[position[at]] += complex(megawatts, megavars) / 100.0
+    return drawn
+
+
 def solve(*, op_point: Mapping[str, Any], fault: Mapping[str, Any] | None = None, unbalance: Mapping[str, Any] | None = None,
           impedances: Sequence[Mapping[str, Any]] = (), section: Mapping[str, Any] | None = None,
-          regulate_source: bool = True, model_dir: Any = None) -> ThreePhaseState:
+          regulate_source: bool = True, model_dir: Any = None, machines: Mapping[int, float] | None = None,
+          load_voltages: Mapping[int, float] | None = None, careful: bool = False) -> ThreePhaseState:
     """Solve the three-phase network of one case.
 
     ``fault``: ``branch_row0``, ``phase``, ``position`` (from the from end, 0 to 1) and ``resistance_pu``.  With
@@ -144,6 +241,12 @@ def solve(*, op_point: Mapping[str, Any], fault: Mapping[str, Any] | None = None
     ``impedances``: per stale line ``branch_row0``, ``r`` and ``x`` in per unit (its true values).
     ``section``: what a breaker error cuts off from planning bus ``bus``: ``terminal_rows`` (branch rows whose
     end at that bus moves) and ``equipment`` (``gen@k``, ``load@k``, ``shunt@k``).
+    ``machines``: the negative-sequence reactance of the unit at each machine bus, per unit on 100 MVA
+    (``MACHINE_X2_PU``); without it the units are the checked-in model's.
+    ``load_voltages``: per load bus, the voltage (per unit) at which its load draws its nominal power as a
+    constant impedance; without it the loads hold their power in every phase.
+    ``careful``: the units regulate their voltage in shorter steps, to a tighter tolerance (module docstring):
+    for a network the default iteration does not converge on.
     """
     import opendssdirect as dss  # type: ignore
     from IEEE_14_OpenDSS.constants import BUS_ORDER
@@ -205,6 +308,10 @@ def solve(*, op_point: Mapping[str, Any], fault: Mapping[str, Any] | None = None
             imbalance._apply_operating_point_dispatch(op_point)
         else:
             apply_hif_operating_point(capture_operating_point_baseline(), op_point)
+        if load_voltages is not None:
+            _apply_constant_impedance_loads(load_voltages)
+        if machines:
+            _apply_machines(machines)
         if section:
             bus = int(section["bus"])
             for row0 in section.get("terminal_rows") or []:
@@ -233,10 +340,17 @@ def solve(*, op_point: Mapping[str, Any], fault: Mapping[str, Any] | None = None
                             dss.Text.Command(f"Edit Load.{name} Bus1={new_bus}{dot}{phases}")
                 elif kind == "gen":
                     dss.Text.Command(f"Edit Vsource.source Bus1={new_bus}" if bus == 1 else f"Edit Generator.B{bus} Bus1={new_bus}")
+                    if machines and bus != 1 and bus in machines:          # the machine's branch goes with its unit
+                        for element in _machine_branch(bus):
+                            dss.Text.Command(f"Edit {element} Bus1={new_bus}")
                 elif kind == "shunt":
                     dss.Text.Command(f"Edit Capacitor.B{bus} Bus1={new_bus}")
                 else:
                     raise ValueError(f"unknown equipment {item!r}")
+        if careful:
+            for name in dss.Generators.AllNames() or []:
+                dss.Text.Command(f"Edit Generator.{name} pvfactor={CAREFUL_STEP:.12g}")
+            dss.Text.Command(f"Set tolerance={CAREFUL_TOLERANCE:.12g}")
         dss.Vsources.Name("source")
         dss.Vsources.PU(float(state["pu"]))
         hpe._solve_or_raise()
@@ -263,14 +377,21 @@ def solve(*, op_point: Mapping[str, Any], fault: Mapping[str, Any] | None = None
     if z.shape != (3 * nb + 4 * nl,):
         raise RuntimeError("the exporter returned a vector of another length")
     blocks = [z[3 * nb + block * nl:3 * nb + (block + 1) * nl] for block in range(4)]
+    injection = z[nb:2 * nb] + 1j * z[2 * nb:3 * nb]
+    if machines:
+        injection = injection - _machine_branch_draw(names, machines)       # what a unit's meter reads of its machine
     return ThreePhaseState(
-        buses=names, vm=z[:nb].copy(), injection=z[nb:2 * nb] + 1j * z[2 * nb:3 * nb],
+        buses=names, vm=z[:nb].copy(), injection=injection,
         flow_from=blocks[0] + 1j * blocks[1], flow_to=blocks[2] + 1j * blocks[3], load=_load_draw(names),
         voltage_rows=extract_three_phase_voltage_measurements(buses=names),
         current_rows=extract_three_phase_branch_current_measurements(branch_element_overrides=overrides),
         source_pu=float(state["pu"]), source_rounds=int(state["rounds"]), section_bus=new_bus.lower() if new_bus else None,
         detail={"fault": dict(fault) if fault else None, "unbalance": dict(unbalance) if unbalance else None,
-                "impedances": [dict(item) for item in impedances], "section": dict(section) if section else None})
+                "impedances": [dict(item) for item in impedances], "section": dict(section) if section else None,
+                "machines": {int(bus): float(value) for bus, value in machines.items()} if machines else None,
+                "loads": "constant_impedance" if load_voltages is not None else "constant_power",
+                "careful": bool(careful)})
 
 
-__all__ = ["MODEL_ZBASE_OHM", "ThreePhaseState", "operating_point_of", "solve"]
+__all__ = ["CAREFUL_STEP", "CAREFUL_TOLERANCE", "MACHINE_OPEN_PU", "MACHINE_RATING_MVA", "MACHINE_X2_ON_RATING_PU",
+           "MACHINE_X2_PU", "MODEL_ZBASE_OHM", "ThreePhaseState", "operating_point_of", "solve"]

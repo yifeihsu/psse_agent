@@ -117,7 +117,8 @@ class MinimalDiagnosisEnv:
         self.contract = str(contract)
         self._v2 = self.contract == CONTRACT_V2
         #: ``v2``: the case's phasors and spectra, what each version's located faults fitted to, and the views
-        #: the model has asked for (they stay in the prompt: the data behind them do not change).
+        #: the model has asked for (they stay in the prompt: the data behind them do not change; a view is drawn
+        #: on a version's network model and says which).
         self._auxiliary: Any = None
         self._standing: dict[int, dict[str, Any]] = {}
         self._views: dict[str, dict[str, Any]] = {}
@@ -287,11 +288,22 @@ class MinimalDiagnosisEnv:
         case = store.version(version).case
         return next(index for index in store.lineage(version) if store.version(index).case == case)
 
-    def _inspect_auxiliary(self, view: str, version: int) -> dict[str, Any]:
-        """``v2``: the table of the phasors, or of the spectra on the network model of ``version``.
+    def _sections(self, version: int) -> Any:
+        """The sections of the substations that are the buses of ``version``'s network model (``None`` without them)."""
+        layout = self._require_store().version(version).metadata.get("operator_layout")
+        return layout.get("sections") if isinstance(layout, Mapping) else None
 
-        The phasor table does not depend on the model, so it is one table for the episode.  The spectra's
-        one-source fits do, so the table shown is the one last asked for, with the version whose model it used.
+    def _layout_version(self, version: int) -> int:
+        """The first version of ``version``'s lineage whose network model has its buses."""
+        sections = self._sections(version)
+        return next(index for index in self._require_store().lineage(version) if self._sections(index) == sections)
+
+    def _inspect_auxiliary(self, view: str, version: int) -> dict[str, Any]:
+        """``v2``: the table of the phasors or of the spectra on the network model of ``version``.
+
+        Either table has one row per bus of that model (a breaker correction that splits or merges a bus changes
+        them), and the spectra's one-source fits go through its lines.  The table shown is the one last asked
+        for, with the version whose model it used.
         """
         from psse_env.minimal.disturbances import DisturbanceError
 
@@ -301,16 +313,15 @@ class MinimalDiagnosisEnv:
         state = store.state(version)
         try:
             if view == VIEW_PHASORS:
-                self._views[VIEW_PHASORS] = self.kernel.phasor_view(state, self._auxiliary)
+                table = self.kernel.phasor_view(state, self._auxiliary)
+                self._views[VIEW_PHASORS] = {"version": version, "layout_version": self._layout_version(version), **table}
             else:
                 table = self.kernel.spectra_view(state, self._auxiliary)
-                self._views[VIEW_SPECTRA] = {"version": version, "model_version": self._model_version(version), **table}
+                self._views[VIEW_SPECTRA] = {"version": version, "model_version": self._model_version(version),
+                                             "layout_version": self._layout_version(version), **table}
         except (DisturbanceError, ValueError, ArithmeticError) as error:
             raise ActionError(ERROR_TOOL, f"view_failure: {error}") from error
-        result: dict[str, Any] = {"status": "ok", "view": view}
-        if view == VIEW_SPECTRA:
-            result["version"] = version
-        return result
+        return {"status": "ok", "view": view, "version": version}
 
     def _bus_numbers(self, state: Mapping[str, Any]) -> list[int]:
         return [int(round(float(value))) for value in _load_python_case(str(state["case"]))["bus"][:, 0]]
@@ -500,6 +511,7 @@ class MinimalDiagnosisEnv:
                 entry["estimate"].update({key: estimate[key] for key in ESTIMATE_TABLE_KEYS if key in estimate})
             if self._v2:
                 entry["model_version"] = self._model_version(index)
+                entry["layout_version"] = self._layout_version(index)
                 entry["disturbance_model"] = self._disturbance_entry(index)
             substation = self._substations.get(index)
             if substation is not None:
