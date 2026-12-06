@@ -1,10 +1,12 @@
 # Fault families and IEEE 118 in the minimal environment: architecture and experiment workplan (2026-12-04)
 
-**Status (2026-12-05): F1 and F2 on IEEE 14 are built and gated on this machine (approved 2026-12-04, with
-the recommendations on decisions 1 to 5 and no training before the F2 corpora). Section 9 holds the records:
-9.1 for F1, 9.2 for F2 with the three suites, their verification gates and two decisions that need a word
-before the suites are fixed for training. Nothing has been trained and no cluster action was taken.
-Sections 1 to 8 are the proposal as it was signed; changes made in the build are marked in place.** Branch
+**Status (2026-12-06): F1 and F2 on IEEE 14 are built and gated on this machine (approved 2026-12-04, with
+the recommendations on decisions 1 to 5 and no training before the F2 corpora). The two decisions F2 left were
+taken on 2026-12-05 ("Rebuild with both"), and the three suites are rebuilt with machine reactances, loads of
+constant impedance and auxiliary rows per section of the substation model. Section 9 holds the records: 9.1 for
+F1, 9.2 for F2's first build, 9.3 for the rebuild, its verification gates and what it found. The suites of 9.3
+are the ones for F3. Nothing has been trained and no cluster action was taken. Sections 1 to 8 are the proposal
+as it was signed; changes made in the build are marked in place.** Branch
 `claude/psse-agent-fault-scalability-4fcd65`, started at `b1c830b` (`claude/minimal-rl-c1-cell-20261129`).
 
 **Revision of 2026-12-04, after the first reading.** The direction given was: IEEE 14 and the new error types
@@ -855,7 +857,7 @@ three-phase solve does not converge 14; a breaker error would island equipment 1
 - *Prompt size.* Tokens of the whole rendered prompt over 288 sampled prompts per split, the three splits'
   medians and the largest of any split: 6,238 to 6,239 and 6,340 at the first state; 11,387 to 11,395 and
   11,595 with both views; 15,863 to 15,875 and 16,198 at the end of a true diagnosis with both views. The
-  cells allow 32,768.
+  cells allow 32,768. [That last stage left the breaker table out; section 9.3 has the stage with every view.]
 - *Leak audit.* Does a case say which class it is by anything but the physics of what it holds? Four checks,
   all passed in every split.
 
@@ -896,7 +898,7 @@ three-phase solve does not converge 14; a breaker error would island equipment 1
    76 of 96 cases (train; 18 of 24 and 21 of 24 in dev and test). In the other 20 the fault is the stronger one
    (146 against 274 ohm, medians): its negative-sequence field turns the load's own `p2` negative (19 of 20).
    In all 20 the signed `p0` column has the bus first. The table holds the answer, but not in the column that
-   carries it everywhere else.
+   carries it everywhere else. [On the rebuilt model `p0` fails as well in some cases: section 9.3, finding 1.]
 2. *A harmonic source beside a wrong model.* The spectra's fit goes through the operator's network. Beside a
    breaker error the source is first by `fit` in 59 of 74 cases at the first state and in 73 of 74 after the
    breaker is corrected (dev 16 and 20 of 20, test 19 and 22 of 22); beside a stale line in 90 of 96, and in 92
@@ -917,6 +919,7 @@ three-phase solve does not converge 14; a breaker error would island equipment 1
    still alarms. A breaker error that leaves a line hanging does not have this (285 of 286 admitted). In the
    score, either of the two buses a split bus has in the operator's model names the load or the source of that
    substation. **This is a conflict of the data form with the family, and its resolution needs a word** (below).
+   [Resolved by the rebuild: section 9.3, finding 4.]
 5. *The three-phase model* (trap 3; `generator_model_check.py` on 120 unbalanced loads of the dev labels, not
    filtered by admission). As a leak the trap is closed by the overlay. As physics it is not: every generator
    holds the same power in each phase, so the stiff source at bus 1 is the only sink of negative-sequence
@@ -926,7 +929,8 @@ three-phase solve does not converge 14; a breaker error would island equipment 1
    currents, the negative-sequence voltage is 0.61 to 0.70 of the model's, the signed `p2` of the load's bus
    falls to about 0.4 of the model's, and it is the largest of the network in 100 to 105 of the 120 loads. A
    fault does not depend on this (its current is set by its resistance, and it is read from `s0`); an
-   unbalanced load's footprint and its read do. **This also needs a word** (below).
+   unbalanced load's footprint and its read do. **This also needs a word** (below). [The count of 100 to 105
+   was wrong, an error of the check script: it is 120 of 120. Section 9.3, corrections.]
 6. *Smaller ones.* Beside a three-phase disturbance a harmonic source's change is added to it, which leaves
    out what each does to the other. Some breaker errors do not solve in the three-phase model (14 refused draws
    in train, in `cb_hif` and `cb_unbalance`). Beside a stale line an unbalanced load leaves the line unrecovered
@@ -937,7 +941,9 @@ three-phase solve does not converge 14; a breaker error would island equipment 1
    unbalanced bus or a harmonic source, where the estimate gives no sign of a wrong choice and only the view
    and the terminal score do. None of them is put into the environment or the demonstrations as a rule.
 
-**Two decisions before the suites are fixed for training.**
+**Two decisions before the suites are fixed for training.** [Taken on 2026-12-05: (b) and (b). Section 9.3 is
+the rebuild. Two statements under decision 2 did not hold: the label corpora were kept, and the count of 100 to
+105 was wrong.]
 
 1. *The split bus's second voltage reading.* (a) Keep the form, count these cases as not admitted and say so:
    about half of the bus splits beside a disturbance, 1.5% of the cases drawn. (b) Auxiliary rows per section:
@@ -958,3 +964,355 @@ far more than that. If they are to be reported as they are, (a) and (a) need not
 `rule_expert_to_minimal_v1`; section 3.5): it is a baseline row of the result tables, not a part of the
 suites or their gates. The demonstration rows of the train suite and the cell for F3 belong to F3 and wait for
 a word, as every cluster action does.
+
+### 9.3 F2 rebuilt: machine reactances, impedance loads, and rows per section (2026-12-06)
+
+The two decisions of section 9.2 were taken on 2026-12-05, in the user's words "Rebuild with both": (b) and
+(b). Built on this machine. No cluster action; the live worktree and the live cluster directory were not
+touched. Code at `50973f8`. Suites `output/fault_families_v2_20261206/{train,dev,test}` (not tracked), each with
+its `gates_report.md` and `gates_summary.json`; the three reports are copied to
+`research/fault_families_20261204/results/gates_v2_20261206_{train,dev,test}.md`. The first build's suites stay
+at `output/fault_families_v2_20261205` for comparison; they are not the ones to train on. No policy has been run
+on any of them.
+
+| Part | Where |
+|---|---|
+| Machine reactances, loads of constant impedance, the careful iteration of a solve | `psse_env/providers/three_phase_cases.py` |
+| Phasors and spectra stored per node of the substation model; the choice of the three-phase model | `psse_env/providers/disturbance_cases.py` |
+| Reductions and views by the buses of the operator's model as it stands | `psse_env/minimal/disturbances.py`, `env.py`, `observation.py`, `forks.py` |
+| A located load or source named by the bus that holds it; a second look after the buses change | `psse_env/minimal/truth.py` |
+| A located fault beside a bus without load or generator | `psse_env/providers/suspicion_gated.py`, `psse_env/minimal/disturbances.py` |
+| Builder, gate report, token count; the model measured beside the first build's forecast | `research/fault_families_20261204/{build_suite_v2,gates_v2,count_tokens_v2,generator_model_check}.py` |
+| Tests | `psse_env/providers/test_disturbance_cases.py` (44), `psse_env/minimal/test_minimal_env_v2.py` (37) |
+
+**The three-phase model (decision 2).**
+
+- *Units.* Each of the five units is to the three sequences what a synchronous machine is: its dispatched power
+  and regulated voltage in the positive sequence, a reactance in the negative sequence, no path in the zero
+  sequence. The reactance is 0.2 per unit on the unit's own rating, taken as its largest active output in the
+  case file (332.4, 140, 100, 100 and 100 MW), so 0.0602, 0.1429, 0.2, 0.2 and 0.2 per unit on 100 MVA at buses
+  1, 2, 3, 6 and 8. Both numbers are assumptions: the case file gives no machine data.
+- *Loads.* Every load is a constant impedance, wye-grounded, that draws its dispatched power at the voltage the
+  dispatch gives its bus: a passive element, the same admittance to every sequence. The first build's loads
+  held their power in every phase, as its units did.
+- *The zero sequence is not a faithful model, and was not one before.* Every line and transformer passes it as
+  it passes the positive sequence, every load is a path to ground, the four units at buses 2, 3, 6 and 8 are
+  not, and bus 1 is a solid ground. The columns `v0` and `p0` rest on that. A fault's own column does not:
+  `s0` is the fault's current, set by its resistance.
+- *Measured in the tests.* A unit takes negative-sequence current through its reactance (voltage over current
+  within 0.2% of the reactance at buses 1 and 8, and no zero-sequence current at bus 8); a load is one
+  admittance in every phase; a balanced solve of the new model agrees with the dispatch as the old one did
+  (voltage within 1.2e-7 per unit, injection within 2.0e-6) and with the old model's balanced solve within
+  7.9e-8; a fault of no size and a load with equal shares leave every reading as it was.
+- *The solver's iteration.* A unit holds its voltage by an iteration on its reactive power. With loads of
+  constant impedance that iteration does not converge where a breaker error leaves a unit's bus weakly tied (a
+  hanging line or transformer end at a unit's bus, some bus splits). Such a pair of solves is solved again with
+  half the step and half the tolerance (`careful`), the with and the without alike, and the case records it.
+  Measured on all 36 breaker errors at two load levels: every network the dispatch accepts then converges, and
+  a disturbance of no size changes at most 1.1e-9 per unit (limit 1e-8). The first build refused such draws
+  (`three_phase_solve_diverged`).
+- *Against the first model* (`generator_model_check.py`, `results/generator_model_check.txt`: the 120
+  unbalanced loads of the dev labels solved in each model, not filtered by admission). Of the load's
+  negative-sequence current (median shares, by magnitude), the first model sends 1.31 through bus 1, 0.09
+  through the unit buses 2, 3, 6 and 8 and 0.26 through all others: the other buses add to the load's current.
+  The built model sends 0.22 through bus 1, 0.77 through the four unit buses and 0.07 through the others. The
+  largest negative-sequence voltage of a case falls from 0.0091 to 0.0045 per unit (factor 0.54, quartiles 0.48
+  to 0.63; 0.61 with the units changed alone) and sits at the load's bus in 96 of 120 cases against 66. The
+  signed `p2` at the load's bus falls from 9.9e-5 to 3.8e-5 per unit. What a single-phase voltage reading sees
+  of the unbalance falls from 5.8 to 4.2 of its sigmas (median of the largest per case). By signed `p2` and by
+  signed `p0` the load's bus is first in 120 of 120 in each model.
+- *The first model stays.* `--three-phase-model checked_in` builds with it; the old rule expert's own windows
+  still compile it.
+
+**Rows per section (decision 1).**
+
+- *The case.* Every case of every class holds the phase voltages at each of the 65 nodes of the substation
+  model, the both-end phase currents of the 20 lines with the nodes they end on, and the harmonic voltages at
+  the 65 nodes, for its snapshot and for each of its eight scans, at one sigma. The first build held 14 rows,
+  one per planning bus.
+- *Reductions.* A bus of the operator's network model reads its voltage at the voltage meter of its section, and
+  a line end at its own terminal node. So the section a bus split cuts off has its own phasor and spectrum, and
+  the footprint a disturbance leaves on its SCADA reading can be reduced.
+- *Views.* The phasor and the spectra table have one row for every bus of the operator's model as it stands:
+  14 rows on the reported model, 15 after a breaker correction that splits a bus. A bus's `p2` and `p0` sum the
+  currents of the line ends that model connects to it, and a line's `from` and `to` are that model's. Each table
+  says the version whose model it was drawn on, in its heading and in the result of the look. A table is not
+  drawn again by itself: after a correction that changes the buses, the table in the prompt is the old one
+  until the policy looks again.
+- *Forks.* A repeated look at the phasors is a no-op only while the named version's model has the buses the
+  shown table was drawn on (`layout_version`, the first version of the lineage with the same sections); for
+  the spectra the model's lines count as well, as before.
+- *Truth pass.* A located load or source is named by the bus that holds it in the operator's model at that
+  step (after a split, possibly the new bus), and a view is looked at again before a reduction or a location
+  that reads it if a breaker correction has changed the buses since the table was drawn. With the breakers
+  corrected first, as the default order has them, that is still one look per view. The terminal score is
+  unchanged: either bus of a split substation names its load or source.
+- *What a policy sees of the true network.* Nothing more than before. The rows of nodes the operator's model
+  merges into one bus are not shown: a bus has one row, read at its meter. The case form is the same in every
+  class (gate 5d).
+
+**A located fault beside a bus without load or generator (found by the rebuild's own admission; fixed at
+`50973f8`).**
+
+- *What the first pass showed.* The test suite was first rebuilt at `110ee9d`. Of its 24 `cb_hif` draws, 7 hold
+  a bus split, and 2 of the 7 were not admitted. Neither was a draw at the edge: after the true diagnosis the
+  estimate stood at a chi-square of 165.6 against the admission limit of 131.1 with a largest residual of 4.43,
+  and at 112.5 with a largest residual of 4.29. Both hold a fault of 134 to 137 ohm on a line of substation 2
+  (2-4 and 2-5) with a breaker of that substation's ring open in truth (`CB_2R3_2R4`, `CB_2R4_2R5`), which
+  leaves the faulted line on a section with no load and no unit. The other 5 have the fault's line on no such
+  section, and all 5 were admitted.
+- *Cause.* A located fault's term is the split-line model's prediction minus the unfaulted model's at the same
+  voltages. That puts the fault's share at each end of its line on the end bus's injection: to the unfaulted
+  model, the power the fault draws through an end is a load at that bus. A bus without load or generator has no
+  injection reading. Its two injection rows are structural zeros, the estimator holds them as equalities, and
+  no term is laid on such a row. So the share at that end was dropped (6.4 MW in the first case), and the
+  readings minus the terms were no state of the operator's model. The readings were not at fault: every line
+  end's reading agrees with the three-phase power of its phasors within noise, at the split bus as elsewhere.
+- *Why it was not seen before.* The reported IEEE 14 model has one bus without load or generator, bus 7, and
+  no line a fault is drawn on ends there. Only a bus split makes another. The first build had 12 such cases (3
+  not admitted, 5 admitted with the fault's position misfitted, 4 repaired), and they were read as part of the
+  split bus's missing rows (finding 4 of section 9.2).
+- *The change.* For a fault with such an end, the unfaulted model takes the voltage of the empty bus (and of
+  empty buses joined to it) from its own zero-injection equations, with every other bus at its fitted voltage.
+  The share then appears where the network puts it: on the empty bus's other lines, as an injection at the
+  buses they lead to, and on the empty bus's voltage channel. The exact rows stay zero. It uses the operator's
+  admittances and the fit the location already made; no size is tested and nothing is selected or refused.
+- *Checked.* On a synthetic fault beside bus 7 the share that sat on bus 7 (0.0749 per unit) is at buses 4, 8
+  and 9 (0.0179, 0.0223 and 0.0347), and the unfaulted model fits the readings minus the effect to 1e-12 where
+  the dropped share left a normalized residual of 3.1. A generated case with `CB_2R3_2R4` open and a fault on
+  the line 2-4 ends on an estimate that does not alarm, and fails every assertion of its test with the change
+  switched off. The two cases above end at chi-square 105.9 and 97.3 with largest residuals 3.25 and 2.98.
+- *In the suites.* A fault's line ends on such a section in 7, 1 and 2 cases of train, dev and test (of the 36,
+  5 and 7 faults beside a bus split; the breakers are `CB_2R3_2R4`, `CB_2R4_2R5`, `CB_4_N1_N2` and
+  `CB_4_N2_B2`). All 10 are admitted and repaired, on final chi-squares of 0.55 to 0.81 of the limit and
+  largest residuals of 2.38 to 3.61.
+- *What it leaves alone.* A fault whose line has no empty end is computed as before, to the last bit (tested).
+  The routine is shared with the older pipeline, where the option is off.
+
+**What did not change.** The 32 classes, the splits and their seeds, the admission rule, the compound
+generator, the leak audit. The label corpora are the first build's: a label is a drawn place and size (a
+fault's line, phase, position and resistance; a load's bus and phase shares) and holds no solved window, so the
+three-phase model does not enter it. Section 9.2 said the rebuild would need new corpora; it did not.
+
+**Corrections to section 9.2.**
+
+1. *The forecast for `p2` was wrong.* Finding 5 and decision 2 said that with machine reactances the load's
+   bus would be first by signed `p2` in 100 to 105 of 120 loads. That count came from an error of the check
+   script: it compared a bus's value with its own value computed a second way, and a difference in the last
+   bit put the bus behind itself in 15 to 20 cases. With the comparison made on one array, the same what-if
+   has the load's bus first in 120 of 120, and so do the solves of all three models (below). The forecast for
+   the size of the footprint was right: it is smaller, and fewer unbalanced loads alarm.
+2. *The largest prompt was understated.* The 16,198 tokens "at the end of a true diagnosis with both views"
+   left the breaker table out: the replay that measured it held no look at the breakers. The fourth stage
+   below has every view.
+3. *The estimate a case is admitted on.* The first build's builder replayed the truth pass's planned order to
+   get that estimate. The planned order names a load by its planning bus and holds neither a second correction
+   nor a look. The rebuild takes the estimate from the truth pass's own actions as it made them.
+
+**Splits.** Seeds, corpora and the sizes asked are the first build's. The three builds ran side by side on this
+machine in 25 minutes (test), 55 (dev, with its wrong-location and order sweeps) and 60 (train); a train folder
+is 3.3 GB against 2.0 GB, for the rows per node. Of the 3,072 train cases 2,887 are the first build's draws
+(same id): all 96 of every class of `v1` and of every class without a fault or an unbalanced load, 73 to 96 of
+the others, and 50 and 55 of `cb_unbalance` and `cb_hif`. The test suite was built twice, before and after the
+change for the empty end: the same 768 ids, and identical cases but for the two that change concerns.
+
+| | train | dev | test |
+|---|---|---|---|
+| Seed | 20261205 | 20261206 | 20261207 |
+| Refused at the draw | 2,422 | 647 | 637 |
+| Drawn | 3,072 | 768 | 768 |
+| Not admitted | 8 | 1 | 6 |
+| Admitted | 3,064 | 767 | 762 |
+| Repaired by the true diagnosis (solvable) | 2,843 (92.8%) | 714 (93.1%) | 715 (93.8%) |
+| First build: not admitted; admitted; solvable | 69; 3,003; 2,769 | 14; 754; 703 | 18; 750; 701 |
+
+Refused at the draw, in train by reason (first build in brackets): the corrected model does not alarm with the
+disturbance 885 [714]; the corrected model is not clean 618 [570]; the reported model does not alarm 410 [341];
+no unused label fits the place asked for 394 [400]; the dispatch does not converge 97 [97]; a breaker error
+would island equipment 14 [14]; a healthy case alarms 4 [4]; the three-phase solve does not converge 0 [14].
+The rise is in the classes with an unbalanced load, whose footprint is smaller (finding 5): for 96 cases drawn,
+`unbalance` 165 refused [127], `meter_unbalance` 154 [109], `rx_unbalance` 174 [115], `cb_unbalance` 279 [156].
+
+The 15 cases not admitted: 10 at the edge (chi-square within 2% of the limit, or largest residual within 0.1 of
+4); 3 in classes of `v1` where two fits leave more (`rx2_adjacent` twice, `meter_rx2`); a fault on its own
+stale line (`rx_hif_same_line`, chi-square 1.08 of the limit); and a harmonic source beside a hanging line end
+(finding 6). Seven of the 15 are in classes of `v1` and are the first build's.
+
+**Gates.**
+
+- *`v1` identity.* At `50973f8`: 28 stored `v1` cases under hash seeds 0 and 1, identical in every digest
+  (prompts at every state, scripted and refused episodes with scores and rewards, truth-built sequences,
+  demonstration rows, the recovery, refusal and breakers-last paths, forks); 15 module files on that path differ
+  from the base. The generator: 28 `v1` roots, two per class, drawn by this tree and by the base are identical
+  byte for byte.
+- *Tests.* 192 pass: 37 and 44 in the two files above; 83 in `tests/test_harmonic_bus_numbering.py`,
+  `tests/test_hif_operating_point_regulation.py`, `test_minimal_env.py` and `test_forks.py`; 28 in the older
+  pipeline's tests that run the routine the empty-end change touches (`tests/test_hif_screen.py`,
+  `tests/test_hif_screen_offline_fields.py`, `tests/test_suspicion_gated_contract.py`,
+  `psse_env/oracle/test_hypothesis_ledger.py`, `psse_env/oracle/test_voltage_meter_spectra_first.py`).
+- *Admission and solvable share, by kind of class* (admitted of drawn; solvable of admitted).
+
+  | Kind of class | Classes | train | dev | test |
+  |---|---|---|---|---|
+  | Errors of `v1` only | 14 | 1,341 of 1,344; 1,161 (86.6%) | 336 of 336; 295 (87.8%) | 332 of 336; 299 (90.1%) |
+  | One disturbance alone | 3 | 288 of 288; 288 | 72 of 72; 72 | 72 of 72; 72 |
+  | A disturbance beside a meter error | 3 | 287 of 288; 287 | 72 of 72; 72 | 71 of 72; 71 |
+  | A disturbance beside a stale line | 5 | 477 of 480; 436 (91.4%) | 120 of 120; 108 (90.0%) | 119 of 120; 105 (88.2%) |
+  | A disturbance beside a breaker error | 3 | 287 of 288; 287 | 71 of 72; 71 | 72 of 72; 72 |
+  | Two disturbances | 3 | 288 of 288; 288 | 72 of 72; 72 | 72 of 72; 72 |
+  | Nothing wrong | 1 | 96 of 96; 96 | 24 of 24; 24 | 24 of 24; 24 |
+
+  The classes of `v1` have the first build's counts, class by class. Beside a breaker error the first build
+  admitted 240, 60 and 61 and repaired 236, 60 and 59; beside a stale line it admitted 463, 118 and 118 and
+  repaired 413, 108 and 104.
+
+  The new classes one by one (train; drawn, not admitted, solvable of admitted; the first build's in brackets
+  where they differ): `hif`, `unbalance`, `harmonic` 96, 0, 96 of 96 each; `meter_hif` 96, 1, 95 of 95 [0, 96 of
+  96]; `meter_unbalance`, `meter_harmonic` 96, 0, 96 of 96; `rx_hif_same_line` 96, 1, 87 of 95 [16, 73 of 80];
+  `rx_hif_shared_bus` 96, 0, 95 of 96; `rx_hif_distant` 96, 2, 82 of 94 [1, 81 of 95]; `rx_unbalance` 96, 0, 85
+  of 96 [77 of 96]; `rx_harmonic` 96, 0, 87 of 96; `cb_hif` 96, 0, 96 of 96 [6, 86 of 90]; `cb_unbalance` 96, 0,
+  96 of 96 [20, 76 of 76]; `cb_harmonic` 96, 1, 95 of 95 [22, 74 of 74]; `hif_unbalance`, `hif_harmonic` 96, 0,
+  96 of 96; `unbalance_harmonic` 96, 0, 96 of 96 [1, 95 of 95]; `no_error` 96, 0, 96 of 96.
+
+  In `rx_hif_same_line` the change is the admission estimate and not the physics (correction 3): the first
+  build's 16 cases not admitted are in the rebuild under the same ids, their truth pass fits the line a second
+  time after the fault is located, the replay of the planned order left that out, and 15 of the 16 are admitted
+  now.
+
+  Of the 221 admitted train cases the true diagnosis does not repair, 213 keep a line the fit does not recover
+  (181 one line, 28 two, 4 a line and a meter; as in `v1`: `control_rx` alone is 84 of 96) and 8 a fault whose
+  fitted position is off by more than 0.15, each on its own stale line. The first build had 11 of these, 4 of
+  them at the bus of a breaker error; those are gone with the rows per section and the change for the empty
+  end. Dev: 53, of which 51 a line and 2 a fault on its stale line; test: 47, all a line. The true path takes
+  as many actions as before (medians: 5 for
+  one disturbance, 6 beside another error, 6 for a fault with an unbalanced load, 8 for either with a harmonic
+  source, 2 for `no_error`). About 5% of the repaired cases end on an estimate that fails the environment's test
+  at 0.05 (143 of 2,843; 42 of 714; 33 of 715).
+- *The true object in each view* (first state of every admitted case with the disturbance; ties count against).
+
+  | True object first in its column | train | dev | test |
+  |---|---|---|---|
+  | Faulted line by `s0` | 764 of 764 | 191 of 191 | 191 of 191 |
+  | Faulted phase | 764 of 764 | 191 of 191 | 191 of 191 |
+  | Unbalanced bus by signed `p2` | 555 of 576 (96.4%) | 137 of 144 (95.1%) | 139 of 143 (97.2%) |
+  | Unbalanced bus by signed `p0` | 558 of 576 (96.9%) | 139 of 144 (96.5%) | 137 of 143 (95.8%) |
+  | Unbalanced bus by `v2` | 548 of 576 (95.1%) | 136 of 144 (94.4%) | 136 of 143 (95.1%) |
+  | Harmonic source by `fit` | 549 of 575 (95.5%) | 138 of 144 (95.8%) | 137 of 144 (95.1%) |
+  | Harmonic source by `total` | 104 of 575 (18.1%) | 24 of 144 | 24 of 144 |
+
+  Every miss of the unbalanced bus by `p2` or `p0` is in `hif_unbalance` (finding 1); the misses of the
+  harmonic source are beside a breaker error or a stale line (finding 2). By `v2` the first build had the bus
+  first in 439 of 555 (79.1%), 103 of 138 and 103 of 137.
+- *The views after a correction.* A breaker correction that splits a bus gives both tables a row more: 103, 23
+  and 19 cases, and the load or the source then sits on a bus of another number than its planning bus in 7, 1
+  and 0 of them. The true diagnosis names a bus 1,151, 288 and 287 times, each time a row of the table shown at
+  that step. No case looks at a view a second time: the default order corrects the breakers first.
+- *Does the estimate judge the location* (dev, the three classes with one disturbance alone, every other line
+  and phase or bus named instead). Fault: 0 of 193 wrong locations also clear the estimate; the true location
+  with its reduction clears 22 of 24, without the reduction 20 (13 in the first build). Unbalanced load and
+  harmonic source: the reduction alone clears 23 of 24, and 299 of 312 wrong buses clear as well (95.8%) in
+  each, as before. For these two only the view and the terminal score tell the bus.
+- *Prompt size.* Tokens of the whole rendered prompt over 384 sampled prompts per split, the three splits'
+  medians and the largest of any split: 6,270 to 6,275 and 6,374 at the first state; 11,445 to 11,458 and 11,628
+  with both views; 15,910 to 15,929 and 16,430 at the end of a true diagnosis with both views; 18,631 to 18,645
+  and 21,421 at the end of a true diagnosis with the phasors, the spectra and the breaker table of two versions
+  in the prompt. The cells allow 32,768.
+- *Leak audit.* The four checks of section 9.2, all passed in every split.
+
+  | | train | dev | test |
+  |---|---|---|---|
+  | a. A disturbance of no size: cases, largest change (per unit) | 512, 1.1e-9 | 768, 1.1e-9 | 768, 1.1e-9 |
+  | b. Quiet columns of the phasor view: largest z among 19 classes, p | 2.73, 0.69 | 3.11, 0.25 | 2.26, 0.99 |
+  | b. Quiet columns of the spectra view: largest z among 26 classes, p | 3.06, 0.12 | 2.52, 0.47 | 2.08, 0.87 |
+  | c. Classifier on the phasor columns: AUC; with shuffled labels | 0.512; 0.501 +- 0.015 | 0.503; 0.509 +- 0.043 | 0.486; 0.500 +- 0.038 |
+  | c. Classifier on the spectra columns: AUC; with shuffled labels | 0.493; 0.501 +- 0.012 | 0.484; 0.487 +- 0.026 | 0.485; 0.498 +- 0.031 |
+  | d. Distinct forms (field sets and formats) | 1 | 1 | 1 |
+
+  (a) The three-phase part is left out only for the classes with two breaker errors (48 of 512, 72 of 768, 72
+  of 768); no case's own network fails to solve in it (one did in the first build's train sample). (b) Of the
+  268 comparisons one per split at most is beyond 3 standard deviations (1, 1, 0) and none beyond 4. (d) The
+  form is one although the rows are per node: every case of every class has the same 65 and 20 rows.
+- *Coverage.* Every one of the 7 lines, 11 load buses and 10 source buses has admitted cases in every split.
+  The fewest in train: line 7 with 87 of 764 faults; bus 5 with 13 of 576 unbalanced loads (buses 2, 5, 11 and
+  12 are the rare ones: 18, 13, 19 and 25; bus 2 holds a unit and had 26); bus 9 with 48 of 575 sources. The
+  fewest in dev and test: 22 and 19 faults on line 3, 3 and 5 loads at bus 11, 10 and 4 sources at bus 10. In
+  train stale lines sit on 15 lines and breaker errors on 34 breakers (24 with a hanging end in 917 cases, 10
+  with a bus split in 425). The load level of no class differs from the others' beyond 3 standard deviations
+  in any split.
+- *Splits.* No scenario id, label, corpus or seed is shared between two splits. Train uses 515 distinct fault
+  labels in 768 uses and 449 load labels in 576 uses (a label is used at most once per class).
+
+**What was found.**
+
+1. *Two disturbances in one case.* In `hif_unbalance` the signed `p2` column puts the unbalanced bus first in
+   75 of 96 cases (train; 17 of 24 and 20 of 24 in dev and test) and the signed `p0` column in 78 (19 and 18).
+   Where `p2` fails, the fault is the stronger one (129 against 194 ohm, medians, in train) and the load's own
+   `p2` is negative (21 of 21); where `p0` fails, the load's own `p0` is negative (17 of 18). One of the two
+   columns has the bus first in 96 of 96, 24 of 24 and 22 of 24. In two test cases neither has: the bus is 14th
+   and 9th of 14 by `p2`, 9th and 11th by `p0`, 3rd and 2nd by `v2` (faults of 128 and 190 ohm). The first
+   build's statement that `p0` has the bus wherever `p2` fails was true of its model and is not true of this
+   one. All 144 cases of the class are repaired by the true diagnosis, which takes the bus from the truth;
+   whether a policy can read it from the table in those two is not known.
+2. *A harmonic source beside a wrong model.* As before. Beside a breaker error the source is first by `fit` in
+   75 of 95 cases at the first state and in 94 of 95 after the breaker is corrected (dev 19 and 24 of 24, test
+   20 and 24 of 24); beside a stale line in 90 of 96, and in 92 after the line is fitted (dev 23 and 24, test
+   21 and 23 of 24), and a line fit asked for before the reduction is refused in 28 of these 96 cases (8 and 7
+   of 24). New: the phasor table is drawn on the model's sections as well, so after a breaker correction that
+   splits a bus both tables are out of date, and the bus to name can be one the old table does not have (5 of
+   the 25 such train cases of `cb_unbalance`, 2 of the 42 of `cb_harmonic`).
+3. *Orders* (dev, every order of the true corrections, up to 24 per case). In the 12 classes with a disturbance
+   and no stale line every order ends repaired (2,298 of 2,298). The order decides in 54 of 647 cases, all with
+   a stale line: 44 in classes of `v1`, 9 in `rx_hif_same_line`, 1 in `rx_unbalance`. With a fault on the stale
+   line itself the fit must come before the fault's location: in the 9 cases of that class where the order
+   decides, 27 of 27 orders with the fit first solve and 0 of 27 with the location first. The truth pass's
+   first order (breakers, reductions, locations, lines, meters) has the location first, fails in all 9, and its
+   search finds another; 30 of the 87 solvable train cases of the class are solved that way (9 of 22 in dev, 7
+   of 24 in test). Which order the demonstrations show there is still a choice for F3.
+4. *A bus split beside a disturbance: resolved.* All 145 such cases drawn in the three splits are admitted and
+   repaired (103, 23 and 19). In the first build 70 of 146 were not admitted. Ten of the 145 have the fault's
+   line on a section without load or unit (the change above). A breaker error that leaves a line hanging: 285
+   of 287 admitted (285 of 286 before).
+5. *Fewer unbalanced loads alarm.* With the units taking the negative sequence, an unbalanced load alone alarms
+   the reported model at a chi-square of 1.23, 1.36 and 1.18 times the threshold (medians of the admitted cases
+   of `unbalance`; 1.71, 1.96 and 1.55 in the first build), and for the 96, 24 and 24 cases of that class 161,
+   41 and 47 draws were refused for not alarming (125, 23 and 24). The loads admitted are not more unequal than
+   before (largest minus smallest phase share 0.41, 0.41 and 0.39; 0.39, 0.42 and 0.39). In the view the load's
+   bus is first by `p2` in every case without a fault (480 of 480, 120 of 120, 119 of 119), and by `v2` in 95%
+   where it was 75 to 79%. A fault alone is as it was (1.41, 1.34 and 1.32 against 1.40, 1.38 and 1.32).
+6. *A line left hanging is not in the operator's model.* After the correction of a breaker error that leaves a
+   line hanging at one end the operator's model has the line out of service, as in `v1`. The true network keeps
+   it energised from the other end. Its charging is then a reading no state of the model explains (about 5
+   MVAr on the lines 1-2, 1-5 and 2-3, 5 sigmas), and the generator refuses the draw unless noise hides it: the
+   34 admitted cases of the three splits with one of these lines hanging read 2.5 to 4.0 sigmas at the live
+   end, every one of the same sign. That is `v1`'s and unchanged. What the families add: a harmonic source
+   drives harmonic current into such a line (the open end of line 1-5 stands at three times the harmonic
+   voltage of bus 5 at the 11th harmonic), the reduction goes through the operator's model, where the line is
+   out, and that part stays in the reading. One train case is not admitted for it (`cb_harmonic`,
+   `CB_1_B1_N1`, a residual of 4.78 at the live end of line 1-5); no admitted case with a harmonic source has
+   one of these three lines hanging. The faithful form is the line in service with a bus at its open end. That
+   is a change of `v1`'s network model, and it was not made.
+7. *Smaller ones.* Beside a three-phase disturbance a harmonic source's change is added to it, which leaves out
+   what each does to the other. No draw is refused any more because the three-phase solve does not converge
+   (14, 4 and 5 before): 15, 7 and 1 cases were solved with the careful iteration, all beside a breaker error at
+   substation 6 or 1 (`CB_6_T65_B1` 13, `CB_6_B1_B2` 9, `CB_1_N4_B2` 1). Beside a stale line an unbalanced load
+   leaves the line unrecovered as often as the line alone in train and more often in test (85 of 96, 21 of 24
+   and 17 of 24 solvable against 84 of 96, 23 of 24 and 23 of 23 for `control_rx`).
+8. *For the RL side.* The four decisions of section 9.2 stand as decisions of a policy, two of them changed.
+   Which column names an unbalanced bus beside a fault is now `p2` or `p0`, and neither always (finding 1). And
+   a look at a view is good for the model it was drawn on: after a breaker correction that splits a bus, the
+   table in the prompt is the old one (finding 2). The truth pass looks again in that case, but with its default
+   order it never has to, so the demonstrations hold no second look unless F3 chooses an order that makes one.
+   The other two are as they were: the fit before the location on a faulted stale line (finding 3), and naming
+   an unbalanced bus or a harmonic source, where 299 of 312 wrong buses clear the estimate as well. None of
+   them is put into the environment or the demonstrations as a rule.
+
+**Where the suites stand.** Both decisions are built, and the suites of this section are the ones for F3:
+3,064, 767 and 762 cases, of which the true diagnosis repairs 2,843, 714 and 715. Results on them are read as
+solved of the solvable cases, with the count of the whole suite beside it. F3 (the demonstration rows of the
+train suite, the cell, training) and every cluster action wait for a word.
+
+**Not built.** The rule expert's translation to `v2` (`psse_env/minimal/expert.py` is still
+`rule_expert_to_minimal_v1`; section 3.5): a baseline row of the result tables, not a part of the suites or
+their gates. Its rules for a fault and an unbalanced load were set on the first three-phase model, so on these
+suites they need a check before that row is read. The hanging line as a line in service (finding 6). A faithful
+zero sequence.
