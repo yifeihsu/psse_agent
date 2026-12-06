@@ -436,6 +436,72 @@ class TermTests(unittest.TestCase):
         self.assertLess(both["chi_square"], both["chi_square_threshold"])
         self.assertLess(abs(both["chi_square"] - raw["chi_square"]), 0.1 * raw["chi_square_threshold"])
 
+    def test_a_fault_beside_a_bus_without_load_or_generator_leaves_a_state_of_the_unfaulted_model(self) -> None:
+        """The fault's share at an end of its line is an injection of the unfaulted model at that end bus.  A bus
+        without load or generator has none: its two injection rows are exact zeros, and no term may sit on them."""
+        from mcp_server.matpower_server import _load_python_case
+        from psse_env.providers.hif_screen import GS, _fit, _h_full, _normalized_residuals, _Operator, _Problem, _ybus_dense
+        from psse_env.providers.suspicion_gated import PMU_HIF_FIT_METHOD, balanced_hif_prediction
+        from tools.lagrangian_port import _copy_result_to_internal
+
+        internal = _copy_result_to_internal(_load_python_case("case14"))
+        operator = _Operator(internal["baseMVA"], internal["bus"], internal["branch"])
+        nb, nl = operator.nb, operator.nl
+        empty = 6                                                         # bus 7: no load and no generator
+        exact = [nb + empty, 2 * nb + empty]
+        sigma = np.r_[np.full(nb, 1e-3), np.full(2 * nb + 4 * nl, 1e-2)]
+        sigma[exact] = 0.0
+        va0 = np.deg2rad(operator.bus[:, 8] - operator.bus[operator.ref, 8])
+        vm0 = operator.bus[:, 7]
+        beside, away, position, resistance = 14, 3, 0.4, 3.0              # the lines 7-9 and 2-4
+        self.assertEqual(sorted(int(bus) for bus in operator.branch[beside, :2]), [empty, 8])
+
+        def receipt(row0: int) -> dict:
+            return {"method": PMU_HIF_FIT_METHOD, "success": True, "candidate_branch_row0": row0, "uncertainty": {},
+                    "estimated": {"alpha_from_from_bus": position, "r_hif_pu": resistance, "phase": "A"}}
+
+        def effect(readings: np.ndarray, row0: int, empty_ends: bool) -> np.ndarray:
+            return np.asarray(balanced_hif_prediction(
+                operator.base_mva, operator.bus, operator.branch, readings.tolist(), sigma.tolist(), exact, receipt(row0),
+                empty_ends=empty_ends)["measurement_effect"], dtype=float)
+
+        # Readings of the faulted network without noise: a state of the split-line model on the operator's channels.
+        unfaulted = _h_full(*_ybus_dense(operator.base_mva, operator.bus, operator.branch), va0, vm0)
+        unfaulted[exact] = 0.0
+        split = operator.split_model(beside, position)
+        split.params = []
+        split.bus[nb, GS] = operator.base_mva / (3.0 * resistance)
+        state = _fit(split, _Problem(unfaulted, sigma, tuple(exact), nb, operator.ref), [], va0, vm0)
+        self.assertTrue(state["success"])
+        readings = _h_full(*_ybus_dense(split.base_mva, split.bus, split.branch), state["va"], state["vm"])[split.sel]
+        self.assertLess(float(np.max(np.abs(readings[exact]))), 1e-8)
+        readings[exact] = 0.0
+
+        before, now = effect(readings, beside, False), effect(readings, beside, True)
+        self.assertGreater(abs(before[nb + empty]), 0.02)                 # the share was an injection at the empty bus
+        self.assertLess(float(np.max(np.abs(now[exact]))), 1e-9)
+        self.assertGreater(abs(now[empty]), 1e-5)                         # the empty bus's voltage channel
+        for neighbour in (3, 7):                                          # buses 4 and 8, which bus 7 connects to
+            self.assertGreater(abs(now[nb + neighbour]), 1e-3)
+            self.assertEqual(before[nb + neighbour], 0.0)
+        # The share is moved, not lost: what left the empty bus is at the three buses it connects to.
+        moved = sum(now[nb + bus] - before[nb + bus] for bus in (3, 7, 8))
+        self.assertAlmostEqual(moved, before[nb + empty], delta=1e-3)
+
+        def misfit(term: np.ndarray) -> float:
+            """The largest normalized residual of the unfaulted model on the readings minus ``term`` (exact rows kept)."""
+            reduced = readings - term
+            reduced[exact] = 0.0
+            problem = _Problem(reduced, sigma, tuple(exact), nb, operator.ref)
+            fitted = _fit(operator.base_model(), problem, [], va0, vm0)
+            self.assertTrue(fitted["success"])
+            return float(np.max(_normalized_residuals(operator.base_model(), problem, fitted)))
+
+        self.assertLess(misfit(now), 1e-4)
+        self.assertGreater(misfit(before), 1.0)                           # the masked share left a contradiction
+        # A fault whose line ends on no empty bus is computed as it was, to the last bit.
+        self.assertTrue(np.array_equal(effect(unfaulted, away, False), effect(unfaulted, away, True)))
+
 
 class CorrectionsBesideADisturbanceTests(unittest.TestCase):
     def test_the_meter_repair_reads_the_reduced_readings_and_writes_the_reading_back(self) -> None:

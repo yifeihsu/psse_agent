@@ -28,7 +28,12 @@ windows would carry.
   voltage channels by its negative- and zero-sequence effect, which no
   balanced model carries; the acquired phasors measure that offset
   (``phase_voltage_offsets``) and it is removed before the balanced fit and
-  restored in the prediction.
+  restored in the prediction.  The effect puts the fault's share at each end
+  of its line on that end bus's injection.  A bus without load or generator
+  has no injection to put it on (its two injection rows are exact zeros);
+  with ``empty_ends`` the unfaulted model is evaluated with the voltage of
+  such a bus set by its own zero-injection equations, so the share appears at
+  the buses it connects to and the exact rows stay zero.
 """
 from __future__ import annotations
 
@@ -39,7 +44,10 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 from psse_env.providers.hif_screen import (
+    BR_STATUS,
+    F_BUS,
     GS,
+    T_BUS,
     _fit,
     _h_full,
     _normalized_residuals,
@@ -215,6 +223,31 @@ def phase_voltage_offsets(voltage_rows: Any, bus: np.ndarray) -> np.ndarray:
     return offsets
 
 
+def _empty_end_buses(operator: _Operator, exact: Sequence[int], row0: int) -> list[int]:
+    """The buses declared empty that an end of branch ``row0`` is, or is joined to through other such buses.
+
+    A bus is declared empty when both of its injection rows are exact: no load and no generator, so the
+    operator vector has no injection there for a fault's share to sit on.
+    """
+    nb = operator.nb
+    declared = {int(index) for index in exact}
+    empty = {bus for bus in range(nb) if nb + bus in declared and 2 * nb + bus in declared}
+    joined: dict[int, set[int]] = {bus: set() for bus in empty}
+    for row in operator.branch:
+        first, second = int(row[F_BUS]), int(row[T_BUS])
+        if row[BR_STATUS] > 0 and first in empty and second in empty:
+            joined[first].add(second)
+            joined[second].add(first)
+    found: set[int] = set()
+    queue = [bus for bus in (int(operator.branch[row0, F_BUS]), int(operator.branch[row0, T_BUS])) if bus in empty]
+    while queue:
+        bus = queue.pop()
+        if bus not in found:
+            found.add(bus)
+            queue.extend(joined[bus] - found)
+    return sorted(found)
+
+
 def balanced_hif_prediction(
     base_mva: float,
     bus: np.ndarray,
@@ -229,6 +262,7 @@ def balanced_hif_prediction(
     max_set_aside_fraction: float = 0.10,
     va0: Sequence[float] | None = None,
     vm0: Sequence[float] | None = None,
+    empty_ends: bool = False,
 ) -> dict[str, Any]:
     """HIF-present prediction of every operator channel from an accepted PMU fit.
 
@@ -236,6 +270,13 @@ def balanced_hif_prediction(
     use: ``predicted_hif_measurements``, ``measurement_effect`` (prediction
     minus the unfaulted model at the same bus voltages) and the envelope
     ``prediction_lower``/``prediction_upper`` over the estimate's range.
+
+    ``empty_ends``: where an end of the faulted line is a bus declared empty
+    (both injection rows in ``exact_indices``), the unfaulted model takes the
+    voltage of that bus, and of the empty buses joined to it, from its own
+    zero-injection equations and every other bus at its fitted voltage.  The
+    effect is then zero on those exact rows, and the readings minus the effect
+    are a state of the unfaulted model.  Without an empty end nothing changes.
     """
     operator = _Operator(base_mva, bus, branch)
     shift = np.zeros(operator.nz)
@@ -267,6 +308,7 @@ def balanced_hif_prediction(
         return split
 
     center = model(alpha, resistance)
+    empty = _empty_end_buses(operator, problem.exact, row0) if empty_ends else []
     budget = max(1, int(max_set_aside_fraction * z_vector.size))
     set_aside: list[int] = []
     state = None
@@ -284,10 +326,16 @@ def balanced_hif_prediction(
         full = _h_full(*_ybus_dense(split.base_mva, split.bus, split.branch), fitted["va"], fitted["vm"])
         present = np.where(split.sel < 0, 0.0, full[np.where(split.sel < 0, 0, split.sel)]) + shift
         unfaulted_model = operator.base_model()
-        unfaulted = _h_full(
-            *_ybus_dense(unfaulted_model.base_mva, unfaulted_model.bus, unfaulted_model.branch),
-            fitted["va"][: operator.nb], fitted["vm"][: operator.nb],
-        )
+        network = _ybus_dense(unfaulted_model.base_mva, unfaulted_model.bus, unfaulted_model.branch)
+        va, vm = fitted["va"][: operator.nb], fitted["vm"][: operator.nb]
+        if empty:
+            # No current enters the network at an empty bus: Y[e, e] V[e] = -Y[e, others] V[others].
+            ybus = network[0]
+            others = [bus for bus in range(operator.nb) if bus not in empty]
+            voltage = np.asarray(vm, dtype=float) * np.exp(1j * np.asarray(va, dtype=float))
+            voltage[empty] = np.linalg.solve(ybus[np.ix_(empty, empty)], -ybus[np.ix_(empty, others)] @ voltage[others])
+            va, vm = np.angle(voltage), np.abs(voltage)
+        unfaulted = _h_full(*network, va, vm)
         return present, present - unfaulted
 
     predicted, effect = predict(center, state)

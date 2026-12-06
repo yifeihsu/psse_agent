@@ -32,6 +32,10 @@ bus is its own place, and a line end's voltage is its bus's.
     The two-terminal estimate of a shunt fault on that line and phase from the phasors and the operator's line
     table (position and resistance), and the effect of that fault on every channel: the prediction of the
     split-line model minus the unfaulted model, fitted on the readings already reduced by the other terms.
+    The fault's share at an end of its line is an injection the unfaulted model has at that end bus.  A bus
+    without load or generator has none to give (its injection is a structural zero, and a bus split can leave a
+    line end on such a bus): there the unfaulted model takes that bus's voltage from its own zero-injection
+    equations, so the share appears at the buses it connects to, on its lines and on its voltage channel.
 ``locate_unbalance(bus)``
     A record.  It changes no number.
 ``locate_harmonic_source(bus)``
@@ -566,7 +570,7 @@ def hif_effect(layout: Layout, auxiliary: Auxiliary, line: int, phase: str, redu
         prediction = balanced_hif_prediction(
             internal["baseMVA"], internal["bus"], internal["branch"], np.asarray(reduced, dtype=float).tolist(),
             layout.sigma.tolist(), layout.exact, receipt, voltage_offsets=None,
-            normalized_residual_threshold=float(layout.residual_threshold or 4.0))
+            normalized_residual_threshold=float(layout.residual_threshold or 4.0), empty_ends=True)
     except (ValueError, np.linalg.LinAlgError, FloatingPointError, IndexError) as exc:
         return None, {"ok": False, "reason": f"the fault's effect could not be computed ({exc})"}
     return np.asarray(prediction["measurement_effect"], dtype=float), fit

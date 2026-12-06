@@ -959,6 +959,58 @@ class SplitBusTests(unittest.TestCase):
         self.assertLess(places[0], tools.index("correct_topology"))
         self.assertEqual(tools[places[1] + 1], "locate_unbalance")
 
+    def test_a_fault_on_a_line_of_a_section_without_load_or_generator_is_cleared(self) -> None:
+        """With ``CB_2R3_2R4`` open the lines 2-4 and 2-5 hang on a section of bus 2 that has no load and no unit.
+
+        Its injection is a structural zero, so the located fault's share at that end of its line cannot be an
+        injection there: it appears at the buses the section connects to, and the estimate stops alarming.
+        """
+        from trace_protocol import chi2_threshold
+        from psse_env.minimal import truth
+        from psse_env.minimal.disturbances import Auxiliary, Layout, compute_terms, model_of, phasor_reduction
+        from research.compound_errors.build_suite import envelope_of
+
+        faulted = 3                                                        # the line 2-4
+        cases = _loaded_cases(83, self.folder)
+        generator = cases.generator
+        generator._compound_breakers = [entry for entry in generator._compound_breaker_catalogue()
+                                        if entry["cb_name"] == "CB_2R3_2R4"]
+        self.assertEqual([entry["effect"] for entry in generator._compound_breakers], ["bus_split"])
+        on_the_line = [item for item in cases.labels["hif"] if int(item["label"]["branch_row0"]) == faulted]
+        cases.labels["hif"] = sorted(on_the_line, key=lambda item: float(item["label"]["r_hif_pu"]))[:6]    # the strongest
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            rows = cases.cases(suite_classes()["cb_hif"], 1, first_index=5000, attempts_per_case=6)
+        self.assertEqual(len(rows), 1, cases.skipped)
+        envelope = envelope_of(rows[0])
+        built = truth.build_success(envelope, self._env())
+        self.assertTrue(built["solved"], built["score"]["physical"])
+        env = self._env()
+        env.reset(envelope)
+        for step in built["steps"][:-1]:
+            self.assertEqual(env.step(copy.deepcopy(step["action"]))[1]["status"], "ok", step["action"])
+        state = env.final_state()
+        layout = Layout(self.kernel.providers, state)
+        auxiliary = Auxiliary.from_metadata(envelope["execution"]["metadata"])
+        end = layout.ends(faulted)[0]
+        self.assertEqual(end, NB + 1)                                      # the corrected model has the line on the new bus
+        row = layout.row_of_bus[end]
+        injections = [layout.index[name].start + row for name in ("Pinj", "Qinj")]
+        self.assertTrue(set(injections) <= set(layout.exact))
+        terms = compute_terms(layout, auxiliary, model_of(state["metadata"]), state["measurements"])
+        self.assertTrue(terms.hif[0]["ok"])
+        effect = terms.total - layout.masked(phasor_reduction(layout, auxiliary))
+        self.assertEqual([float(effect[index]) for index in injections], [0.0, 0.0])
+        # The share of that end is on the section's other line and on the bus at its far end (2-5, bus 5) instead.
+        self.assertGreater(abs(effect[layout.index["Pf"].start + 4]), 0.01)
+        self.assertGreater(abs(effect[layout.index["Pinj"].start + layout.row_of_bus[5]]), 0.01)
+        self.assertNotEqual(float(effect[layout.index["Vm"].start + row]), 0.0)
+        estimate = env.estimate()
+        self.assertTrue(estimate["converged"])
+        limit = chi2_threshold(max(1, int(estimate["chi_square_dof"])), float(generator.chi2_alpha))
+        self.assertLess(float(estimate["chi_square"]), float(limit))
+        self.assertLess(float(estimate["max_residual"]), float(generator.normalized_residual_threshold))
+
 
 if __name__ == "__main__":
     unittest.main()
