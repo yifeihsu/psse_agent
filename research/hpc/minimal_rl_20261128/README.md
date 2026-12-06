@@ -51,7 +51,7 @@ the 2,093 training cases (the supervised model 1,591, stage B's adapter 1,747, t
 309, the run's pool. Its two folders were read against the conditions written down before it closed, and all of them
 hold. The run `c2-from-control 3` was then SUBMITTED at 00:21 UTC on the user's standing word:
 `mrc-c2_from_control`, jobs 25774145 to 25774147, 25774149 and 25774150, three iterations with an evaluation after
-each. The smoke is left out on the user's word** (sections 10 and 13).
+each; its first link is running since 00:25 UTC. The smoke is left out on the user's word** (sections 10 and 13).
 
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
@@ -416,7 +416,7 @@ which waits for the four. All four parts started at 21:50 UTC, 44 to 47 seconds 
 time; their logs name the control's adapter and the source ee7c325. A watch is set on the pass and on the jobs; the
 watch on the evaluations after 1, 9 and 17 optimizer steps follows the run's submission (section 10).
 
-**2026-12-06, 00:12 to 00:25 UTC: the training pass of the control's adapter has closed cleanly, its two folders are
+**2026-12-06, 00:12 to 00:30 UTC: the training pass of the control's adapter has closed cleanly, its two folders are
 verified, and the run `c2-from-control 3` is submitted on the user's standing word.** The four parts ended between
 00:12 and 00:16 UTC after 2 h 22 min to 2 h 26 min each, with no preemption, and the closing job wrote both
 summaries by 00:18:44 UTC: 9.6 card-hours in all. The control's adapter after 113 steps repairs 1,784 of the 2,093
@@ -429,8 +429,10 @@ every job of the pass completed with no traceback; the pass names the control's 
 one file for each of the 2,093 cases; the adopted evaluation is the control's own 300 episodes, 218 solved, the same
 in every episode; and nothing under the control's folder is newer than its own last evaluation of 17:26 UTC. The run
 went out at 00:20:59 UTC: `mrc-c2_from_control`, jobs 25774145, 25774146, 25774147, 25774149 and 25774150, each link
-after the one before. At 00:24 UTC the first link waits for a card. The watch is set on the run's first evaluation,
-after one optimizer step, and on the jobs (section 10).
+after the one before. The first link started at 00:25:34 UTC on gr104, an RTX PRO 6000 Blackwell card, 4 min 36 s
+after it was queued: the driver's check before the run found no problem, the control's 218 of 300 were adopted as
+the baseline, and the first rollout began at 00:28 UTC. The watch is set on the run's first evaluation, after one
+optimizer step, and on the jobs (section 10).
 
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
@@ -4574,6 +4576,15 @@ another prompt").
   iteration.
 - **After the submission** (read 00:24 UTC): the first link waits for a card, with no log yet and the run's folder
   not made yet; the other four wait for the link before them. No other job of the user is in the queue.
+- **The start** (read 00:29 UTC). The first link, 25774145, started at 00:25:34 UTC on gr104, an RTX PRO 6000
+  Blackwell card (97,887 MiB), 4 min 36 s after it was queued. Its log opens with the source
+  ee7c325ba104ffedf0ce9afeaa7d547baeb5f1b8, the target of 3 iterations and a prompt limit of 32,768 tokens. The
+  driver's check before the run reads `ok` with no problem listed: the control's adapter as the start and as the KL
+  reference, 16 actions, bf16, tables of version 2, 2,093 cases with a truth-built sequence of which the starting
+  adapter leaves 309 unrepaired, 32 cases drawn for the first iteration, 256 episodes an iteration and 300
+  development cases. The baseline was adopted from `out/eval_dev300_control_best` in 10 seconds (218 solved of 300,
+  273 declared resolved, 27 declared unresolved, 18 episodes with a damaged healthy object), and the first rollout
+  began at 00:28:09 UTC. No traceback; the other four links wait for the one before them.
 - **The watch** (read-only, one read every five minutes through the SSH master): set at 00:22 UTC on the run's first
   evaluation (`iteration_000`, after one optimizer step) and at 00:23 UTC again on the status of every job. The
   evaluation's line gives the solved cases of the 247 with those gained and lost against the control's 218, the
