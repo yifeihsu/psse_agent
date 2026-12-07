@@ -1,13 +1,15 @@
 # Fault families and IEEE 118 in the minimal environment: architecture and experiment workplan (2026-12-04)
 
-**Status (2026-12-06): F1 and F2 on IEEE 14 are built and gated on this machine (approved 2026-12-04, with
-the recommendations on decisions 1 to 5 and no training before the F2 corpora). The two decisions F2 left were
-taken on 2026-12-05 ("Rebuild with both"), and the three suites are rebuilt with machine reactances, loads of
-constant impedance and auxiliary rows per section of the substation model. Section 9 holds the records: 9.1 for
-F1, 9.2 for F2's first build, 9.3 for the rebuild, its verification gates and what it found. The suites of 9.3
-are the ones for F3. Nothing has been trained and no cluster action was taken. Sections 1 to 8 are the proposal
-as it was signed; changes made in the build are marked in place.** Branch
-`claude/psse-agent-fault-scalability-4fcd65`, started at `b1c830b` (`claude/minimal-rl-c1-cell-20261129`).
+**Status (2026-12-07): F1 and F2 on IEEE 14 are built and gated on this machine (approved 2026-12-04, with the
+recommendations on decisions 1 to 5 and no training before the F2 corpora). The two decisions F2 left were taken on
+2026-12-05 ("Rebuild with both"), and the three suites are rebuilt with machine reactances, loads of constant
+impedance and auxiliary rows per section of the substation model. Section 9 holds the records: 9.1 for F1, 9.2 for
+F2's first build, 9.3 for the rebuild, its verification gates and what it found, 9.4 for the preparation of F3's
+supervised pass ("Yes, prepare F3", in answer to the report of 9.3): the demonstration rows of the train suite and
+the cell, checked on this machine. The suites of 9.3 are the ones for F3. Nothing has been trained, nothing is
+deployed, and no cluster action was taken. Sections 1 to 8 are the proposal as it was signed; changes made in the
+build are marked in place.** Branch `claude/psse-agent-fault-scalability-4fcd65`, started at `b1c830b`
+(`claude/minimal-rl-c1-cell-20261129`).
 
 **Revision of 2026-12-04, after the first reading.** The direction given was: IEEE 14 and the new error types
 first, IEEE 118 after. So (a) the order of work is turned round (sections 5 to 7); (b) the open problems of the
@@ -22,7 +24,7 @@ touched.
 
 Sections: 1 constraints, 2 audit, 3 design for the fault families on IEEE 14, 4 design for IEEE 118 (deferred),
 5 experiments, 6 phases and cost, 7 decisions that need a word, 8 what RL is expected to learn and the risks,
-9 build record.
+9 build record (9.4: the supervised pass of F3, prepared).
 
 ## 1. What is asked, and what binds it
 
@@ -1316,3 +1318,76 @@ train suite, the cell, training) and every cluster action wait for a word.
 their gates. Its rules for a fault and an unbalanced load were set on the first three-phase model, so on these
 suites they need a check before that row is read. The hanging line as a line in service (finding 6). A faithful
 zero sequence.
+
+### 9.4 F3, the supervised pass: rows and cell prepared (2026-12-07)
+
+Asked for in answer to the report of 9.3 ("Yes, prepare F3": the demonstration rows of the train suite and the
+training cell, on this machine, every cluster action held). The cell is `research/hpc/minimal_v2_sft_20261207`; its
+README has the tables. **Nothing is deployed or submitted, and no call to the cluster was made.**
+
+**Code.**
+
+| What | Where |
+|---|---|
+| Suite folders read by the builder, the evaluation and the row gate; the contract as an option of each; rows of either contract accepted by the trainer entry | `research/minimal_env/{suites,build_demonstrations,evaluate,train_sft,row_gate}.py` (`a1b1c16`) |
+| A defect of the environment found by the build, fixed with a test | `psse_env/minimal/disturbances.py`, `reduced_scans` (`3ee24e4`) |
+| The cell: stages, submission, status, deploy, rows manifest, the two references, 25 tests | `research/hpc/minimal_v2_sft_20261207/` |
+
+**The defect.** The first build of the rows stopped at case 288 of 3,064. A breaker correction that splits or
+merges a bus changes the layout of the readings (122 to 125 channels in the case found); the stored repeated
+scans keep the layout they were read in; with a reduction or a location in effect a line fit then raised
+`ValueError` inside `env.step` and did not answer. Without a term in effect the same call was already the refusal
+`tool_failure` ("parameter scan 0 must contain 125 finite values"). The scans of another layout are now left as
+they are, so the fit refuses in the same words in both states. A model can make that call, and an exception in a
+step ends an evaluation shard, so the fix is for the cluster and not only for the build. After it, 1,536 episodes
+of random calls of all ten tools on 384 development cases (20,008 steps, 6,278 refused) raised nothing; the same
+probe on the code before the fix raised in 7 of 160 episodes, all in classes with a breaker error (`cb_harmonic`
+4, `cb2_split` 2, `cb_unbalance` 1; a random episode can hold a reduction in any class).
+
+**The rows** (`output/minimal_v2_f3_20261207/`, built at `3ee24e4` with nothing uncommitted).
+
+- 3,064 cases, 5,659 sequences, 24,288 rows. The success paths repair 2,843 cases: the suite's truth pass, case
+  by case and action count by action count, in all 3,064. The first order repairs 2,784, another order 59; 221
+  are repaired by none. 2,595 recovery paths, 2,559 of them ending repaired. No healthy object damaged, no look
+  skipped, no view looked at twice.
+- Selection with the first pass's settings: 2,872 training cases (88 to 90 a class) and 192 held out; 22,518
+  training rows (14,400 of success paths, 8,118 of recovery paths, 2,402 of them `undo`) and 256 validation rows.
+- The trainer's row gate on every row, on this machine, with a sibling Gemma 4 model's tokenizer and chat
+  template: all rows render with their ten tools and tokenize, every call reads back, nothing is cut. Tokens a
+  row: median 13,031, 95% 16,964, longest 19,088 (limit 32,768; the first pass's longest was 15,237). 277.8
+  million tokens in the training view against about 145 million in the first pass.
+- No prompt holds a case's id, a truth field's name or a path; all rows share one system prompt and one tool
+  list; the first prompt has one layout in the 32 classes. The wrong call of a recovery path is never a target.
+
+**What the rows show** (the choices are listed in the cell's README, each the user's to change): the truth pass
+as it is. One look at each view a case's own disturbances need and on no other case; the truth pass's order;
+one wrong correction of the first contract's kinds per recovery path and none of a location; no refusal paths,
+no second looks, no rule of any kind for looking, reducing or ordering.
+
+**Dry runs of the cell's steps.** The smoke cuts, the training stage's row count (5,630 optimizer steps), the row
+gate on the smoke rows (the smoke meets the longest row), the rows manifest, and the evaluation call with the
+stage's arguments and a policy that replays the true sequences, in two shards and then the summary: 29 of the 29
+solvable smoke cases solved, read back by the status script. Not run, because they need the cluster: the deploy
+script, the stages under Slurm, a forward pass.
+
+**Cost (my arithmetic from the first pass's measured rates).** The pass: about 80 to 105 card-hours, against 45
+to 90 in section 6, because a row is a quarter longer and there are half as many rows again. Without the
+recovery paths: 14,400 rows, about 48 to 63 card-hours, and no `undo` among the targets. The two evaluations:
+10 to 15 process-hours for the 767 development cases and about 3 for the old 300.
+
+**Open before a submission.**
+
+1. *The word for the cluster*: deploy, smoke, then the pass and its evaluations.
+2. *Where the pass starts*: the base model at 1e-4 (the cell's default and the choice made for the first pass) or
+   the first supervised pass's adapter at 3e-5. An RL adapter as the start needs a copy out of the RL cell's
+   directory, which needs its own word (decision 10).
+3. *With or without the recovery paths* (the cost above). I recommend with: the first pass was trained that way.
+4. *The gate on the old cases.* They hold no phasors and no spectra, so a look, a reduction or a location is a
+   refused call there, which no row shows; and this pass has 1,257 training cases of the 14 old classes where the
+   first pass had 2,398. The supervised adapter may read below the first pass's 198 of 247 on them; the gate (not
+   worse than 215) is the phase's, with the fork RL. The 336 development cases of the old classes inside the new
+   suite (295 solvable) are the comparison without the difference in what a case holds.
+
+**Not built.** The fork RL arm of F3: `research/minimal_env/rl_train.py` builds its environment in the first
+contract and has no option for the second; its cell, the supervised adapter's pass over the train suite, and
+decisions 9 and 10 remain. The rule expert's translation (section 9.3).
