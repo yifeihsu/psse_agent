@@ -493,7 +493,7 @@ reached and ended by themselves within 33 s each, so nothing was cancelled, and 
 queue. Both watches had ended with the session at about 23:58 UTC on 12-06 and were set again at 00:12 UTC on the
 user's word ("Restore the watcher."); the evaluation was read on the job watch's report (section 10).
 
-**2026-12-07, 03:03 to 03:30 UTC: the fork run is continued to six iterations on the user's word.** The report of
+**2026-12-07, 03:03 to 03:18 UTC: the fork run is continued to six iterations on the user's word.** The report of
 the third evaluation closed with the question "Shall I submit `c2-from-control 6` to continue this run for three
 more iterations (evaluations after 25, 33 and 41 steps)?", and the user answered "Yes, submit it". The command went
 out at 03:08:34 UTC with the deployed script, source ee7c325, from which this branch's tip differs in this README
