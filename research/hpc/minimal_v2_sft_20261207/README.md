@@ -94,8 +94,8 @@ choices in them; each is the user's to change before a pass is spent on them.
   | Target, training rows | 13 | | | 37 | 0.33 million |
 
   The limit is 32,768. The first pass's rows: median 9,896, longest 15,237, about 145 million. The 12B's own
-  tokenizer met 232 of the rows in the smoke and counts 4 tokens a row more (longest 19,092); it meets all of them
-  in `mv2-row-gate`.
+  tokenizer met 232 of the rows in the smoke and all of them in `mv2-row-gate` ("Submission of the pass" below):
+  it counts 4 tokens a row more (longest 19,092).
 - **What a prompt must not hold** (system and user messages and the tool list of all 22,774 rows): one system
   prompt and one tool list; no scenario id, root id or case fingerprint; no truth field's name; no path. The class
   label `harmonic` and the word `injected` are in every row alike: both are words of the tools' own descriptions.
@@ -175,6 +175,15 @@ A link that finds the pass complete exits at once, so the evaluations start when
 If the pass is not complete when the 13th link ends at its time limit, the evaluations do not start, and more
 links are a new submission (`submit_cell.sh pass base N`, then `eval base`).
 
+**Progress.**
+
+- *Row gate* (25918166, 18:32 to 18:44 UTC: 11 min 48 s on a CPU node, 27.7 GB of memory at the most). Every row
+  passes with the 12B's own tokenizer and chat template: 22,518 training rows and 256 validation rows, ten tools in
+  each, no prompt and no target cut, no row without a supervised token. Tokens a training row: median 13,035, 95%
+  16,968, 99% 18,017, longest 19,092; a validation row: median 13,203, longest 18,647; a target: 37 at the most. The
+  targets by tool are the selection's counts, tool for tool. The result is kept (5.4 GB) and every link of the pass
+  loads it.
+
 ## What it runs
 
 | Job | Stage | What |
@@ -220,7 +229,8 @@ validation view is read every 256 steps and not every 128.
 - **Without the recovery paths** (`--skip-demonstrations recovery`; the selection is at
   `output/minimal_v2_f3_20261207/selection_train_success`): 14,400 rows, 3,600 steps, **about 62 card-hours on
   RTX PRO 6000s and about 48 on H200s**. The model then never sees `undo` as a target.
-- **The row gate.** 0.25 s a row in the smoke: about 95 minutes for the 22,774 rows, in a stage that has 4 hours.
+- **The row gate.** It took 11 minutes for the 22,774 rows (0.03 s a row). My figure before it ran was 95 minutes,
+  from the smoke's 0.25 s a row on 232 rows; that time was mostly the processor's load.
 - **Card memory.** 39.5 GB at the most in the smoke, in the step that holds the longest row, and 22 to 24 GB
   after it. Every card of the list has 80 GB or more.
 - **Evaluations.** Measured: 0.79 ms a prompt token for each of two processes on an RTX PRO 6000, and 35.7 GB a
