@@ -6,9 +6,11 @@ recommendations on decisions 1 to 5 and no training before the F2 corpora). The 
 impedance and auxiliary rows per section of the substation model. Section 9 holds the records: 9.1 for F1, 9.2 for
 F2's first build, 9.3 for the rebuild, its verification gates and what it found, 9.4 for the preparation of F3's
 supervised pass ("Yes, prepare F3", in answer to the report of 9.3): the demonstration rows of the train suite and
-the cell, checked on this machine. The suites of 9.3 are the ones for F3. Nothing has been trained, nothing is
-deployed, and no cluster action was taken. Sections 1 to 8 are the proposal as it was signed; changes made in the
-build are marked in place.** Branch `claude/psse-agent-fault-scalability-4fcd65`, started at `b1c830b`
+the cell, checked on this machine. The suites of 9.3 are the ones for F3. The cell was then deployed to its own
+directory and its smoke run ("Yes, deploy and smoke", 2026-12-07): both smoke jobs completed and found no defect
+(9.4). Nothing has been trained: the pass and its evaluations are not submitted and wait for the user's word. No
+other cluster action was taken. Sections 1 to 8 are the proposal as it was signed; changes made in the build are
+marked in place.** Branch `claude/psse-agent-fault-scalability-4fcd65`, started at `b1c830b`
 (`claude/minimal-rl-c1-cell-20261129`).
 
 **Revision of 2026-12-04, after the first reading.** The direction given was: IEEE 14 and the new error types
@@ -1319,11 +1321,13 @@ their gates. Its rules for a fault and an unbalanced load were set on the first 
 suites they need a check before that row is read. The hanging line as a line in service (finding 6). A faithful
 zero sequence.
 
-### 9.4 F3, the supervised pass: rows and cell prepared (2026-12-07)
+### 9.4 F3, the supervised pass: rows and cell prepared, deployed and smoked (2026-12-07)
 
 Asked for in answer to the report of 9.3 ("Yes, prepare F3": the demonstration rows of the train suite and the
 training cell, on this machine, every cluster action held). The cell is `research/hpc/minimal_v2_sft_20261207`; its
-README has the tables. **Nothing is deployed or submitted, and no call to the cluster was made.**
+README has the tables. The preparation made no call to the cluster. **On "Yes, deploy and smoke" the cell was
+deployed at `79b29e6` and its two smoke jobs were run ("Deploy and smoke" below). The pass and its evaluations
+are not submitted.**
 
 **Code.**
 
@@ -1373,11 +1377,37 @@ script, the stages under Slurm, a forward pass.
 **Cost (my arithmetic from the first pass's measured rates).** The pass: about 80 to 105 card-hours, against 45
 to 90 in section 6, because a row is a quarter longer and there are half as many rows again. Without the
 recovery paths: 14,400 rows, about 48 to 63 card-hours, and no `undo` among the targets. The two evaluations:
-10 to 15 process-hours for the 767 development cases and about 3 for the old 300.
+10 to 15 process-hours for the 767 development cases and about 3 for the old 300. The smoke's own rates, below,
+give the same figures.
+
+**Deploy and smoke (2026-12-07, on "Yes, deploy and smoke"; the cell's README has the tables).** The cell went to
+`/scratch/yx3882/minimal_v2_sft_20261207` at `79b29e6`: source, rows and development suite read back whole by
+their checksums, the scripts parse, 93 source files compile under the jobs' Python. Two jobs were submitted, both
+from the base model, and both completed on an RTX PRO 6000 without a traceback or a preemption.
+
+- *Training smoke* (job 25905751, 9 minutes). The row gate with the 12B's own tokenizer passes its 232 rows and
+  counts 4 tokens a row more than the sibling tokenizer (longest 19,092). Two optimizer steps: loss 1.56 then 1.26,
+  validation 1.53 on 32 rows; the loss is taken on the supervised span only (41 calls kept, none refused); 1.28 ms
+  a token, which is the first pass's rate on that card; 39.5 GB of card at the most, on the longest row. The
+  adapter saves, loads again and generates a call that parses; the stage names the checkpoint a restart would
+  resume from.
+- *Evaluation smoke* (job 25905752, 46 minutes, two processes on one card): that adapter on one development case of
+  every class, under `minimal_env_v2`. 32 episodes written, scored and summarized against the reference. 512
+  generated steps on prompts of 6,243 to 21,165 tokens (limit 32,768), 10.2 s a step for each of the two
+  processes, 71.4 GB of card for the two, utilization 96%. Eight calls refused, all ordinary: five breaker calls
+  without an effect on the operator's model, two line fits the solver did not complete (the same answer when
+  replayed on this machine), one call written without its string marks. An adapter of two steps is the base
+  model: it looked 477 times in 512 calls and never called `finish`, so the three cases found repaired at the end
+  (`no_error`, and two where the audit finds every error repaired after its one correction) are not a result.
+- *What the smoke changes.* Nothing in the code or the settings. The cost in measured terms: the pass is about 104
+  card-hours on RTX PRO 6000s and about 80 on H200s, before preemptions; the 767 development cases are about 11
+  hours of one evaluation process if the adapter takes the true sequences' 5.14 actions a case, and 35 if it took
+  all 16 on every case.
 
 **Open before a submission.**
 
-1. *The word for the cluster*: deploy, smoke, then the pass and its evaluations.
+1. *The word for the pass and its evaluations.* The deploy and the smoke are done; `submit_cell.sh all base`
+   submits the row gate on a CPU node, the pass in 13 links after it, and the two evaluations after the pass.
 2. *Where the pass starts*: the base model at 1e-4 (the cell's default and the choice made for the first pass) or
    the first supervised pass's adapter at 3e-5. An RL adapter as the start needs a copy out of the RL cell's
    directory, which needs its own word (decision 10).

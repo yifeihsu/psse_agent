@@ -1,7 +1,9 @@
 # Supervised pass on rows of `minimal_env_v2` (phase F3)
 
-**Status, 2026-12-07: prepared on this machine. Nothing is deployed and nothing is submitted; no call to the
-cluster was made for it.** Every step under "Order of work" waits for the user's word.
+**Status, 2026-12-07: deployed to its own directory at `79b29e6` and smoked from the base model, on the user's word
+("Yes, deploy and smoke"). Both smoke jobs completed and found no defect ("Deploy and smoke" below). The pass and
+its evaluations are not submitted: they wait for the user's word.** The commits after `79b29e6` change records
+only, so the source on the cluster is the one a pass would run.
 
 The cell is the first supervised pass's (`research/hpc/minimal_sft_20261115`: the same trainer and the same 24
 trainer options, one for one) with the rows, the suites and the prompt of the second contract: ten tools where the
@@ -91,7 +93,8 @@ choices in them; each is the user's to change before a pass is spent on them.
   | Target, training rows | 13 | | | 37 | 0.33 million |
 
   The limit is 32,768. The first pass's rows: median 9,896, longest 15,237, about 145 million. The 12B's own
-  tokenizer first meets the rows in `mv2-row-gate`.
+  tokenizer met 232 of the rows in the smoke and counts 4 tokens a row more (longest 19,092); it meets all of them
+  in `mv2-row-gate`.
 - **What a prompt must not hold** (system and user messages and the tool list of all 22,774 rows): one system
   prompt and one tool list; no scenario id, root id or case fingerprint; no truth field's name; no path. The class
   label `harmonic` and the word `injected` are in every row alike: both are words of the tools' own descriptions.
@@ -108,7 +111,50 @@ choices in them; each is the user's to change before a pass is spent on them.
   reference, the classes and `"contract": "minimal_env_v2"` in its settings; `status_cell.sh`'s reader prints it.
   `test_cell.py`: 25 tests.
 - **Not run here, because it needs the cluster:** `deploy_from_windows.sh`, the stages under Slurm, a forward pass.
-  The smoke is what tests them.
+  The smoke is what tests them: next section.
+
+## Deploy and smoke, 2026-12-07
+
+On the user's word ("Yes, deploy and smoke"). Times are UTC. Nothing else was submitted, and nothing outside the
+cell's own directory was written.
+
+**Deploy** (`deploy_from_windows.sh`, 15:42 to 16:00, most of it the 560 MB of rows). Read back on the cluster
+afterwards: the source is a clone at `79b29e6` with no tracked change; the rows are whole (22,518 and 256 rows, this
+machine's checksums after unpacking); the development suite's 33 files match their checksums; the first pass's
+adapter, the old 300 cases and the jobs' Python are where `cell.env` names them; the six scripts parse and hold no
+carriage return; 93 source files compile under the jobs' Python 3.12.13 and both contracts import there.
+
+**Training smoke** (`mv2-smoke-base`, job 25905751: 36 s in the queue, 9 min 14 s on an RTX PRO 6000 of 97,887 MiB).
+Completed.
+
+| | |
+| --- | --- |
+| Row gate with the 12B's tokenizer | 232 rows in 57.9 s (0.25 s a row): all pass, ten tools in every row, nothing cut, no row without a supervised token |
+| Tokens | 4 a row more than the sibling tokenizer counted: longest training row 19,092, longest validation row 18,647 |
+| Two optimizer steps from the base model at 1e-4 | loss 1.5644, then 1.2561; gradient norm 1,224, then 163, before clipping; validation loss on 32 rows 1.5327 |
+| Loss on the supervised span only | on: 41 calls kept (largest span 32 tokens), none ignored, none refused, none run in full |
+| Speed | 81.2 s a step on the first 8 rows (126,635 tokens): 1.28 ms a token. 32 validation rows in 1 min 50 s: 0.25 ms a token |
+| Card memory, one sample a minute | 39,549 MiB at the most (the longest row is in the first step), then 21,739 to 24,067 MiB; utilization 100% |
+| Adapter | saved, loaded again on a fresh base model, and it generates a call that parses (`inspect breakers` where the row's target is `undo`: two steps teach nothing and are not meant to) |
+| Resume | the stage names `checkpoint-2` as where a restart would resume |
+
+**Evaluation smoke** (`mv2-eval-smoke-base`, job 25905752, after the training smoke: 46 min 22 s on the same card
+type, two processes). Completed. It tests the evaluation's steps under `minimal_env_v2`, not the adapter: an adapter
+of two steps is the base model, which has never seen these tools.
+
+| | |
+| --- | --- |
+| Episodes | 32 of 32 written (one development case of every class), scored, and summarized against the reference; settings `"contract": "minimal_env_v2"`, greedy, bf16, 16 actions |
+| Prompts | 512 generated steps of 6,243 to 21,165 tokens (median 12,804, 95% 19,601). The limit is 32,768: no prompt reached it and no answer was cut at 256 new tokens |
+| Speed | 10.2 s a generated step with two processes on the card (median 9.9, most 21.6): 0.79 ms a prompt token for each process. The environment's own work was 44 s of the episodes' 5,331 s |
+| Card | utilization 96% on average; 71,398 MiB in use at the most with two processes (median 63,928) |
+| Calls | 477 looks (`estimate` 352, `phasors` 69, `breakers` 46, `spectra` 10), 17 breaker corrections, 14 line fits, 3 reductions of the phasors, 1 unreadable. No `finish`: every episode ran to its 16 actions |
+| Refused calls | 8, each an ordinary refusal. 5 breaker calls that change nothing in the operator's model; 2 line fits the solver did not complete (replayed on this machine: the same answer); 1 call the model wrote without the string marks, `locate_hif{line:14,phase:b}` |
+| End states | 3 repaired, none declared: `no_error` (its one correction was refused), `control_rx` and `rx_cb_same_line` (one correction each, after which the audit finds every error repaired). 15 episodes end with a healthy object damaged. None of this is a result |
+| Logs | no traceback, no preemption |
+
+What the smoke changes: the estimates below, which are now this cell's own measurements on one card type. Nothing
+in the cell's code or settings.
 
 ## What it runs
 
@@ -143,38 +189,52 @@ Everything else is the first pass's setting: micro-batch 1 with 4 accumulation, 
 seed 20261107, save every 16 steps, the last step taken, `--supervised-logits-only`. One number differs: the
 validation view is read every 256 steps and not every 128.
 
-## Estimates (mine, from the first pass's measured rates; nothing here is measured on these rows)
+## Estimates (from the smoke's rates on an RTX PRO 6000; the H200 figures use the first pass's ratio between the cards)
 
-- **The pass.** 5,630 optimizer steps of about 49,400 tokens. The first pass ran 35 to 40 s a step of 39,000 tokens
-  on an H200, 40 to 52 on an RTX PRO 6000, and 51 over its 52 hours with 24 preemptions. At those rates this pass
-  takes 49 to 65 s a step: **about 80 to 105 card-hours**, validations included, against 45 to 90 in the workplan.
-  Longer rows may run a few percent slower per token. `submit_cell.sh` counts 80 s a step and submits 13 links; a
+- **The pass.** 5,630 optimizer steps of about 49,400 tokens. The smoke ran 1.28 ms a token on an RTX PRO 6000, the
+  first pass's rate on that card (1.3; it ran 1.0 on an H200). That is 63 s a step on an RTX PRO 6000 and about 49
+  on an H200: 99 and 77 hours of steps. The validation view is read 22 times, 14 minutes a reading on an RTX PRO
+  6000 (from the smoke's 32 rows) and about 8 on an H200. Together **about 104 card-hours on RTX PRO 6000s and
+  about 80 on H200s**, against 45 to 90 in the workplan, and more with preemptions: the first pass had 24 in its
+  52 hours, each costing at most 16 steps and a start. `submit_cell.sh` counts 80 s a step and submits 13 links; a
   link that finds nothing left exits at once.
 - **Without the recovery paths** (`--skip-demonstrations recovery`; the selection is at
-  `output/minimal_v2_f3_20261207/selection_train_success`): 14,400 rows, 3,600 steps, **about 48 to 63
-  card-hours**. The model then never sees `undo` as a target.
-- **Card memory.** The first pass held 22.5 GB on rows of up to 15,237 tokens; these reach 19,088. Every card of
-  the list has 80 GB or more.
-- **Evaluations.** At the first pass's 6.4 s a generated step on prompts three quarters as long, the 767 cases take
-  10 to 15 hours of one process and the old 300 about 3. A process is counted at 45,000 MiB of card (33 GB measured
-  on prompts of up to 15,500 tokens; these can reach the 32,768 limit), so an 80 GB card runs one, a 96 GB card
-  two, a 141 GB card three. One process may leave an 80 GB card under the cluster's utilization line; the smoke's
-  log gives the card's use by the minute, and `EVAL_WORKERS` at submission sets the count.
+  `output/minimal_v2_f3_20261207/selection_train_success`): 14,400 rows, 3,600 steps, **about 62 card-hours on
+  RTX PRO 6000s and about 48 on H200s**. The model then never sees `undo` as a target.
+- **The row gate.** 0.25 s a row in the smoke: about 95 minutes for the 22,774 rows, in a stage that has 4 hours.
+- **Card memory.** 39.5 GB at the most in the smoke, in the step that holds the longest row, and 22 to 24 GB
+  after it. Every card of the list has 80 GB or more.
+- **Evaluations.** Measured: 0.79 ms a prompt token for each of two processes on an RTX PRO 6000, and 35.7 GB a
+  process at the most on prompts of up to 21,165 tokens. If the pass's adapter takes about the 5.14 actions of the
+  true sequences, the 767 development cases are about 49 million prompt tokens: about 11 hours of one process, so
+  5 to 6 hours of the job with two on a 96 GB card. If it used all 16 actions on every case, as the smoke's adapter
+  did, 35 hours of one process. The three 12-hour links of `mv2-eval-dev-START` cover both, the second narrowly
+  where a card runs one process. One process alone on an 80 GB card was not measured; its time a token should be
+  no more than a sharing process's. The old 300 cases are
+  about 3 hours of one process (their prompt lengths under this contract are not measured). A process is counted at
+  45,000 MiB of card, so an 80 GB card runs one, a 96 GB card two, a 141 GB card three; `EVAL_WORKERS` at
+  submission sets another count. The environment's work was under 1% of the smoke's episode time, so one process
+  keeps a card busy too.
 
 ## Order of work
 
-Each line is a cluster action and waits for the user's word. The deploy needs a live WSL SSH master for `torch`.
+Each line is a cluster action and waits for the user's word. The first two were run on 2026-12-07 ("Deploy and
+smoke" above). The last is the pass with its evaluations: it is not approved. The deploy needs a live WSL SSH
+master for `torch`.
 
 ```bash
-bash research/hpc/minimal_v2_sft_20261207/deploy_from_windows.sh "$(git rev-parse HEAD)"   # submits nothing
-wsl -- ssh torch bash -s -- smoke base < research/hpc/minimal_v2_sft_20261207/submit_cell.sh
+bash research/hpc/minimal_v2_sft_20261207/deploy_from_windows.sh "$(git rev-parse HEAD)"   # done 2026-12-07 at 79b29e6; submits nothing
+wsl -- ssh torch bash -s -- smoke base < research/hpc/minimal_v2_sft_20261207/submit_cell.sh   # done 2026-12-07
 wsl -- ssh torch bash -s < research/hpc/minimal_v2_sft_20261207/status_cell.sh             # read-only
 wsl -- ssh torch bash -s -- all base < research/hpc/minimal_v2_sft_20261207/submit_cell.sh
 ```
 
-Read the smoke before `all`: the row gate's count with the 12B's tokenizer, the two steps' card memory on the
-longest row, the span-only loss (`kept`, not `ignored` or `refused`), the resume path, and the evaluation smoke's
-card memory and refused calls.
+The smoke was read before `all`, for what it was run to show: the row gate's count with the 12B's tokenizer, the
+two steps' card memory on the longest row, the span-only loss (`kept`, not `ignored` or `refused`), the resume
+path, and the evaluation smoke's card memory and refused calls.
+
+`all base` submits the row gate on a CPU node, the 13 links of the pass after it, and after the pass's last link
+the two evaluations (three links for the 767 development cases, two for the old 300).
 
 ## What a result here can and cannot say
 
