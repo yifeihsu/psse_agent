@@ -42,20 +42,23 @@ of the 24 stored evaluations. Both runs are complete** (section 10).
 
 **A fork run from the control's last adapter is DRAFTED (2026-12-05, on the user's word "Yes, let's draft that
 3-iteration fork run starting from the control's 113-step adapter"), DEPLOYED since 2026-12-05, 21:44 UTC (ee7c325),
-SUBMITTED on 2026-12-06 at 00:21 UTC and COMPLETE since 2026-12-07 at 02:41 UTC: `c2_from_control`, with its config,
-a smoke, three submit commands and tests on this branch. On the user's word of about 21:35 UTC ("Approved. Please go
-ahead with the following sequence (skipping `from-control-smoke`)") the branch was deployed while the queue was
-empty, and the training pass of the control's adapter was SUBMITTED at 21:49 UTC (`mrc-train-pass-controlbest`, jobs
-25763092 to 25763095, and the closing job 25763096). It is COMPLETE since 2026-12-06, 00:18 UTC, with no preemption:
-the adapter repairs 1,784 of the 2,093 training cases (the supervised model 1,591, stage B's adapter 1,747, the
-first arm's 1,731) and leaves 309, the run's pool. Its two folders were read against the conditions written down
-before it closed, and all of them hold. The run `c2-from-control 3` was then SUBMITTED at 00:21 UTC on the user's
-standing word: `mrc-c2_from_control`, jobs 25774145 to 25774147, 25774149 and 25774150, three iterations with an
-evaluation after each; it reached its target on 2026-12-07 at 02:41 UTC (25.6 card-hours, nine preemptions), and its
-four spare links ended by themselves. Its three evaluations, against the 218 of the 247 solvable cases of its start:
-217 after one optimizer step (1 gained, 2 lost), 220 after 9 steps (7 gained, 5 lost) and 222 after 17 steps (12
-gained, 8 lost), the two highest counts of the 27 stored evaluations, none of which one pass separates from the 218.
-The smoke is left out on the user's word** (sections 10 and 13).
+SUBMITTED on 2026-12-06 at 00:21 UTC, through its three iterations since 2026-12-07 at 02:41 UTC and CONTINUED to
+six on the user's word at 03:08 UTC: `c2_from_control`, with its config, a smoke, three submit commands and tests on
+this branch. On the user's word of about 21:35 UTC ("Approved. Please go ahead with the following sequence (skipping
+`from-control-smoke`)") the branch was deployed while the queue was empty, and the training pass of the control's
+adapter was SUBMITTED at 21:49 UTC (`mrc-train-pass-controlbest`, jobs 25763092 to 25763095, and the closing job
+25763096). It is COMPLETE since 2026-12-06, 00:18 UTC, with no preemption: the adapter repairs 1,784 of the 2,093
+training cases (the supervised model 1,591, stage B's adapter 1,747, the first arm's 1,731) and leaves 309, the
+run's pool. Its two folders were read against the conditions written down before it closed, and all of them hold.
+The run `c2-from-control 3` was then SUBMITTED at 00:21 UTC on the user's standing word: `mrc-c2_from_control`, jobs
+25774145 to 25774147, 25774149 and 25774150, three iterations with an evaluation after each; it reached its target
+on 2026-12-07 at 02:41 UTC (25.6 card-hours, nine preemptions), and its four spare links ended by themselves. Its
+three evaluations, against the 218 of the 247 solvable cases of its start: 217 after one optimizer step (1 gained, 2
+lost), 220 after 9 steps (7 gained, 5 lost) and 222 after 17 steps (12 gained, 8 lost), the two highest counts of
+the 27 stored evaluations, none of which one pass separates from the 218. The smoke is left out on the user's word.
+`c2-from-control 6` was SUBMITTED on 2026-12-07 at 03:08 UTC on the user's word ("Yes, submit it"): the run goes on
+from iteration 3 to iteration 6 (`mrc-c2_from_control`, jobs 25871622, 25871623 and 25871626 to 25871628), with
+evaluations after 25, 33 and 41 optimizer steps; its first link is running since 03:09 UTC** (sections 10 and 13).
 
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
@@ -489,6 +492,20 @@ stints and 9 preemptions (25.6 card-hours); its four spare links started one aft
 reached and ended by themselves within 33 s each, so nothing was cancelled, and no job of the cell is left in the
 queue. Both watches had ended with the session at about 23:58 UTC on 12-06 and were set again at 00:12 UTC on the
 user's word ("Restore the watcher."); the evaluation was read on the job watch's report (section 10).
+
+**2026-12-07, 03:03 to 03:30 UTC: the fork run is continued to six iterations on the user's word.** The report of
+the third evaluation closed with the question "Shall I submit `c2-from-control 6` to continue this run for three
+more iterations (evaluations after 25, 33 and 41 steps)?", and the user answered "Yes, submit it". The command went
+out at 03:08:34 UTC with the deployed script, source ee7c325, from which this branch's tip differs in this README
+alone; nothing was deployed and no file of the run was changed. Five links are queued, jobs 25871622, 25871623,
+25871626, 25871627 and 25871628, each after the one before it. The first started at 03:09:11 UTC on gr105, a
+Blackwell card, read the manifest at iteration 3 and began the fourth rollout at 03:10:38 UTC. What runs is the
+run's config as it was, from its own adapter after 17 steps with the optimizer carried and the KL term still against
+the control's adapter: three more iterations of eight optimizer steps each, with evaluations of `iteration_003`,
+`iteration_004` and `iteration_005` after 25, 33 and 41 steps, each read against the control's 218 and against the
+run's own count of 222. The estimate is about 26 to 28 card-hours by the first chain's pace, and about a day by the
+clock if this chain is preempted as often. The watch is set on the evaluation after 25 steps and on the jobs
+(section 10).
 
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
@@ -941,6 +958,13 @@ words as given):
 6. **A watch on the training pass, then on the evaluations after 1, 9 and 17 optimizer steps**, with the solved and
    declared counts, the `undo` calls, the mean actions and the episodes with a damaged healthy object.
 
+Settled by the user on 2026-12-07, about 03:03 UTC ("Yes, submit it", in answer to "Shall I submit
+`c2-from-control 6` to continue this run for three more iterations (evaluations after 25, 33 and 41 steps)?";
+section 10):
+
+1. **The fork run from the control goes on to six iterations** (`c2-from-control 6`): three more from its manifest
+   at iteration 3, with evaluations after 25, 33 and 41 optimizer steps. Submitted at 03:08 UTC (section 10).
+
 Open, all the user's:
 
 1. The fifth arm: its `forks.min_gain` of 0.02 and what its costs make a saved action worth.
@@ -958,12 +982,14 @@ Open, all the user's:
 4. What else follows from the control's evaluations (section 10: 216 of 247 without forks after 65 steps and 218
    after 113, with the cleanest episodes). Of the two things that could be run, the control past nine iterations is
    settled, submitted and complete (`control 15`, above). The other, a fork run from the control's last adapter, is
-   drafted, deployed, submitted on the user's word on 2026-12-06 and complete since 2026-12-07: its evaluations
-   after 1, 9 and 17 optimizer steps read 217, 220 and 222 of 247 against the 218 of its start, none of them
-   separated from it in one pass (above; sections 10 and 13).
+   drafted, deployed, submitted on the user's word on 2026-12-06 and through its three iterations since 2026-12-07:
+   its evaluations after 1, 9 and 17 optimizer steps read 217, 220 and 222 of 247 against the 218 of its start, none
+   of them separated from it in one pass. On the user's word of 2026-12-07 it goes on to six iterations, with
+   evaluations after 25, 33 and 41 steps (above; sections 10 and 13).
 5. The steps of that run are settled since 2026-12-05, about 21:35 UTC (above): the deploy, the training pass and
-   the run's submission are taken, and the smoke is left out. What is still the user's: anything else on the
-   cluster, and what follows the run, which is complete since 2026-12-07 with all three evaluations read.
+   the run's submission are taken, and the smoke is left out. Its continuation to six iterations is settled since
+   2026-12-07 and submitted (above). What is still the user's: anything else on the cluster, and what follows the
+   run.
 6. What teaches the hand-off under the floor. With `forks.min_target_return` at 0.55 no fork row teaches `finish`
    with `unresolved` in place of a false claim; the reward of the sampled episodes still prices the claim (-0.5),
    and the deterrence rows do not concern it. The control's last adapter ends 55 of the 300 development cases with a
@@ -5041,6 +5067,59 @@ evaluations, and the queue. Nothing was written on the cluster.
   after WSL and the SSH master were found up. With the run complete and the queue empty nothing is left to watch,
   and no watch is set. What follows the run is the user's (section 9).
 
+**`c2-from-control 6` submitted 2026-12-07, 03:08 UTC, on the user's word.** The report of the fork run's third
+evaluation closed with the question "Shall I submit `c2-from-control 6` to continue this run for three more
+iterations (evaluations after 25, 33 and 41 steps)?", and the user answered "Yes, submit it". The call went through
+the session's wrapper with the deployed `submit_cell.sh`, source ee7c325; nothing was redeployed and no file of the
+run was changed. Between ee7c325 and this branch's tip only this README differs.
+
+| Command | Submitted (UTC) | Jobs |
+| --- | --- | --- |
+| `submit_cell.sh c2-from-control 6` | 03:08:34 | `mrc-c2_from_control`: five links from iteration 3 to 6, jobs 25871622, 25871623, 25871626, 25871627 and 25871628, each after the one before, 12 hours each |
+
+- **Before the call** the wrapper read, and would have stopped on any of them: the source at ee7c325 with no tracked
+  file changed; the manifest at iteration 3, phase rollout; the evaluation of `iteration_002` written with its 300
+  cases (222 of the 247 solvable); three iteration folders and none of iteration 3 or later; the adapter of
+  `iteration_002` (262,373,216 bytes) and its optimizer (525,109,621 bytes); no job of the run's name in the queue,
+  which held no job of the user at all. It takes no command but `c2-from-control 6`. Beside these it printed the
+  settings of the deployed config, and they are section 13's: the control's adapter as the start, the draw of 16 and
+  16 by `out/train_pass_control_best`, eight samples a case, a rate of 1.5e-05, eight optimizer steps an update (one
+  when the optimizer is new), `beta_kl` 0.04, `forks.min_gain` 0.1, `forks.min_target_return` 0.55,
+  `earlier_beam_rows` true, a state beam of 2, a tool beam of 1 and `deterrence_weight` 0.5.
+- **What runs.** The run's config as it was (`rl_stage_c2_from_control.json`), from the run's own manifest: the
+  adapter after 17 steps (`iteration_002`) and its optimizer, which is carried, so every update of the continuation
+  has eight steps. Three more iterations, 3 to 5, with evaluations of `iteration_003`, `iteration_004` and
+  `iteration_005`, after 25, 33 and 41 optimizer steps. The KL term stays against the control's adapter
+  (`control_noforks/iteration_014`), the run's start and not the adapter the continuation goes on from; the link's
+  first lines name it. The baseline of every evaluation stays the control's 218. An iteration draws 16 unrepaired
+  and 16 repaired training cases from the same seeded order as before; the control's pass leaves 309 and 1,784 of
+  them, so no case comes twice in six iterations.
+- **The links.** Five, by the script's rule for three iterations at twelve hours each (11 hours of each 12-hour
+  link, plus one spare). The request is the one the run's first chain made: one card, 16 CPUs, 96 GB, 12 hours,
+  requeued after a preemption, with no kind of card picked among the cell's. The estimate is about 26 to 28
+  card-hours: the first three iterations took 25.6, and their first update had one optimizer step where each of
+  these has eight (the third update took 2.6 card-hours). By the clock an iteration took 8.2 to 9.4 hours in the
+  first chain, with nine preemptions in all, so the evaluation after 25 steps may be written at about 11:30 to 12:30
+  UTC if this chain is preempted about as often.
+- **One thing to watch in the updates.** The third update held up to 84,106 MiB of a card of 97,887 MiB, more than
+  the 80 GB an H100 holds, and whether it needed that much was not read. The request leaves the kind of card open,
+  as every request of the cell does. An update of the continuation that runs on a smaller card shows which it is:
+  its report names the peak, and a link that ends in an update is reported by the watch on the jobs, with the next
+  link going on from the saved files.
+- **What it is read for.** Whether the count goes on rising past 222 with more steps or turns down, as stage B's did
+  after its best evaluation (208, 213 and 208 after 17, 41 and 65 steps) and the first arm's after its first (215,
+  208 and 211), and what the episode lines do meanwhile: the solved cases declared resolved (221 of 222), the false
+  claims (53), the `undo` calls (75), the mean actions (5.01), the episodes with a damaged healthy object (22) and
+  those among them that repair every error first (6). One pass separates a count from the 218 only at a net gain of
+  about ten to twelve cases (with eight cases lost, twenty gained), so a count within about five of 218 stays no
+  reading of the count (section 13). Each evaluation is read case by case against the control's 218, against the
+  run's own 222 after 17 steps and against the other stored adapters.
+- **At 03:11 UTC** the first link runs on gr105, an RTX PRO 6000 Blackwell card, since 03:09:11 UTC, after 42 s in
+  the queue. Its first lines name the source ee7c325, the target of 6 iterations, the run at iteration 3 in its
+  rollout phase and the control's adapter as the KL reference; the fourth rollout began at 03:10:38 UTC, and no log
+  of the chain holds a traceback. The four other links each wait for the link before them. The watch is set since
+  03:10 UTC on the evaluation after 25 steps (`iteration_003`) and on the jobs' status.
+
 ## 11. The accuracy arm (drafted 2026-12-02, deployed 2026-12-02 at 23:18 UTC, submitted 2026-12-03 at 15:37 UTC)
 
 **Why.** The user's aim since 2026-12-02 is accuracy ("We aim at improving the accuracy right now"), and asked for
@@ -5426,7 +5505,7 @@ raises it.
 (section 13). Beside the floor that run has, the option adds 11 rows to the accuracy arm's three stored fork sets,
 as it does without the floor.
 
-## 13. A fork run from the control's last adapter (`c2_from_control`; drafted and deployed 2026-12-05, submitted 2026-12-06)
+## 13. A fork run from the control's last adapter (`c2_from_control`; drafted and deployed 2026-12-05, submitted 2026-12-06, continued 2026-12-07)
 
 Drafted on the user's word. The report of the control's last evaluation (section 10) closed with the question
 "Should I draft that fork run from the control's last adapter (config, job entries and tests, nothing submitted)?".
@@ -5601,7 +5680,8 @@ settings, which the user chose, the run is about 30 to 35 card-hours for three i
 took 10.4) and, if wanted, a smoke of about 2: about 40 to 47 in all (section 6).
 
 **The steps, each on the user's word.** The user gave it on 2026-12-05 at about 21:35 UTC for steps 1, 2 and 4 and
-left out step 3 (the go-ahead, below).
+left out step 3 (the go-ahead, below), and on 2026-12-07 at about 03:03 UTC for step 5 (the continuation, at the end
+of this section).
 
 1. The deploy of this branch's commit (`deploy_from_windows.sh <commit40>`, with the SSH master the user started).
    It submits nothing. The queue was empty, so no job read the two code files it changes
@@ -5621,6 +5701,10 @@ left out step 3 (the go-ahead, below).
    user's standing word for the moment the pass has finished cleanly and its two folders are verified in place.
    **Submitted 2026-12-06 at 00:21 UTC**, with the conditions below read and holding: `mrc-c2_from_control`, jobs
    25774145 to 25774147, 25774149 and 25774150 (section 10).
+5. `submit_cell.sh c2-from-control 6`: three more iterations from the run's manifest at iteration 3, an evaluation
+   after 25, 33 and 41 optimizer steps. It has the user's word of 2026-12-07, given after the three evaluations were
+   read (the continuation, at the end of this section). **Submitted 2026-12-07 at 03:08 UTC**:
+   `mrc-c2_from_control`, jobs 25871622, 25871623 and 25871626 to 25871628 (section 10).
 
 **The user's go-ahead (2026-12-05, about 21:35 UTC), in the user's words.**
 
@@ -5698,3 +5782,23 @@ is a `finish`. Section 10 has the three readings; what follows the run is the us
 | Cases the rule expert solves, of 184 | 176 | 174 | 175 | 174 |
 | Cases only a truth-built sequence repairs, of 63 | 42 | 43 | 45 | 48 |
 | Fork rows of the update before it; from the beam at an earlier state; `finish` rows | | 16; 4; 0 | 11; 1; 0 | 17; 5; 0 |
+
+**The continuation to six iterations (2026-12-07, on the user's word).** The report of the result above closed with
+the question "Shall I submit `c2-from-control 6` to continue this run for three more iterations (evaluations after
+25, 33 and 41 steps)?", and the user answered "Yes, submit it" at about 03:03 UTC. The word covers that one
+submission, which was made at 03:08 UTC with the deployed source, ee7c325, and the config unchanged (section 10).
+The run goes on from its own adapter after 17 steps with the optimizer carried, held by the KL term to the control's
+adapter as before, and its evaluations after 25, 33 and 41 optimizer steps join the table above as they are written.
+Nothing else on the cluster has the user's word; the standing word of 2026-12-02 on the waiting spare links of a run
+that has reached its target holds for this chain as for the others.
+
+**How the three further evaluations are read**, written down before the first of them. As the first three: solved of
+the 247 solvable cases with the cases gained and lost against the control's 218, and beside it against the run's own
+222 after 17 steps. A count within about five of 218 stays no reading of the count; one pass separates a count from
+the 218 only at a net gain of about ten to twelve cases (with eight cases lost, twenty gained). The episode lines
+are the ones above, and two of them say what more steps keep or cost: the solved cases declared resolved, which held
+in all three evaluations here and slipped in the later evaluations of both earlier forked runs, and the episodes
+that repair every error and then damage a healthy object, none at the start and 2, 2 and 6 after 1, 9 and 17 steps.
+In each update's report: the fork rows by tool, where a `finish` row can only be a claim at a repaired state, the
+rows from the beam and those at an earlier state, and the KL term of each step against the control's adapter (0.012
+to 0.048 in the third update).
