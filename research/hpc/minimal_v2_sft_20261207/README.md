@@ -183,6 +183,11 @@ links are a new submission (`submit_cell.sh pass base N`, then `eval base`).
   16,968, 99% 18,017, longest 19,092; a validation row: median 13,203, longest 18,647; a target: 37 at the most. The
   targets by tool are the selection's counts, tool for tool. The result is kept (5.4 GB) and every link of the pass
   loads it.
+- *The pass, first link* (25918168, started 18:52 UTC on an RTX PRO 6000, 8 minutes after the gate). It loaded the
+  gate's result (2 minutes) and counts 22,518 rows and 5,630 steps. Read at 19:34 UTC: 26 steps in 30.5 minutes,
+  70 s a step of 50,700 tokens, which is 1.39 ms a token against the smoke's 1.28 on two steps; at that rate the
+  pass is about 112 card-hours on this card type. Loss 2.63 at the first step and 0.16 to 0.46 over steps 21 to
+  26; `checkpoint-16` is written; 25.4 GB of card at the most; no traceback.
 
 ## What it runs
 
