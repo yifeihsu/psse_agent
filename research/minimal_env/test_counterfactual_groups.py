@@ -161,6 +161,17 @@ class Groups(unittest.TestCase):
         step.update(action=call(INSPECT, view="breakers"), status="error")
         self.assertEqual(self.build(p)[0], [])
 
+    def test_flip_visibility_depends_only_on_whether_evidence_appeared(self):
+        def obs(value):
+            return {"current_version": 0, "versions": [{"version": 0, "substation": {
+                "breakers": [{"cb": "b", "flip_chi_square": value}]}}]}
+
+        step = {"action": call(INSPECT, view="breakers", flip=["b"]), "status": "ok"}
+        self.assertFalse(informative_inspect(obs(None), step, obs(None)))
+        self.assertTrue(informative_inspect(obs(None), step, obs(0.0)))
+        self.assertTrue(informative_inspect(obs(None), step, obs(1e8)))
+        self.assertFalse(informative_inspect(obs(0.0), step, obs(1e8)))
+
     def test_unrenderable_original_cannot_be_replaced(self):
         def render(view, action):
             if action == fit(6):

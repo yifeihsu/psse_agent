@@ -227,8 +227,9 @@ def signature(action: Any) -> str:
     return f"text:{action!r}"
 
 
-def is_noop_inspect(observation: Mapping[str, Any], action: Any) -> bool:
-    """Whether ``action`` is an ``inspect`` call whose requested tables and breaker flips are already shown."""
+def is_noop_inspect(observation: Mapping[str, Any], action: Any, *,
+                    following: Mapping[str, Any] | None = None) -> bool:
+    """Check visibility only. If a result is available, also check whether new evidence appeared."""
     if not isinstance(action, Mapping) or action.get("tool") != INSPECT:
         return False
     arguments = action.get("arguments")
@@ -237,26 +238,35 @@ def is_noop_inspect(observation: Mapping[str, Any], action: Any) -> bool:
     target_version = arguments.get("version", observation.get("current_version"))
     if isinstance(target_version, bool) or not isinstance(target_version, int):
         return False
-    versions = {int(entry["version"]): entry for entry in observation.get("versions") or [] if "version" in entry}
-    entry = versions.get(int(target_version))
+    def version(view):
+        versions = {int(v["version"]): v for v in view.get("versions") or [] if "version" in v}
+        return versions.get(target_version, {})
+
+    entry = version(observation)
     if not isinstance(entry, Mapping):
         return False
     kind = arguments.get("view")
     if kind == VIEW_ESTIMATE:
-        return "meters" in (entry.get("estimate") or {})
+        return ("meters" in (entry.get("estimate") or {})
+                or (following is not None and "meters" not in (version(following).get("estimate") or {})))
     if kind == VIEW_BREAKERS:
         substation = entry.get("substation")
+        after = (version(following).get("substation") or {}) if following is not None else None
         if not isinstance(substation, Mapping) or "breakers" not in substation:
-            return False
+            if after is None:
+                return False
+            return not after if not substation else "breakers" not in after
         flips = arguments.get("flip") or []
         if not flips:
             return True
-        tested = {
-            str(row.get("cb"))
-            for row in substation.get("breakers") or []
-            if isinstance(row, Mapping) and row.get("flip_chi_square") is not None
-        }
-        return all(str(name) in tested for name in flips)
+
+        def visible(table):
+            return {str(row.get("cb")) for row in table.get("breakers") or []
+                    if isinstance(row, Mapping) and row.get("flip_chi_square") is not None}
+
+        tested = visible(substation)
+        return (all(str(name) in tested for name in flips)
+                or (after is not None and not (visible(after) - tested)))
     return False
 
 
@@ -273,27 +283,9 @@ def informative_inspect(observation: Mapping[str, Any], step: Mapping[str, Any],
     suffice for the audit flag. Such a final inspection has no eligible successor.
     """
     action = step.get("action")
-    if (step.get("status") != "ok" or not isinstance(action, Mapping)
-            or action.get("tool") != INSPECT or is_noop_inspect(observation, action)):
-        return False
-    if following is None:
-        return True
-    arguments = action["arguments"]
-    version = arguments.get("version", observation["current_version"])
-    before, after = ({v["version"]: v for v in o["versions"]}[version] for o in (observation, following))
-    if arguments["view"] == VIEW_ESTIMATE:
-        return "meters" in after["estimate"]
-    new = after.get("substation") or {}
-    old = before.get("substation") or {}
-    if not old and new:
-        return True
-    if "breakers" not in old:
-        return "breakers" in new
-    # A failed request to compute a new flip can still leave an unchanged table.
-    def tested(table):
-        return {r["cb"] for r in table.get("breakers", []) if r.get("flip_chi_square") is not None}
-
-    return bool(tested(new) - tested(old))
+    return (step.get("status") == "ok" and isinstance(action, Mapping)
+            and action.get("tool") == INSPECT
+            and not is_noop_inspect(observation, action, following=following))
 
 
 class _Recorder:

@@ -1,5 +1,13 @@
 # Paired Control continuations on IEEE 14
 
+**Scope correction after the December 7 review.** The configurations below implement the
+physical-label proposal. Do not use them to claim return-only training. D/E/G read audited
+success when selecting groups. D and G also use it in their targets. The shared focus pool
+uses reference repairability and the starting physical result, and the position rules distinguish
+inspection and finish. Keeping audit fields out of the actor prompt does not remove these
+training dependencies. A scalar-only comparison needs separate selection, sampling and
+invariance checks. The column-visibility regression test covers only observation bookkeeping.
+
 These are opt-in inputs to the existing research.minimal_env.rl_train driver. They do not submit jobs. The shipped paths describe the C1 data and adapters on their original host. No changes to B's run directory, legacy entry points or model files are needed. Use this checkout for imports. In particular, if sourcing C1's environment, reset the working directory and PYTHONPATH to this checkout afterwards. Use the same model dependencies, 32,768 input-token limit and 256 generation-token limit as C1.
 
 ## What changes between arms
