@@ -547,6 +547,27 @@ class CorrectionsBesideADisturbanceTests(unittest.TestCase):
         env, results = _run("no_scan_data", [fit])
         self.assertEqual(results[0]["status"], "ok", results[0])
 
+    def test_scans_of_another_layout_are_refused_by_the_fit_itself(self) -> None:
+        """A breaker correction that splits or merges a bus leaves the stored scans in the layout before it.
+
+        The fit then refuses them, with a term in effect in the words it uses with none: the call is an answer,
+        never an exception (the recovery paths of the 2026-12-07 build met one).
+        """
+        root = copy.deepcopy(ROOTS["rx_hif"])
+        scans = root["execution"]["metadata"]["parameter_scans"]
+        scans["z_scans"] = [list(row[:-1]) for row in scans["z_scans"]]
+        fit = {"tool": "correct_parameters", "arguments": {"line": root["audit"]["truth"]["true_parameter_errors"][0]["line_index1"]}}
+        answers = []
+        for actions in ([fit], [REDUCE_PHASORS, _locate("rx_hif"), fit]):
+            env = _env()
+            env.reset(root)
+            results = [env.step(copy.deepcopy(action))[1] for action in actions]
+            self.assertEqual([result["status"] for result in results[:-1]], ["ok"] * (len(actions) - 1), results)
+            self.assertEqual(results[-1]["error_code"], ERROR_TOOL, results[-1])
+            answers.append(results[-1]["error_detail"])
+        self.assertIn("parameter scan", answers[0])
+        self.assertEqual(answers[0], answers[1])
+
 
 class ScoringTests(unittest.TestCase):
     def _score(self, name: str, actions: list) -> dict:

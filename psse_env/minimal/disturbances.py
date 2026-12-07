@@ -645,6 +645,11 @@ def reduced_scans(providers: Any, state: Mapping[str, Any], auxiliary: Auxiliary
     rows = scans.get("z_scans") if isinstance(scans, Mapping) else None
     if not rows:
         return out  # no scans: the fit fails for its own reason
+    if any(len(row) != len(state["measurements"]) for row in rows):
+        # The scans were read in another layout of the measurement vector: a breaker correction has since split or
+        # merged a bus.  They cannot be reduced, and the fit refuses them for its own reason, in the words it uses
+        # when no term is in effect.
+        return out
     if auxiliary.scans is None or len(auxiliary.scans) != len(rows):
         raise DisturbanceError("auxiliary_scans_missing",
                                "the case holds no phasors and spectra for the repeated scans")
