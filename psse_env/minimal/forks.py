@@ -36,10 +36,11 @@ above stay as they are.  Only the beam's candidates are read this way: they are 
 where a forced tool is the harness's choice, and the outcomes of ``finish`` judged against the own return are
 the contradiction described above.
 
-What it is not.  Nothing here says which states or tools matter: the forks are at every state and over every
-tool, and the truth enters only through the reward, as in every sampled episode.  A forced step is an
-intervention of the harness, not a choice of the policy: the steps after it are never training rows.  And the
-branching is a training-time measurement: an evaluated episode is one pass, one action at a time.
+The historical selectors above use scalar returns, execution flags and proposal provenance. D/E/G subsequently
+added a separate training reader that selects groups using physical outcome labels. The opt-in ``scalar_only``
+format for G-R bypasses both sets of selectors, saves every original observation, and retains only scalar returns
+as terminal supervision. Both ending calls remain ordinary candidates. No fork is an on-policy sample. Evaluation
+uses one greedy path without branching.
 
 Replays are checked.  At every replayed step the policy must be shown what it was shown in the own episode (a
 digest of the rendered observation); a branch whose state has drifted is marked and never used.
@@ -71,7 +72,8 @@ from psse_env.minimal.actions import (
     VIEW_ESTIMATE,
     tool_schemas,
 )
-from psse_env.minimal.env import MinimalDiagnosisEnv
+from psse_env.minimal.env import MinimalDiagnosisEnv, OUTCOME_BUDGET
+from psse_env.minimal.scalar_records import SCALAR_FORK_CONTRACT, validate_payload
 from psse_env.minimal.episode import run_episode
 from psse_env.minimal.scoring import RewardWeights, max_episode_reward
 from psse_env.rl.rollout import sample_seed, scenario_root
@@ -150,6 +152,8 @@ class ForkSettings:
     deterrence_min_prob: float = 0.05
     #: Preserve every own observation and replay metadata for grouped action comparisons.
     save_all_observations: bool = False
+    #: Collect the scalar-only format. No audit labels, legacy selectors or state skips.
+    scalar_only: bool = False
 
     @classmethod
     def from_mapping(cls, payload: Mapping[str, Any] | None) -> "ForkSettings":
@@ -195,7 +199,7 @@ class ForkSettings:
         if self.state_beam_size > 0 and self.own_tool_samples > 0:
             raise ValueError("use state_beam_size instead of legacy own_tool_samples")
         for name in ("stop_on_refused_call", "ignore_noop_inspect", "skip_unbeatable_cases", "earlier_beam_rows",
-                     "save_all_observations"):
+                     "save_all_observations", "scalar_only"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"forks.{name} must be true or false")
         if self.earlier_beam_rows and not (self.state_beam_size > 0 and self.tool_beam_size == 1):
@@ -204,6 +208,10 @@ class ForkSettings:
         cap = self.max_consecutive_refused_states
         if cap is not None and (isinstance(cap, bool) or not isinstance(cap, int) or cap < 0):
             raise ValueError("forks.max_consecutive_refused_states must be a nonnegative integer when set")
+        if self.scalar_only and (not self.enabled or not self.save_all_observations or not self.ignore_noop_inspect
+                                 or self.skip_unbeatable_cases or cap is not None or self.earlier_beam_rows
+                                 or self.min_target_return is not None or self.deterrence_weight):
+            raise ValueError("scalar_only requires complete state collection, explicit no-op recording and no legacy selectors")
 
 
 # ------------------------------------------------------------------ states
@@ -428,11 +436,23 @@ def _episode_details(episode: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _scalar_end(episode):
+    """Only read the scalar returned by scoring. Execution metadata checks the continuation."""
+    natural = (episode["outcome"] in (*OUTCOMES, OUTCOME_BUDGET)
+               and not any(step.get("policy_error") or (step.get("policy_metrics") or {}).get("hit_max_new_tokens")
+                           for step in episode["steps"]))
+    return {"return": float(episode["reward"]["total"]), "natural": natural}
+
+
+def _scalar_action(action):
+    return _brief_action(action) if isinstance(action, Mapping) else {"tool": None, "arguments": {}}
+
+
 def run_branch(root: Mapping[str, Any], *, env: MinimalDiagnosisEnv, policy: Any, prefix: Sequence[Any],
                digests: Sequence[str], tool: str, weights: RewardWeights | None = None, forced_policy: Any | None = None,
                seen: set[str] | None = None, given: Mapping[str, Any] | None = None,
                stop_on_refused_call: bool = False, ignore_noop_inspect: bool = False,
-               keep_details: bool = False) -> dict[str, Any]:
+               keep_details: bool = False, scalar_only: bool = False) -> dict[str, Any]:
     """One branch: the prefix replayed, ``tool`` forced at the state after it, the policy to the end.
 
     ``return`` and the outcome are those of the whole episode, as scored for any episode; they mean something
@@ -452,9 +472,14 @@ def run_branch(root: Mapping[str, Any], *, env: MinimalDiagnosisEnv, policy: Any
         record["forced_generation"] = fork.forced_generation
     if fork.status != STATUS_RAN:
         return record
-    score = episode["score"]
     forced_step = steps[at] if at < len(steps) else {}
     result = forced_step.get("result") or {}
+    if scalar_only:
+        record.update(_scalar_end(episode), executed=result.get("status") == "ok", noop=fork.noop,
+                      stopped_early=fork.stopped_early)
+        record["natural"] = record["natural"] and not fork.stopped_early
+        return record
+    score = episode["score"]
     record.update({
         "executed": result.get("status") == "ok",
         "error_code": result.get("error_code"),
@@ -607,8 +632,12 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
     ``canonical(observation, action, forced_ids)`` is asked, for a forced call whose tokens the policy recorded,
     whether the tokens the harness gave are how that call's own rendering starts; the answer is kept on the
     branch (``prefix_canonical``).
+
+    With ``scalar_only``, the result follows ``SCALAR_FORK_CONTRACT`` and contains no legacy selection fields.
     """
     settings = settings or ForkSettings(enabled=True)
+    if settings.scalar_only:
+        settings.validate()
     started = time.perf_counter()
     recorder = _Recorder(policy, keep_digest=settings.save_all_observations)
     own = run_episode(env_factory(), root, recorder, weights=weights, keep_observations=False)
@@ -724,7 +753,7 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
                                 tool=tool, weights=weights, forced_policy=argument_policy if arguments == ARGUMENTS_SAMPLED else None,
                                 seen=seen, given=given, stop_on_refused_call=settings.stop_on_refused_call,
                                  ignore_noop_inspect=settings.ignore_noop_inspect,
-                                 keep_details=settings.save_all_observations)
+                                 keep_details=settings.save_all_observations, scalar_only=settings.scalar_only)
             branch["arguments"] = arguments
             if sample is not None:
                 branch["sample"] = int(sample)
@@ -756,6 +785,25 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
                     branch["state_beam_rank"] = int(rank)
         if settings.save_all_observations and signature(own_action) in state_beam_ranks:
             own_beam_ranks[index] = state_beam_ranks[signature(own_action)]
+    if settings.scalar_only:
+        # This path never reads episode scores, class labels or old selectors. The
+        # driver binds the frozen adapter and proposal settings to the raw files.
+        steps = []
+        for i, step in enumerate(own_steps):
+            item = dict(step=step["step"], action=_scalar_action(step.get("action")),
+                        status=(step.get("result") or {}).get("status"), state_digest=digests[i],
+                        prompt_digest=states[i].get("prompt_digest"))
+            if i in own_beam_ranks:
+                item["state_beam_rank"] = own_beam_ranks[i]
+            steps.append(item)
+        for i, branch in enumerate(branches):
+            branch.pop("tool", None)
+            branch.update(branch_index=i, action=_scalar_action(branch.get("action")))
+        record = dict(contract=SCALAR_FORK_CONTRACT, scenario_id=own["scenario_id"], states=len(states),
+                      own=dict(_scalar_end(own), steps=steps), branches=branches)
+        observations = {str(i): s["observation"] for i, s in enumerate(states)}
+        validate_payload(dict(case=own["scenario_id"], record=record, observations=observations))
+        return dict(record=record, observations=observations)
     score = own["score"]
     record: dict[str, Any] = {
         "contract": FORK_CONTRACT,
@@ -792,6 +840,7 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
         )
         record["harmful"] = harmful
         kept_states.update(int(item["state"]) for item in harmful)
+    record["settings"].pop("scalar_only", None)
     if settings.save_all_observations:
         kept_states = set(range(len(states)))
         bundle = getattr(policy, "_bundle", None)
@@ -869,13 +918,18 @@ def fork_roots(scenarios: Sequence[Mapping[str, Any]], *, store: ForkStore, env_
     ``canonical_factory(policy)`` the check of :func:`fork_case` (``None`` where the policy cannot give one).
     """
     settings = settings or ForkSettings(enabled=True)
-    pending = [scenario for scenario in scenarios if not store.has(scenario_root(scenario))]
+    def root_id(scenario):
+        if settings.scalar_only:
+            return str(scenario.get("execution", scenario)["scenario_id"])
+        return scenario_root(scenario)
+
+    pending = [scenario for scenario in scenarios if not store.has(root_id(scenario))]
     if not pending:
         return 0
     policy = policy_factory()
     canonical = canonical_factory(policy) if canonical_factory is not None else None
     for number, scenario in enumerate(pending, start=1):
-        case = scenario_root(scenario)
+        case = root_id(scenario)
         argument_policy = None
         if (settings.argument_samples or settings.own_tool_samples) and argument_policy_factory is not None:
             argument_policy = argument_policy_factory(sample_seed(base_seed, case, FORK_SAMPLE))
@@ -884,6 +938,10 @@ def fork_roots(scenarios: Sequence[Mapping[str, Any]], *, store: ForkStore, env_
         store.write(case, payload)
         if progress is not None:
             record = payload["record"]
+            if settings.scalar_only:
+                progress({"fork": case, "done": number, "of": len(pending), "states": record["states"],
+                          "branches": len(record["branches"]), "own_return": record["own"]["return"]})
+                continue
             progress({"fork": case, "done": number, "of": len(pending), "own_solved": record["own"]["solved"],
                       "states": record["states"], "branches": len(record["branches"]),
                       "better": [(item["state"], item["tool"], round(item["margin"], 4)) for item in record["better"]],
@@ -896,6 +954,12 @@ def fork_roots(scenarios: Sequence[Mapping[str, Any]], *, store: ForkStore, env_
 
 def summarize(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Counts over forked cases: what the branches did, and how many cases a single forced step repairs."""
+    if any(r.get("contract") == SCALAR_FORK_CONTRACT for r in records):
+        if any(r.get("contract") != SCALAR_FORK_CONTRACT for r in records):
+            raise ValueError("mixed scalar and legacy fork records")
+        statuses = Counter(b["status"] for r in records for b in r["branches"])
+        return dict(contract=SCALAR_FORK_CONTRACT, cases=len(records), states=sum(r["states"] for r in records),
+                    branches=sum(statuses.values()), branch_status=dict(statuses))
     totals: Counter = Counter()
     better_by_tool: Counter = Counter()
     repairing_by_tool: Counter = Counter()
@@ -993,5 +1057,5 @@ __all__ = [
     "ForkPolicy", "ForkSettings", "ForkStore", "STATUSES", "STATUS_DRIFTED", "STATUS_DUPLICATE", "STATUS_INVALID",
     "STATUS_NO_CALL", "STATUS_RAN", "better_branches", "class_of", "fork_case", "fork_roots", "harmful_branches",
     "is_noop_inspect", "offered_tools", "run_branch", "signature", "state_digest", "states_above_the_own_return",
-    "summarize",
+    "summarize", "SCALAR_FORK_CONTRACT",
 ]

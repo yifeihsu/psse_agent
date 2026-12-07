@@ -34,7 +34,25 @@ PURE_RL_MODULES = (
     "psse_env/rl/advantages.py",
     "psse_env/rl/integrity.py",
     "research/minimal_env/rl_train.py",
+    "research/minimal_env/scalar_training.py",
+    "research/minimal_env/scalar_groups.py",
+    "psse_env/rl/scalar_counterfactual.py",
 )
+
+
+def test_return_only_selection_has_no_endpoint_labels_or_tool_specific_rules() -> None:
+    # The simulator/renderer enumerate the interface. These modules decide
+    # which groups to teach and how to weight them, independently of tool names.
+    forbidden = {"solved", "strict_solved", "truth", "damage", "damaged", "physical",
+                 "class_of", "scenario_family", "truth_sequences", "finish", "inspect",
+                 "FINISH", "INSPECT", "informative_inspect", "correct_parameters"}
+    for name in ("research/minimal_env/scalar_training.py", "research/minimal_env/scalar_groups.py",
+                 "psse_env/rl/scalar_counterfactual.py"):
+        tree = ast.parse((REPO_ROOT / name).read_text(encoding="utf-8"))
+        symbols = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+        symbols.update(n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute))
+        symbols.update(n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str))
+        assert not (symbols & forbidden), (name, sorted(symbols & forbidden))
 
 FORBIDDEN_IDENTIFIERS_AND_KEYS = frozenset({
     "CORRECTION_TOOLS",
@@ -91,6 +109,10 @@ def test_forks_flip_chi_square_used_only_for_column_presence_in_is_noop_inspect(
                                 f"flip_chi_square in {node.name} must only check presence (is/is not None), got {type(op).__name__}"
                             )
     assert functions_referencing_flip in ([], ["is_noop_inspect"])
+
+
+def _without_reporting_labels(items):
+    return [{k: v for k, v in item.items() if k not in ("solved", "strict_solved")} for item in items]
 
 
 def test_fork_selection_and_deterrence_are_strictly_independent_of_hidden_solved_booleans() -> None:
@@ -152,8 +174,7 @@ def test_fork_selection_and_deterrence_are_strictly_independent_of_hidden_solved
         for min_gain in (0.0, 0.02, 0.10):
             chosen_base = better_branches(base_record, min_gain=min_gain, min_target_return=floor)
             chosen_flip = better_branches(flipped, min_gain=min_gain, min_target_return=floor)
-            strip = lambda items: [{k: v for k, v in item.items() if k not in ("solved", "strict_solved")} for item in items]
-            assert strip(chosen_base) == strip(chosen_flip)
+            assert _without_reporting_labels(chosen_base) == _without_reporting_labels(chosen_flip)
 
     assert harmful_branches(base_record, harm_margin=0.25, min_own_return=0.5) == harmful_branches(
         flipped, harm_margin=0.25, min_own_return=0.5
@@ -194,12 +215,11 @@ def test_beam_rows_at_earlier_states_are_strictly_independent_of_hidden_solved_b
         item["solved"] = not item["solved"]
         item["strict_solved"] = not item["strict_solved"]
 
-    strip = lambda items: [{k: v for k, v in item.items() if k not in ("solved", "strict_solved")} for item in items]
     for floor in (None, 0.55):
         for min_gain in (0.0, 0.02, 0.10):
             chosen_base = better_branches(base_record, min_gain=min_gain, min_target_return=floor, earlier_beam_rows=True)
             chosen_flip = better_branches(flipped, min_gain=min_gain, min_target_return=floor, earlier_beam_rows=True)
-            assert strip(chosen_base) == strip(chosen_flip)
+            assert _without_reporting_labels(chosen_base) == _without_reporting_labels(chosen_flip)
     added = [item for item in better_branches(base_record, min_gain=0.10, earlier_beam_rows=True) if item.get("earlier_beam")]
     assert [(item["state"], item["arguments"]) for item in added] == [(2, "beam")]
 

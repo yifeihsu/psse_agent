@@ -13,12 +13,11 @@ import json
 import math
 from dataclasses import replace
 
-from psse_env.rl.counterfactual import CandidateGroup, CounterfactualUpdate, group_terms
 from psse_env.rl.rows import build_step_row
 from psse_env.rl.update import UpdateSettings, completion_logprobs, policy_gradient_update
 
 
-def smoke(device):
+def smoke(device, *, scalar=False):
     import torch
     import peft
     import transformers
@@ -75,10 +74,19 @@ def smoke(device):
     b[0].advantage, b[1].advantage = 1.0, -1.0
     for row in a + b:
         row.sampling_logprobs = completion_logprobs(template, row).detach().cpu().tolist()
-    improve = CandidateGroup("repair", 1, "soft", a, [sum(x.sampling_logprobs) for x in a], [-0.4, 0.9], [False, True])
-    protect = CandidateGroup(
-        "retain", 1, "protect", b, [sum(x.sampling_logprobs) for x in b], [0.9, -0.4], [True, False]
-    )
+    pa, pb = ([sum(x.sampling_logprobs) for x in rows] for rows in (a, b))
+    if scalar:
+        from psse_env.rl.scalar_counterfactual import ScalarGroup, ScalarUpdate, group_terms
+
+        improve = ScalarGroup("repair", 1, a, pa, [-0.4, 0.9])
+        protect = ScalarGroup("retain", 1, b, pb, [0.9, -0.4])
+        plans = [("A", []), ("G-R", [improve, protect])]
+    else:
+        from psse_env.rl.counterfactual import CandidateGroup, CounterfactualUpdate, group_terms
+
+        improve = CandidateGroup("repair", 1, "soft", a, pa, [-0.4, 0.9], [False, True])
+        protect = CandidateGroup("retain", 1, "protect", b, pb, [0.9, -0.4], [True, False])
+        plans = [("E", [improve]), ("A", []), ("D", [replace(improve, kind="hard")]), ("G", [improve, protect])]
     out = dict(
         device=torch.cuda.get_device_name() if device == "cuda" else "cpu",
         dtype=str(dtype),
@@ -87,11 +95,14 @@ def smoke(device):
         peft=peft.__version__,
         arms={},
     )
-    for arm, groups in [("E", [improve]), ("A", []), ("D", [replace(improve, kind="hard")]), ("G", [improve, protect])]:
+    for arm, groups in plans:
         model = copy.deepcopy(template)
         before = {n: p.detach().clone() for n, p in model.named_parameters()}
-        shared = out["arms"]["E"]["lambda_I"] if arm in ("D", "G") else None
-        aux = CounterfactualUpdate(["repair", "retain"], groups, arm=arm, shared_lambda_i=shared)
+        if scalar:
+            aux = ScalarUpdate(["repair", "retain"], groups, arm=arm)
+        else:
+            shared = out["arms"]["E"]["lambda_I"] if arm in ("D", "G") else None
+            aux = CounterfactualUpdate(["repair", "retain"], groups, arm=arm, shared_lambda_i=shared)
         result = policy_gradient_update(
             model,
             a + b,
@@ -119,13 +130,23 @@ def smoke(device):
             pre_clip_norm=step["pre_clip_norm"],
             ratios=step["result"]["weighted_norm_ratios"],
             max_recompute_delta=max((g["max_recompute_delta"] for g in step["result"]["groups"]), default=0.0),
-            post_failure_mass=group_terms(protect, scores(model, protect))["failure_mass"],
             post_repair_loss=group_terms(improve, scores(model, improve))["loss"],
         )
+        after = group_terms(protect, scores(model, protect))
+        if scalar:
+            out["arms"][arm]["post_preserve_loss"] = after["loss"]
+            if arm == "G-R":
+                ratios = step["result"]["weighted_norm_ratios"]
+                if not (math.isclose(ratios["I"], .20) and math.isclose(ratios["P"], .10)):
+                    raise AssertionError("unexpected first-step gradient calibration")
+        else:
+            out["arms"][arm]["post_failure_mass"] = after["failure_mass"]
     return out
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
-    print(json.dumps(smoke(parser.parse_args().device), indent=2, allow_nan=False))
+    parser.add_argument("--scalar", action="store_true", help="Run the scalar-return A/G-R comparison")
+    args = parser.parse_args()
+    print(json.dumps(smoke(args.device, scalar=args.scalar), indent=2, allow_nan=False))

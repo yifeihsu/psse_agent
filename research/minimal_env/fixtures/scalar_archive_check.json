@@ -1,0 +1,122 @@
+{
+  "batches": [
+    {
+      "batch": "control0",
+      "counts": {
+        "absent_original_views": 4,
+        "eligible_before_provenance": 115,
+        "improve_calls": 240,
+        "improve_groups": 42,
+        "improve_prior_top_at_threshold": 1,
+        "improve_roots": 11,
+        "improve_target_top_at_threshold": 16,
+        "old_guard_skips": 2,
+        "preserve_calls": 411,
+        "preserve_groups": 73,
+        "preserve_prior_top_at_threshold": 73,
+        "preserve_roots": 16,
+        "preserve_target_top_at_threshold": 73,
+        "roots": 32,
+        "states": 166
+      },
+      "excluded_eligible": {},
+      "scores_sha256": "462c23edc38a7293b0b78ccad42d7b6f16a937b945c48fc45c75648b228cb8f4",
+      "selected_sha256": "214f8eedc49777d4aa93c3e8513b6511c5f43ce203d185f4946fc21914ea115d"
+    },
+    {
+      "batch": "accuracy0",
+      "counts": {
+        "absent_original_views": 5,
+        "eligible_before_provenance": 105,
+        "improve_calls": 211,
+        "improve_groups": 36,
+        "improve_prior_top_at_threshold": 1,
+        "improve_roots": 12,
+        "improve_target_top_at_threshold": 12,
+        "old_guard_skips": 3,
+        "preserve_calls": 388,
+        "preserve_groups": 69,
+        "preserve_prior_top_at_threshold": 69,
+        "preserve_roots": 16,
+        "preserve_target_top_at_threshold": 69,
+        "roots": 32,
+        "states": 163
+      },
+      "excluded_eligible": {},
+      "scores_sha256": "176865ffe75c3f353dc74cf0f3957bbac6c17eb913074902faff38ae8008767a",
+      "selected_sha256": "ca46820f73a4f81058e4c97effa18c5e9d57aea1d95b4cf49ea61219161573ca"
+    },
+    {
+      "batch": "accuracy1",
+      "counts": {
+        "absent_original_views": 7,
+        "eligible_before_provenance": 124,
+        "improve_calls": 288,
+        "improve_groups": 48,
+        "improve_prior_top_at_threshold": 1,
+        "improve_roots": 13,
+        "improve_target_top_at_threshold": 20,
+        "old_guard_skips": 3,
+        "preserve_calls": 419,
+        "preserve_groups": 76,
+        "preserve_prior_top_at_threshold": 76,
+        "preserve_roots": 16,
+        "preserve_target_top_at_threshold": 76,
+        "roots": 32,
+        "states": 187
+      },
+      "excluded_eligible": {},
+      "scores_sha256": "0dffa69d6cd15acb6f2a7c7f841f4fb6ea80dc4fbc449005469297154761a937",
+      "selected_sha256": "a1efd7396b5863d044a3fcf4185e9713e435102fb1408a8e9fe758d8d8a7e026"
+    },
+    {
+      "batch": "accuracy2",
+      "counts": {
+        "absent_original_views": 11,
+        "eligible_before_provenance": 127,
+        "improve_calls": 310,
+        "improve_groups": 51,
+        "improve_prior_top_at_threshold": 2,
+        "improve_roots": 14,
+        "improve_target_top_at_threshold": 23,
+        "old_guard_skips": 6,
+        "preserve_calls": 430,
+        "preserve_groups": 76,
+        "preserve_prior_top_at_threshold": 76,
+        "preserve_roots": 16,
+        "preserve_target_top_at_threshold": 76,
+        "roots": 32,
+        "states": 179
+      },
+      "excluded_eligible": {},
+      "scores_sha256": "6889704fe7489221de33962e92c959cc6a067b61ede65ffa3f09803c4438bf2b",
+      "selected_sha256": "06ca00a088927eab4bef31081a24cd2112982d96984523ab3834d5e28d8525b8"
+    }
+  ],
+  "eta": 0.5,
+  "original_processor_supplied": false,
+  "scope": "Legacy training proposals only. Re-rendered against scoring-time token hashes. Rollout digests, generation limits and forced prefix IDs are incompletely archived. No missing observations were inferred, no logits recomputed and no model updated.",
+  "threshold": 0.55,
+  "tokenizer_hashes": {
+    "chat_template.jinja": "85a08664d16d8f3be4416c92427b3ac10df1024ac566cc0b4bc3bab409393f98",
+    "tokenizer.json": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+    "tokenizer_config.json": "f9b09c46dead6fd89db0676d9977397a40f90f8d561db5529ebf9425c09a747f"
+  },
+  "totals": {
+    "absent_original_views": 27,
+    "eligible_before_provenance": 471,
+    "improve_calls": 1049,
+    "improve_groups": 177,
+    "improve_prior_top_at_threshold": 5,
+    "improve_roots": 50,
+    "improve_target_top_at_threshold": 71,
+    "old_guard_skips": 14,
+    "preserve_calls": 1648,
+    "preserve_groups": 294,
+    "preserve_prior_top_at_threshold": 294,
+    "preserve_roots": 64,
+    "preserve_target_top_at_threshold": 294,
+    "roots": 128,
+    "states": 695
+  }
+}

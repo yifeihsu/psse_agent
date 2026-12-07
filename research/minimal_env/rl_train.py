@@ -52,7 +52,11 @@ is nowhere written: the forks are everywhere, and the truth enters through the r
 the harness's, so nothing after it is trained, and such a row has no sampling record, no advantage and no part
 in the KL term, like a truth-built example's.  ``evaluate_every`` evaluates every N-th iteration's adapter only.
 
-The optional ``counterfactual`` block selects the paired A/D/E/G design. It keeps the sampled rows
+For the two new arms, ``scalar_training`` selects the matched A/G-R design. Build the full
+starting-return index with research.minimal_env.initial_returns before either rollout.
+Only terminal scalar rewards cross the scoring boundary into sampling and optimization.
+
+The older ``counterfactual`` block selects the physical-label A/D/E/G design. It keeps the sampled rows
 separate from frozen candidate groups. Only the first rollout may be shared across arms. Omit the
 block to use the original driver, including its legacy supervised fork and deterrence rows.
 
@@ -137,7 +141,7 @@ from psse_env.rl.update import (  # noqa: E402
     save_optimizer_state,
 )
 from research.minimal_env import evaluate, truth_sequences  # noqa: E402
-from research.minimal_env import paired_training  # noqa: E402
+from research.minimal_env import paired_training, scalar_training  # noqa: E402
 
 DRIVER_CONTRACT = "minimal_rl_driver_v1"
 #: A truth-built sequence replayed for a case none of whose samples was repaired.
@@ -271,6 +275,8 @@ class MinimalRLConfig:
     stop_on_integrity_failure: bool = True
     #: Empty preserves the legacy update, including B. See paired_training.Settings.
     counterfactual: dict[str, Any] = field(default_factory=dict)
+    #: The independent, return-only A/G-R protocol. Mutually exclusive with legacy focus and labels.
+    scalar_training: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: str | Path) -> "MinimalRLConfig":
@@ -339,6 +345,10 @@ class MinimalRLConfig:
         RootSampling.from_mapping(self.root_sampling).validate(self.roots_per_iteration)
         RowSettings.from_mapping(self.rows)
         focus = FocusSettings.from_mapping(self.focus)
+        if self.scalar_training:
+            scalar_training.settings(self)
+        elif self.fork_settings().scalar_only:
+            raise ValueError("scalar_only collection requires scalar_training")
         if self.counterfactual:
             paired_training.settings(self)
         if focus.enabled and (self.root_sampling or self.roots_per_iteration is not None):
@@ -373,7 +383,10 @@ class MinimalRLConfig:
         return UpdateSettings(**{**payload, "seed": self.seed + int(iteration), "temperature": float(self.temperature)})
 
     def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if not self.scalar_training:
+            data.pop("scalar_training")
+        return data
 
 
 # ------------------------------------------------------------------ the run's state
@@ -473,6 +486,8 @@ def focused_draw(config: MinimalRLConfig, cases: Mapping[str, Any], iteration: i
 def select_iteration_roots(config: MinimalRLConfig, scenarios: Sequence[Mapping[str, Any]], iteration: int) -> list[dict[str, Any]]:
     """The cases one iteration samples: slices of one seeded permutation, fixed counts per class, or (``focus``) the
     cases the starting adapter leaves unrepaired with a share of those it repairs."""
+    if config.scalar_training:
+        return scalar_training.draw(config, scenarios, iteration)[0]
     if config.focus_settings().enabled:
         failed, solved = focused_draw(config, focus_cases(config, scenarios), iteration)
         return failed + solved
@@ -742,7 +757,13 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
     focus = config.focus_settings()
     suite = load_suite(config.training_suite)
     focused: dict[str, Any] | None = None
-    if focus.enabled:
+    scalar_draw = None
+    if config.scalar_training:
+        from research.minimal_env.initial_returns import check_source
+
+        check_source(config, suite)
+        drawn, scalar_draw = scalar_training.draw(config, suite, manifest.iteration)
+    elif focus.enabled:
         cases = focus_cases(config, suite)
         drawn_failed, drawn_solved = focused_draw(config, cases, manifest.iteration)
         drawn = drawn_failed + drawn_solved
@@ -756,7 +777,7 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
     if shard is None:
         (out / "roots.json").write_text(json.dumps([scenario_root(root) for root in drawn], indent=1) + "\n", encoding="utf-8")
     mine = shard_scenarios(drawn, shard)
-    if config.counterfactual:
+    if config.counterfactual or config.scalar_training:
         paired_training.prepare_rollout(config, manifest, drawn, mine)
     limits = apply_prompt_limits(config)
     weights = RewardWeights.from_mapping(config.reward)
@@ -770,7 +791,8 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
         env = environment(config)
         try:
             if pending:
-                rollout_roots(pending, store_dir=out / "trajectories", samples=int(config.samples_per_root),
+                collect = scalar_training.rollout_roots if config.scalar_training else rollout_roots
+                collect(pending, store_dir=out / "trajectories", samples=int(config.samples_per_root),
                               base_seed=config.seed + manifest.iteration, env_factory=lambda: env,
                               policy_factory=sampling_policy_factory(config, manifest.current_adapter), weights=weights,
                               progress=progress)
@@ -783,7 +805,8 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
                                              if (forks.argument_samples or forks.own_tool_samples) else None),
                     base_seed=config.seed + manifest.iteration,
                     canonical_factory=lambda policy: fork_prefix_check(config, manifest.current_adapter, policy),
-                    progress=progress)
+                    progress=(scalar_training.fork_progress(out, fork_store, progress)
+                              if config.scalar_training else progress))
         finally:
             _release_models()
     result: dict[str, Any] = {"iteration": manifest.iteration, "adapter": manifest.current_adapter, "roots": len(mine),
@@ -793,8 +816,11 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
         result["cases_forked"] = forked
     if shard is not None:
         return {**result, "shard": f"{shard[0]}/{shard[1]}"}
+    if scalar_draw is not None:
+        result["scalar_draw"] = scalar_draw
     result.update(
-        store=rollout_summary(store), sampling={"temperature": float(config.temperature), "top_p": 1.0, "top_k": None},
+        store=scalar_training.summary(store) if config.scalar_training else rollout_summary(store),
+        sampling={"temperature": float(config.temperature), "top_p": 1.0, "top_k": None},
         environment=environment_record(config), prompt_limits=limits, reward_weights=asdict(weights))
     if sampling.mode == "stratified":
         strata = Counter(root_stratum(root, sampling.key) for root in drawn)
@@ -805,7 +831,7 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
             result["truth_built_examples"] = truth_built_examples(config, drawn, focused["sequences"], store, out, weights)
     if forks.enabled:
         result["forks"] = fork_summary(fork_store, drawn)
-    if config.counterfactual:
+    if config.counterfactual or config.scalar_training:
         result["paired_batch"] = paired_training.seal_rollout(config, manifest)
     _write_json(out / "rollout_summary.json", result)
     return result
@@ -850,6 +876,9 @@ def score_groups(config: MinimalRLConfig, store: TrajectoryStore) -> tuple[list[
         by_root[root] = advantages
     summary: dict[str, Any] = dict(summarize_groups(by_root))
     episodes = sum(len(trajectories) for trajectories, _ in groups)
+    if config.scalar_training:
+        summary.update(episodes=episodes, advantage={"method": config.advantage_method, "scale": config.advantage_scale})
+        return groups, summary
     solved = sum(1 for trajectories, _ in groups for trajectory in trajectories if trajectory.evaluation["score"]["solved"])
     summary.update(
         episodes=episodes, solved_rate=(solved / episodes) if episodes else None,
@@ -1190,6 +1219,9 @@ def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Calla
         raise IntegrityError(f"iteration {manifest.iteration}'s update failed its integrity checks ({marker}); read "
                              "update_report.json, and remove the marker only once the cause is understood")
     store = TrajectoryStore(out / "trajectories")
+    paired = bool(config.counterfactual or config.scalar_training)
+    if paired:
+        paired_training.verify_rollout(config, manifest)
     groups, score_summary = score_groups(config, store)
     _write_json(out / "advantages.json", {
         **score_summary,
@@ -1206,9 +1238,6 @@ def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Calla
     focus = config.focus_settings()
     examples = stored_examples(out, groups) if focus.examples else []
     forks = config.fork_settings()
-    paired = bool(config.counterfactual)
-    if paired:
-        paired_training.verify_rollout(config, manifest)
     forked = stored_forks(out, forks) if forks.enabled and not paired else []
     if not informative_paired and not examples and not forked:
         report["update"] = None
@@ -1308,7 +1337,8 @@ def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Calla
                                        "continuity_since_iteration": _continuity_start(config, manifest.iteration)}
             extra = {}
             if paired:
-                auxiliary, details = paired_training.prepare_update(
+                prepare = scalar_training.prepare_update if config.scalar_training else paired_training.prepare_update
+                auxiliary, details = prepare(
                     config, manifest, model, render_prompt=render, prompt_token_ids=prompt_ids,
                     render_target=(target_function(config, manifest.current_adapter, processor) if forks.enabled else None),
                     side_inputs=side_inputs, resuming=saved_update is not None,
@@ -1522,7 +1552,7 @@ def run_phase(config: MinimalRLConfig, phase: str, *, progress: Callable[[Mappin
             manifest.iteration += 1
             manifest.phase = "rollout"
         manifest.save(manifest_path)
-        if phase == "update" and config.counterfactual:
+        if phase == "update" and (config.counterfactual or config.scalar_training):
             # A preemption before the manifest advances must still be able
             # to resume the completed update, including its calibrated weights.
             shutil.rmtree(iteration_dir(config, manifest.iteration) / "update_checkpoint", ignore_errors=True)
@@ -1556,7 +1586,12 @@ def check(config: MinimalRLConfig) -> dict[str, Any]:
     training = load_suite(config.training_suite)
     focus = config.focus_settings()
     focused: dict[str, Any] | None = None
-    if focus.enabled:
+    if config.scalar_training:
+        from research.minimal_env.initial_returns import check_source
+
+        check_source(config, training)
+        drawn, focused = scalar_training.draw(config, training, 0)
+    elif focus.enabled:
         cases = focus_cases(config, training)
         drawn_failed, drawn_solved = focused_draw(config, cases, 0)
         drawn = drawn_failed + drawn_solved
@@ -1595,7 +1630,9 @@ def check(config: MinimalRLConfig) -> dict[str, Any]:
         "environment": environment_record(config), "prompt_limits": apply_prompt_limits(config),
         "run_is_at": {"iteration": manifest.iteration, "phase": manifest.phase},
         "evaluate_every": int(config.evaluate_every),
-        **({"focus": focused} if focused is not None else {}),
+        **({"focus": focused} if focused is not None and not config.scalar_training else {}),
+        **({"scalar_training": asdict(scalar_training.settings(config)), "scalar_draw": focused}
+           if config.scalar_training else {}),
         **({"counterfactual": asdict(paired_training.settings(config))} if config.counterfactual else {}),
         **({"forks": asdict(config.fork_settings())} if config.fork_settings().enabled else {}),
     }

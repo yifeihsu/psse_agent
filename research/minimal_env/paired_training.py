@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import os
+import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -142,13 +143,13 @@ def bind_run(config) -> None:
     """Prevent switching arms mid-run or taking a legacy manifest as a paired run."""
     folder = Path(config.output_dir)
     marker = folder / "paired_config.json"
-    if not config.counterfactual:
+    if not (config.counterfactual or config.scalar_training):
         if marker.exists():
             raise IntegrityError("cannot use a paired output directory with a legacy configuration")
         return
     if not marker.exists() and ((folder / "manifest.json").exists() or (folder / "iteration_000").exists()):
         raise IntegrityError("paired training needs a new output directory or an existing paired run")
-    _save(marker, {"contract": CONTRACT, "config": asdict(config)}, immutable=True)
+    _save(marker, {"contract": CONTRACT, "config": config.as_dict()}, immutable=True)
 
 
 def _paths(folder, root, forks):
@@ -159,7 +160,13 @@ def _paths(folder, root, forks):
 
 def _fingerprint(config, manifest):
     # Pairing is meaningful only for identical models, draws, prompts, rewards and base updates.
-    common = asdict(config)
+    common = config.as_dict()
+    if config.scalar_training:
+        scalar = asdict(_protocol(config))
+        for key in ("arm", "first_batch_from", "weights"):
+            scalar.pop(key)
+        common["scalar_training"] = scalar
+        common["initial_returns_digest"] = _file(Path(scalar["initial_returns"]))
     for key in ("output_dir", "counterfactual", "forks"):
         common.pop(key)
     return digest(
@@ -174,53 +181,101 @@ def _fingerprint(config, manifest):
     )
 
 
+def _protocol(config):
+    if config.scalar_training:
+        from research.minimal_env.scalar_training import settings as scalar_settings
+
+        return scalar_settings(config)
+    return settings(config)
+
+
 def prepare_rollout(config, manifest, drawn, mine):
-    s = settings(config)
+    s = _protocol(config)
     out = iteration_dir(config, manifest.iteration)
     roots = [scenario_root(x) for x in drawn]
     if not roots or len(set(roots)) != len(roots):
         raise IntegrityError("empty or duplicate paired roots")
+    proposals = asdict(config.fork_settings())
+    if not config.scalar_training:
+        proposals.pop("scalar_only", None)
     context = dict(
         arm=s.arm,
         common=_fingerprint(config, manifest),
         roots=roots,
-        cases=digest(drawn),
-        proposals=asdict(config.fork_settings()),
+        cases=digest([r["execution"] for r in drawn] if config.scalar_training else drawn),
+        proposals=proposals,
         eta=s.eta,
     )
     _save(out / "paired_context.json", context, immutable=True)
+    if config.scalar_training:
+        _save(
+            Path(config.output_dir) / "scalar_index_pin.json", {"index": _file(Path(s.initial_returns))}, immutable=True
+        )
+        for case in mine:
+            for path in _paths(out, scenario_root(case), s.arm != "A"):
+                recover_member(out, path)
     if manifest.iteration or not s.first_batch_from:
         return
     src = Path(s.first_batch_from) / "iteration_000"
     first = _read(src / "paired_batch.json")
     base = first["context"]
+    source_arm = "A" if config.scalar_training else "E"
+    copy_forks = not config.scalar_training and s.arm != "A"
     if (
-        base["arm"] != "E"
+        base["arm"] != source_arm
         or any(base[k] != context[k] for k in ("common", "roots", "cases"))
-        or (s.arm != "A" and any(base[k] != context[k] for k in ("proposals", "eta")))
+        or (copy_forks and any(base[k] != context[k] for k in ("proposals", "eta")))
     ):
-        raise IntegrityError("E first batch does not match the requested starting model, cases or settings")
+        raise IntegrityError(f"{source_arm} first batch does not match the requested starting model, cases or settings")
     for case in mine:
-        for dst in _paths(out, scenario_root(case), s.arm != "A"):
+        for dst in _paths(out, scenario_root(case), copy_forks):
             name = dst.relative_to(out).as_posix()
             expected = first["files"][name]
             if dst.exists():
                 if _file(dst) != expected:
-                    raise IntegrityError(f"existing first batch differs from E: {name}")
+                    raise IntegrityError(f"existing first batch differs from {source_arm}: {name}")
+                if config.scalar_training:
+                    bind_member(out, dst)
                 continue
             data = (src / name).read_bytes()
             if hashlib.sha256(data).hexdigest() != expected:
-                raise IntegrityError(f"changed E batch file: {name}")
+                raise IntegrityError(f"changed {source_arm} batch file: {name}")
             dst.parent.mkdir(parents=True, exist_ok=True)
             tmp = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
             tmp.write_bytes(data)
             publish(tmp, dst)
+            if config.scalar_training:
+                bind_member(out, dst)
+
+
+def recover_member(out, path):
+    """A crash between writing a file and its receipt must trigger recollection."""
+    receipt = out / "provenance" / path.relative_to(out).with_suffix(".json")
+    if receipt.exists():
+        bind_member(out, path, verify=True)
+    elif path.is_file():
+        if out.resolve() not in path.resolve().parents:
+            raise IntegrityError(f"unbound file outside the current rollout: {path}")
+        # Keep the orphan outside the store's glob. Never bless it as this policy's output.
+        path.rename(path.with_name(path.name + ".unsealed-" + uuid.uuid4().hex))
+
+
+def bind_member(out, path, *, verify=False):
+    """Bind a scalar file at collection/import time, before a shard or optimizer can reuse it."""
+    relative = path.relative_to(out)
+    receipt = out / "provenance" / relative.with_suffix(".json")
+    expected = dict(context=digest(_read(out / "paired_context.json")), file=_file(path))
+    if verify:
+        if _read(receipt) != expected:
+            raise IntegrityError(f"stale or changed scalar rollout: {relative}")
+    else:
+        _save(receipt, expected, immutable=True)
 
 
 def _batch(config, manifest):
     out = iteration_dir(config, manifest.iteration)
     c = _read(out / "paired_context.json")
-    if c["common"] != _fingerprint(config, manifest) or c["arm"] != settings(config).arm:
+    if c["common"] != _fingerprint(config, manifest) or c["arm"] != _protocol(config).arm:
         raise IntegrityError("paired rollout identity changed")
     roots = json.loads((out / "roots.json").read_text(encoding="utf-8"))
     store = TrajectoryStore(out / "trajectories")
@@ -229,6 +284,16 @@ def _batch(config, manifest):
     names = {}
     for root in roots:
         trajectories = store.read_group(root)
+        if config.scalar_training:
+            from research.minimal_env.scalar_training import validate_trajectory
+
+            raw = [
+                json.loads(line) for line in store._path(root).read_text(encoding="utf-8").splitlines() if line.strip()
+            ]
+            if raw != [t.as_dict() for t in trajectories]:
+                raise IntegrityError("unknown or altered scalar trajectory fields")
+            for trajectory in trajectories:
+                validate_trajectory(trajectory)
         if sorted(t.sample_index for t in trajectories) != list(range(config.samples_per_root)) or any(
             t.root != root
             or not t.pairing_ok
@@ -237,11 +302,18 @@ def _batch(config, manifest):
         ):
             raise IntegrityError(f"incomplete or mismatched paired samples: {root}")
         if c["arm"] != "A":
-            record = ForkStore(out / "forks").read(root)["record"]
+            payload = ForkStore(out / "forks").read(root)
+            if config.scalar_training:
+                from psse_env.minimal.scalar_records import validate_payload
+
+                validate_payload(payload)
+            record = payload["record"]
             adapter = record.get("continuation_policy", {}).get("adapter_snapshot_path")
             if adapter and Path(adapter).resolve() != Path(manifest.current_adapter).resolve():
                 raise IntegrityError(f"wrong greedy continuation adapter for {root}")
         for path in _paths(out, root, c["arm"] != "A"):
+            if config.scalar_training:
+                bind_member(out, path, verify=True)
             names[path.relative_to(out).as_posix()] = _file(path)
     return {"context": c, "files": names}
 
@@ -327,7 +399,7 @@ def prepare_update(config, manifest, model, *, render_prompt, prompt_token_ids, 
     batch = _read(out / "paired_batch.json")
     roots = batch["context"]["roots"]
     identity = digest(batch)
-    calibration_id = digest(asdict(config))
+    calibration_id = digest(config.as_dict())
     calibration = Path(config.output_dir) / "calibration.json"
     groups, selection = [], {}
     shared_i = None
