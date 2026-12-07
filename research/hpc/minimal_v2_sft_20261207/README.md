@@ -1,9 +1,10 @@
 # Supervised pass on rows of `minimal_env_v2` (phase F3)
 
 **Status, 2026-12-07: deployed to its own directory at `79b29e6` and smoked from the base model, on the user's word
-("Yes, deploy and smoke"). Both smoke jobs completed and found no defect ("Deploy and smoke" below). The pass and
-its evaluations are not submitted: they wait for the user's word.** The commits after `79b29e6` change records
-only, so the source on the cluster is the one a pass would run.
+("Yes, deploy and smoke"). Both smoke jobs completed and found no defect ("Deploy and smoke" below). The pass from
+the base model, with its row gate and its two evaluations, was then submitted at 18:31 UTC on the user's word
+("Yes, submit"): "Submission of the pass" below has the jobs. No result yet.** The commits after `79b29e6` change
+records only, so the source on the cluster is the one the pass runs.
 
 The cell is the first supervised pass's (`research/hpc/minimal_sft_20261115`: the same trainer and the same 24
 trainer options, one for one) with the rows, the suites and the prompt of the second contract: ten tools where the
@@ -156,6 +157,24 @@ of two steps is the base model, which has never seen these tools.
 What the smoke changes: the estimates below, which are now this cell's own measurements on one card type. Nothing
 in the cell's code or settings.
 
+## Submission of the pass, 2026-12-07
+
+On the user's word ("Yes, submit", in answer to the smoke's report), at 18:31 UTC, with
+`submit_cell.sh all base`: the base model as the start and the rows with their recovery paths, as smoked. Read on
+the cluster right before: source at `79b29e6` with no tracked change, the rows in place, no row gate result yet,
+no job of the cell in the queue.
+
+| Job | Ids | Starts |
+| --- | --- | --- |
+| `mv2-row-gate` | 25918166 | when a CPU node is free |
+| `mv2-train-base`, 13 links | 25918168 to 25918171, 25918173 to 25918181 | the first if the row gate ends well, each next when the one before it ends |
+| `mv2-eval-dev-base`, 3 links | 25918182 to 25918184 | the first if the pass's last link (25918181) ends well |
+| `mv2-eval-old300-base`, 2 links | 25918185, 25918186 | the same |
+
+A link that finds the pass complete exits at once, so the evaluations start when the last of the 13 has done so.
+If the pass is not complete when the 13th link ends at its time limit, the evaluations do not start, and more
+links are a new submission (`submit_cell.sh pass base N`, then `eval base`).
+
 ## What it runs
 
 | Job | Stage | What |
@@ -218,15 +237,14 @@ validation view is read every 256 steps and not every 128.
 
 ## Order of work
 
-Each line is a cluster action and waits for the user's word. The first two were run on 2026-12-07 ("Deploy and
-smoke" above). The last is the pass with its evaluations: it is not approved. The deploy needs a live WSL SSH
-master for `torch`.
+Each line is a cluster action and was run on the user's word, all on 2026-12-07 ("Deploy and smoke" and
+"Submission of the pass" above). The deploy needs a live WSL SSH master for `torch`.
 
 ```bash
-bash research/hpc/minimal_v2_sft_20261207/deploy_from_windows.sh "$(git rev-parse HEAD)"   # done 2026-12-07 at 79b29e6; submits nothing
-wsl -- ssh torch bash -s -- smoke base < research/hpc/minimal_v2_sft_20261207/submit_cell.sh   # done 2026-12-07
+bash research/hpc/minimal_v2_sft_20261207/deploy_from_windows.sh "$(git rev-parse HEAD)"   # done at 79b29e6; submits nothing
+wsl -- ssh torch bash -s -- smoke base < research/hpc/minimal_v2_sft_20261207/submit_cell.sh   # done
 wsl -- ssh torch bash -s < research/hpc/minimal_v2_sft_20261207/status_cell.sh             # read-only
-wsl -- ssh torch bash -s -- all base < research/hpc/minimal_v2_sft_20261207/submit_cell.sh
+wsl -- ssh torch bash -s -- all base < research/hpc/minimal_v2_sft_20261207/submit_cell.sh     # submitted 18:31 UTC
 ```
 
 The smoke was read before `all`, for what it was run to show: the row gate's count with the 12B's tokenizer, the

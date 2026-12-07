@@ -8,9 +8,9 @@ F2's first build, 9.3 for the rebuild, its verification gates and what it found,
 supervised pass ("Yes, prepare F3", in answer to the report of 9.3): the demonstration rows of the train suite and
 the cell, checked on this machine. The suites of 9.3 are the ones for F3. The cell was then deployed to its own
 directory and its smoke run ("Yes, deploy and smoke", 2026-12-07): both smoke jobs completed and found no defect
-(9.4). Nothing has been trained: the pass and its evaluations are not submitted and wait for the user's word. No
-other cluster action was taken. Sections 1 to 8 are the proposal as it was signed; changes made in the build are
-marked in place.** Branch `claude/psse-agent-fault-scalability-4fcd65`, started at `b1c830b`
+(9.4). The pass from the base model, with its row gate and its two evaluations, was submitted the same day at
+18:31 UTC ("Yes, submit"); there is no result yet. No other cluster action was taken. Sections 1 to 8 are the
+proposal as it was signed; changes made in the build are marked in place.** Branch `claude/psse-agent-fault-scalability-4fcd65`, started at `b1c830b`
 (`claude/minimal-rl-c1-cell-20261129`).
 
 **Revision of 2026-12-04, after the first reading.** The direction given was: IEEE 14 and the new error types
@@ -1326,8 +1326,8 @@ zero sequence.
 Asked for in answer to the report of 9.3 ("Yes, prepare F3": the demonstration rows of the train suite and the
 training cell, on this machine, every cluster action held). The cell is `research/hpc/minimal_v2_sft_20261207`; its
 README has the tables. The preparation made no call to the cluster. **On "Yes, deploy and smoke" the cell was
-deployed at `79b29e6` and its two smoke jobs were run ("Deploy and smoke" below). The pass and its evaluations
-are not submitted.**
+deployed at `79b29e6` and its two smoke jobs were run ("Deploy and smoke" below). On "Yes, submit" the pass and
+its evaluations were submitted ("Submission of the pass" below).**
 
 **Code.**
 
@@ -1404,15 +1404,23 @@ from the base model, and both completed on an RTX PRO 6000 without a traceback o
   hours of one evaluation process if the adapter takes the true sequences' 5.14 actions a case, and 35 if it took
   all 16 on every case.
 
-**Open before a submission.**
+**Submission of the pass (2026-12-07, 18:31 UTC, on "Yes, submit" in answer to the smoke's report).**
+`submit_cell.sh all base`, as smoked: the base model at 1e-4 and the rows with their recovery paths. The row gate
+`mv2-row-gate` 25918166 (it started on a CPU node 27 s later); the pass `mv2-train-base` in 13 links, 25918168 to
+25918171 and 25918173 to 25918181, the first if the gate ends well and each next when the one before it ends;
+`mv2-eval-dev-base` 25918182 to 25918184 and `mv2-eval-old300-base` 25918185 and 25918186, each chain starting if
+the pass's last link ends well. Results will be recorded here and in the cell's README.
 
-1. *The word for the pass and its evaluations.* The deploy and the smoke are done; `submit_cell.sh all base`
-   submits the row gate on a CPU node, the pass in 13 links after it, and the two evaluations after the pass.
+**Open before a submission** (as they stood before it; the submission settled 1 to 3).
+
+1. *The word for the pass and its evaluations.* Given on 2026-12-07.
 2. *Where the pass starts*: the base model at 1e-4 (the cell's default and the choice made for the first pass) or
    the first supervised pass's adapter at 3e-5. An RL adapter as the start needs a copy out of the RL cell's
-   directory, which needs its own word (decision 10).
+   directory, which needs its own word (decision 10). Submitted from the base model; a second pass from the first
+   pass's adapter would keep its output apart and is not submitted.
 3. *With or without the recovery paths* (the cost above). I recommend with: the first pass was trained that way.
-4. *The gate on the old cases.* They hold no phasors and no spectra, so a look, a reduction or a location is a
+   Submitted with them.
+4. *The gate on the old cases* (still open: it is how the result will be read). They hold no phasors and no spectra, so a look, a reduction or a location is a
    refused call there, which no row shows; and this pass has 1,257 training cases of the 14 old classes where the
    first pass had 2,398. The supervised adapter may read below the first pass's 198 of 247 on them; the gate (not
    worse than 215) is the phase's, with the fork RL. The 336 development cases of the old classes inside the new
