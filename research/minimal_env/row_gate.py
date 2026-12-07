@@ -17,7 +17,8 @@ rows meet the tokenizer.
 view first (the trainer's optimizer smoke steps on the first row, so the smoke meets the
 largest prompt), then the step kinds and actions in turn, in a seeded order.
 
-``suite`` cuts the first cases of a suite, the classes in turn.
+``suite`` cuts the first cases of a suite, the classes in turn.  The suite is a file or a
+folder (``research.minimal_env.suites``); the cut is always one file.
 """
 from __future__ import annotations
 
@@ -157,7 +158,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = disjoint_smoke_rows(args.train, args.validation, args.out_dir, train_rows=args.train_rows,
                                      validation_rows=args.validation_rows, seed=args.seed)
     elif args.command == "suite":
-        roots = json.loads(args.suite.read_text(encoding="utf-8"))
+        from research.minimal_env.suites import load_suite
+
+        roots = load_suite(args.suite)
         chosen = choose_roots(roots, args.roots)
         _atomic_write(args.output, json.dumps(chosen, sort_keys=True) + "\n")
         result = {"source": str(args.suite), "roots": len(chosen), "of": len(roots)}

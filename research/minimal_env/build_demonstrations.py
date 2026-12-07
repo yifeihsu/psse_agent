@@ -28,6 +28,15 @@ Outputs under ``--output-dir``:
 
 A held-out suite may be run with ``--no-rows`` for reference numbers; its rows must never
 be trained on.
+
+``--suite`` is a suite file or a suite folder (``research.minimal_env.suites``).
+``--contract minimal_env_v2`` builds the demonstrations of the cases with physical
+disturbances (``psse_env.minimal.truth``, "Physical disturbances"): the true reductions
+and locations beside the corrections, in the order the truth pass's search ends repaired
+in, with a look at a view only before the first action that reads its data.  The options
+of the second build (``--looks`` other than ``needed``, ``--refusals``,
+``--breakers-last``) were written for the six tools of ``minimal_env_v1`` and are refused
+under ``v2``.
 """
 from __future__ import annotations
 
@@ -46,10 +55,17 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from psse_env.minimal import truth  # noqa: E402
-from psse_env.minimal.env import DEFAULT_MAX_ACTIONS, DEFAULT_TABLE_VERSIONS, MinimalDiagnosisEnv  # noqa: E402
+from psse_env.minimal.env import (  # noqa: E402
+    CONTRACT,
+    CONTRACTS,
+    DEFAULT_MAX_ACTIONS,
+    DEFAULT_TABLE_VERSIONS,
+    MinimalDiagnosisEnv,
+)
 from psse_env.minimal.episode import compact  # noqa: E402
 from psse_env.minimal.kernel import DEFAULT_PROVIDER_OPTIONS, NumericalKernel  # noqa: E402
 from psse_env.minimal.rows import demonstration_rows, validate_row  # noqa: E402
+from research.minimal_env import suites  # noqa: E402
 
 BUILD_CONTRACT = "minimal_demonstration_build_v1"
 _ENV: MinimalDiagnosisEnv | None = None
@@ -57,21 +73,19 @@ _SETTINGS: dict[str, Any] = {}
 
 
 def load_suite(path: Path) -> list[dict[str, Any]]:
-    payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    if isinstance(payload, Mapping):
-        payload = payload.get("scenarios") or payload.get("roots") or []
-    return [dict(item) for item in payload]
+    """The cases of a suite file or of a suite folder (``research.minimal_env.suites``)."""
+    return suites.load_suite(path)
 
 
 def class_of(root: Mapping[str, Any]) -> str:
-    return str(((root.get("audit") or {}).get("compound") or {}).get("class") or (root.get("grouping") or {}).get("scenario_family") or "")
+    return suites.class_of(root)
 
 
 def _init_worker(settings: Mapping[str, Any]) -> None:
     global _ENV, _SETTINGS
     _SETTINGS = dict(settings)
     _ENV = MinimalDiagnosisEnv(NumericalKernel(**settings["provider_options"]), max_actions=int(settings["max_actions"]),
-                               table_versions=settings["table_versions"])
+                               table_versions=settings["table_versions"], contract=str(settings.get("contract") or CONTRACT))
 
 
 def _prompt_chars(rows: Sequence[Mapping[str, Any]]) -> list[int]:
@@ -186,7 +200,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=20261115)
     parser.add_argument("--roots", nargs="*", help="scenario ids to run (default: all)")
     parser.add_argument("--limit", type=int, default=None, help="run the first N cases only")
+    parser.add_argument("--contract", choices=CONTRACTS, default=CONTRACT,
+                        help="the environment's contract (minimal_env_v2: physical disturbances, their four tools and two views)")
+    parser.add_argument("--derived-case-dir", type=Path, default=None,
+                        help="where the numerical tools keep the network files they derive (default: the provider's own folder)")
     args = parser.parse_args(argv)
+    if args.contract != CONTRACT and (args.looks != truth.LOOK_NEEDED or args.refusals or args.breakers_last):
+        raise SystemExit(f"--looks other than {truth.LOOK_NEEDED}, --refusals and --breakers-last are options of {CONTRACT} only")
 
     roots = load_suite(args.suite)
     if args.roots:
@@ -212,6 +232,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.looks != truth.LOOK_NEEDED or args.refusals or args.breakers_last:
         # Recorded only when used, so the first build's settings read as they did.
         settings.update(looks=args.looks, refusals=bool(args.refusals), breakers_last=bool(args.breakers_last))
+    if args.contract != CONTRACT:
+        settings["contract"] = str(args.contract)  # recorded only when it is not the first build's, for the same reason
+    if args.derived_case_dir is not None:
+        args.derived_case_dir.mkdir(parents=True, exist_ok=True)
+        settings["provider_options"]["derived_case_dir"] = str(args.derived_case_dir.resolve())
     args.output_dir.mkdir(parents=True, exist_ok=True)
     started = time.time()
     episodes: list[dict[str, Any]] = []
