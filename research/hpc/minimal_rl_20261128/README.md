@@ -510,7 +510,7 @@ run's own count of 222. The estimate is about 26 to 28 card-hours by the first c
 clock if this chain is preempted as often. The watch is set on the evaluation after 25 steps and on the jobs
 (section 10).
 
-**2026-12-07, 15:18 to 15:45 UTC: the fork run's fourth evaluation, after 25 optimizer steps, solves 224 of the 247
+**2026-12-07, 15:18 to 15:35 UTC: the fork run's fourth evaluation, after 25 optimizer steps, solves 224 of the 247
 solvable cases against the 218 of its start.** 12 cases are gained and 6 lost (sign test p 0.24), so the count is
 still not separated from the start's in one pass; it is the highest of the 28 stored evaluations (the run's 222
 after 17 steps was), and their union stays at 238 of 247. Against the run's own 222: 5 gained, 3 lost. Eleven of the
