@@ -1,0 +1,452 @@
+{
+  "check": "archived Control iteration 0 labels only",
+  "checked_completion_sequences": 326,
+  "checked_prompt_hashes": 63,
+  "counts": {
+    "correction_groups": 12,
+    "correction_states": 36,
+    "own_failed": 16,
+    "own_solved": 16,
+    "protection_groups": 9,
+    "protection_states": 27,
+    "roots": 32,
+    "scored_calls": 183
+  },
+  "excluded": {
+    "extra_finish": 130,
+    "no_comparable_state": 11,
+    "noop": 49,
+    "refused_alternative": 216
+  },
+  "fork_payloads_sha256": "8f7c73a7759b12bac9bc85a6df9d6a8aa3b6b19d47720cba93743d5bd195621c",
+  "mean_u": 0.13244005048891747,
+  "mean_v": 0.07404079934245145,
+  "missing_observations": 4,
+  "old_top_success": 1,
+  "original_processor_supplied": false,
+  "prompt_representation": "retokenized",
+  "protected_finish": 1,
+  "refused_own": 2,
+  "scores_sha256": "462c23edc38a7293b0b78ccad42d7b6f16a937b945c48fc45c75648b228cb8f4",
+  "selected": [
+    {
+      "branches": [
+        -1,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ],
+      "kind": "soft",
+      "original": {
+        "arguments": {
+          "line": 6
+        },
+        "tool": "correct_parameters"
+      },
+      "original_status": "error",
+      "root": "r0_099bea994c20",
+      "state": 2
+    },
+    {
+      "branches": [
+        -1,
+        7,
+        8,
+        12
+      ],
+      "kind": "protect",
+      "original": {
+        "arguments": {
+          "breaker": "CB_4_B1_N3",
+          "status": "open"
+        },
+        "tool": "correct_topology"
+      },
+      "original_status": "ok",
+      "root": "r0_290b7a228860",
+      "state": 1
+    },
+    {
+      "branches": [
+        -1,
+        7,
+        8,
+        10,
+        11
+      ],
+      "kind": "soft",
+      "original": {
+        "arguments": {
+          "line": 1
+        },
+        "tool": "correct_parameters"
+      },
+      "original_status": "ok",
+      "root": "r0_34b6498a0d67",
+      "state": 1
+    },
+    {
+      "branches": [
+        -1,
+        13,
+        15,
+        16,
+        19
+      ],
+      "kind": "protect",
+      "original": {
+        "arguments": {
+          "line": 16
+        },
+        "tool": "correct_parameters"
+      },
+      "original_status": "ok",
+      "root": "r0_5247d29d752c",
+      "state": 2
+    },
+    {
+      "branches": [
+        -1,
+        14,
+        15,
+        19
+      ],
+      "kind": "protect",
+      "original": {
+        "arguments": {
+          "line": 13
+        },
+        "tool": "correct_parameters"
+      },
+      "original_status": "ok",
+      "root": "r0_5d3dbf8f6500",
+      "state": 2
+    },
+    {
+      "branches": [
+        -1,
+        7,
+        8,
+        10,
+        11
+      ],
+      "kind": "soft",
+      "original": {
+        "arguments": {
+          "meters": [
+            101
+          ]
+        },
+        "tool": "correct_measurements"
+      },
+      "original_status": "ok",
+      "root": "r0_6e8fc30b5c66",
+      "state": 1
+    },
+    {
+      "branches": [
+        -1,
+        7,
+        8,
+        10,
+        11
+      ],
+      "kind": "soft",
+      "original": {
+        "arguments": {
+          "line": 2
+        },
+        "tool": "correct_parameters"
+      },
+      "original_status": "ok",
+      "root": "r0_7ab25cdf3808",
+      "state": 1
+    },
+    {
+      "branches": [
+        -1,
+        20,
+        21,
+        25
+      ],
+      "kind": "protect",
+      "original": {
+        "arguments": {
+          "breaker": "CB_9_B1_N3",
+          "status": "open"
+        },
+        "tool": "correct_topology"
+      },
+      "original_status": "ok",
+      "root": "r0_7d54173a241a",
+      "state": 3
+    },
+    {
+      "branches": [
+        -1,
+        32,
+        34,
+        35
+      ],
+      "kind": "protect",
+      "original": {
+        "arguments": {
+          "line": 6
+        },
+        "tool": "correct_parameters"
+      },
+      "original_status": "ok",
+      "root": "r0_8e6a8f8d4207",
+      "state": 5
+    },
+    {
+      "branches": [
+        -1,
+        7,
+        8,
+        10,
+        11,
+        12
+      ],
+      "kind": "soft",
+      "original": {
+        "arguments": {
+          "breaker": "CB_5_L54_B1",
+          "status": "open"
+        },
+        "tool": "correct_topology"
+      },
+      "original_status": "ok",
+      "root": "r0_a3273dbb9432",
+      "state": 1
+    },
+    {
+      "branches": [
+        -1,
+        7,
+        8,
+        12
+      ],
+      "kind": "protect",
+      "original": {
+        "arguments": {
+          "breaker": "CB_Y1014_10N1_10N2",
+          "status": "open"
+        },
+        "tool": "correct_topology"
+      },
+      "original_status": "ok",
+      "root": "r0_a3734bf8d1e1",
+      "state": 1
+    },
+    {
+      "branches": [
+        -1,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17
+      ],
+      "kind": "soft",
+      "original": {
+        "arguments": {
+          "meters": [
+            46
+          ]
+        },
+        "tool": "correct_measurements"
+      },
+      "original_status": "ok",
+      "root": "r0_ad2356ed6b84",
+      "state": 2
+    },
+    {
+      "branches": [
+        -1,
+        7,
+        8,
+        10,
+        11
+      ],
+      "kind": "soft",
+      "original": {
+        "arguments": {
+          "line": 1
+        },
+        "tool": "correct_parameters"
+      },
+      "original_status": "ok",
+      "root": "r0_b74f2d62faab",
+      "state": 1
+    },
+    {
+      "branches": [
+        -1,
+        7,
+        8,
+        10,
+        11
+      ],
+      "kind": "soft",
+      "original": {
+        "arguments": {
+          "line": 4
+        },
+        "tool": "correct_parameters"
+      },
+      "original_status": "ok",
+      "root": "r0_b77fe36782e2",
+      "state": 1
+    },
+    {
+      "branches": [
+        -1,
+        30,
+        32,
+        33,
+        34,
+        35
+      ],
+      "kind": "soft",
+      "original": {
+        "arguments": {
+          "outcome": "resolved"
+        },
+        "tool": "finish"
+      },
+      "original_status": "ok",
+      "root": "r0_bc76c98e7790",
+      "state": 5
+    },
+    {
+      "branches": [
+        -1,
+        7,
+        8,
+        10,
+        11,
+        12
+      ],
+      "kind": "soft",
+      "original": {
+        "arguments": {
+          "meters": [
+            39
+          ]
+        },
+        "tool": "correct_measurements"
+      },
+      "original_status": "ok",
+      "root": "r0_d37dededba3a",
+      "state": 1
+    },
+    {
+      "branches": [
+        -1,
+        7,
+        8,
+        10,
+        11
+      ],
+      "kind": "soft",
+      "original": {
+        "arguments": {
+          "line": 2
+        },
+        "tool": "correct_parameters"
+      },
+      "original_status": "ok",
+      "root": "r0_d939af3a0999",
+      "state": 1
+    },
+    {
+      "branches": [
+        -1,
+        8,
+        12
+      ],
+      "kind": "protect",
+      "original": {
+        "arguments": {
+          "breaker": "CB_13R3_13R4",
+          "status": "open"
+        },
+        "tool": "correct_topology"
+      },
+      "original_status": "ok",
+      "root": "r0_d9673e66929b",
+      "state": 1
+    },
+    {
+      "branches": [
+        -1,
+        7,
+        8
+      ],
+      "kind": "protect",
+      "original": {
+        "arguments": {
+          "line": 4
+        },
+        "tool": "correct_parameters"
+      },
+      "original_status": "ok",
+      "root": "r0_e0df0983e84f",
+      "state": 1
+    },
+    {
+      "branches": [
+        -1,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25
+      ],
+      "kind": "soft",
+      "original": {
+        "arguments": {
+          "line": 17
+        },
+        "tool": "correct_parameters"
+      },
+      "original_status": "error",
+      "root": "r0_e496d3895e4a",
+      "state": 3
+    },
+    {
+      "branches": [
+        -1,
+        13,
+        15,
+        16,
+        17,
+        19
+      ],
+      "kind": "protect",
+      "original": {
+        "arguments": {
+          "outcome": "resolved"
+        },
+        "tool": "finish"
+      },
+      "original_status": "ok",
+      "root": "r0_feb4da539237",
+      "state": 2
+    }
+  ],
+  "soft_top_success": 8,
+  "tokenizer_hashes": {
+    "chat_template.jinja": "85a08664d16d8f3be4416c92427b3ac10df1024ac566cc0b4bc3bab409393f98",
+    "tokenizer.json": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+    "tokenizer_config.json": "f9b09c46dead6fd89db0676d9977397a40f90f8d561db5529ebf9425c09a747f"
+  },
+  "unique_archived_scores_used": 183
+}

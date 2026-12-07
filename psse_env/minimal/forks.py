@@ -148,6 +148,8 @@ class ForkSettings:
     deterrence_harm_margin: float = 0.25
     deterrence_min_own_return: float = 0.5
     deterrence_min_prob: float = 0.05
+    #: Preserve every own observation and replay metadata for grouped action comparisons.
+    save_all_observations: bool = False
 
     @classmethod
     def from_mapping(cls, payload: Mapping[str, Any] | None) -> "ForkSettings":
@@ -192,7 +194,8 @@ class ForkSettings:
             raise ValueError("forks.tool_beam_size must be a positive integer")
         if self.state_beam_size > 0 and self.own_tool_samples > 0:
             raise ValueError("use state_beam_size instead of legacy own_tool_samples")
-        for name in ("stop_on_refused_call", "ignore_noop_inspect", "skip_unbeatable_cases", "earlier_beam_rows"):
+        for name in ("stop_on_refused_call", "ignore_noop_inspect", "skip_unbeatable_cases", "earlier_beam_rows",
+                     "save_all_observations"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"forks.{name} must be true or false")
         if self.earlier_beam_rows and not (self.state_beam_size > 0 and self.tool_beam_size == 1):
@@ -262,11 +265,43 @@ def class_of(root: Mapping[str, Any]) -> str:
                or (root.get("grouping") or {}).get("scenario_family") or "")
 
 
+def informative_inspect(observation: Mapping[str, Any], step: Mapping[str, Any],
+                        following: Mapping[str, Any] | None = None) -> bool:
+    """An executed inspection that exposes evidence, ignoring the action log and budget.
+
+    With no subsequent decision, the execution and pre-call visibility checks
+    suffice for the audit flag. Such a final inspection has no eligible successor.
+    """
+    action = step.get("action")
+    if (step.get("status") != "ok" or not isinstance(action, Mapping)
+            or action.get("tool") != INSPECT or is_noop_inspect(observation, action)):
+        return False
+    if following is None:
+        return True
+    arguments = action["arguments"]
+    version = arguments.get("version", observation["current_version"])
+    before, after = ({v["version"]: v for v in o["versions"]}[version] for o in (observation, following))
+    if arguments["view"] == VIEW_ESTIMATE:
+        return "meters" in after["estimate"]
+    new = after.get("substation") or {}
+    old = before.get("substation") or {}
+    if not old and new:
+        return True
+    if "breakers" not in old:
+        return "breakers" in new
+    # A failed request to compute a new flip can still leave an unchanged table.
+    def tested(table):
+        return {r["cb"] for r in table.get("breakers", []) if r.get("flip_chi_square") is not None}
+
+    return bool(tested(new) - tested(old))
+
+
 class _Recorder:
     """The policy, keeping every state it was asked at and what it answered."""
 
-    def __init__(self, policy: Any) -> None:
+    def __init__(self, policy: Any, *, keep_digest: bool = False) -> None:
         self.policy = policy
+        self.keep_digest = keep_digest
         self.states: list[dict[str, Any]] = []
 
     @property
@@ -282,6 +317,9 @@ class _Recorder:
             state["raised"] = f"{type(exc).__name__}: {exc}"
             raise
         state["action"] = copy.deepcopy(action)
+        if self.keep_digest:
+            generation = getattr(self.policy, "last_generation", None) or {}
+            state["prompt_digest"] = generation.get("prompt_token_digest")
         return action
 
 
@@ -387,10 +425,22 @@ def _brief_action(action: Any) -> Any:
     return None if action is None else str(action)[:600]
 
 
+def _episode_details(episode: Mapping[str, Any]) -> dict[str, Any]:
+    """Audit-only metadata, outside observations. Budget exhaustion is a natural terminal outcome."""
+    steps = episode["steps"]
+    return {
+        "reward": episode["reward"],
+        "damage": episode["score"]["physical"]["damage"],
+        "policy_errors": [step["policy_error"] for step in steps if step.get("policy_error")],
+        "generation_truncated": any((step.get("policy_metrics") or {}).get("hit_max_new_tokens") for step in steps),
+    }
+
+
 def run_branch(root: Mapping[str, Any], *, env: MinimalDiagnosisEnv, policy: Any, prefix: Sequence[Any],
                digests: Sequence[str], tool: str, weights: RewardWeights | None = None, forced_policy: Any | None = None,
                seen: set[str] | None = None, given: Mapping[str, Any] | None = None,
-               stop_on_refused_call: bool = False, ignore_noop_inspect: bool = False) -> dict[str, Any]:
+               stop_on_refused_call: bool = False, ignore_noop_inspect: bool = False,
+               keep_details: bool = False) -> dict[str, Any]:
     """One branch: the prefix replayed, ``tool`` forced at the state after it, the policy to the end.
 
     ``return`` and the outcome are those of the whole episode, as scored for any episode; they mean something
@@ -429,6 +479,8 @@ def run_branch(root: Mapping[str, Any], *, env: MinimalDiagnosisEnv, policy: Any
         record["noop"] = True
     if fork.stopped_early:
         record["stopped_early"] = True
+    if keep_details:
+        record.update(_episode_details(episode), stopped_early=fork.stopped_early)
     return record
 
 
@@ -556,7 +608,9 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
     Returns ``{"record": ..., "observations": {state: observation}}``: the record of the own episode and of every
     branch, with ``better`` (:func:`better_branches`), and the observation of every state with a carried-out
     branch above the own return, which is what a training row of that state is rendered from (every state
-    ``better_branches`` can keep, so the update may read the record with another ``min_gain``).
+    ``better_branches`` can keep, so the update may read the record with another ``min_gain``). With
+    ``save_all_observations``, every own state is saved with its replay and token digests, independently
+    of both legacy selectors. Branch indices refer to the original, unfiltered list in that case file.
 
     ``canonical(observation, action, forced_ids)`` is asked, for a forced call whose tokens the policy recorded,
     whether the tokens the harness gave are how that call's own rendering starts; the answer is kept on the
@@ -564,13 +618,14 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
     """
     settings = settings or ForkSettings(enabled=True)
     started = time.perf_counter()
-    recorder = _Recorder(policy)
+    recorder = _Recorder(policy, keep_digest=settings.save_all_observations)
     own = run_episode(env_factory(), root, recorder, weights=weights, keep_observations=False)
     states = recorder.states
     digests = [state_digest(state["observation"]) for state in states]
     replay = [None if state["raised"] else state["action"] for state in states]
     own_steps = own["steps"]
     branches: list[dict[str, Any]] = []
+    own_beam_ranks: dict[int, int] = {}
     skipped_refusal_states = 0
     own_return = float(own["reward"]["total"])
     ceiling = max_episode_reward(weights, min_actions=1)
@@ -645,6 +700,11 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
                         "completion_token_ids": [int(v) for v in gen_rec.get("completion_token_ids") or []],
                         "forced_prefix_tokens": int(gen_rec["forced_prefix_tokens"]),
                     }
+                if settings.save_all_observations and gen_rec is not None:
+                    from psse_env.dagger.preliminary_e2b_eval import MAX_NEW_TOKENS
+
+                    if int(gen_rec.get("generated_tokens", 0)) >= MAX_NEW_TOKENS:
+                        gen_info = {**(gen_info or {}), "generation_truncated": True}
                 plan.append((cand_tool, ARGUMENTS_BEAM, None, beam_rank, copy.deepcopy(dict(cand_action)), gen_info))
 
         for tool in tools:
@@ -671,7 +731,8 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
             branch = run_branch(root, env=env_factory(), policy=policy, prefix=replay[:index], digests=digests[: index + 1],
                                 tool=tool, weights=weights, forced_policy=argument_policy if arguments == ARGUMENTS_SAMPLED else None,
                                 seen=seen, given=given, stop_on_refused_call=settings.stop_on_refused_call,
-                                ignore_noop_inspect=settings.ignore_noop_inspect)
+                                 ignore_noop_inspect=settings.ignore_noop_inspect,
+                                 keep_details=settings.save_all_observations)
             branch["arguments"] = arguments
             if sample is not None:
                 branch["sample"] = int(sample)
@@ -680,10 +741,14 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
             generation = branch.pop("forced_generation", None) or gen_info
             if branch["status"] == STATUS_RAN:
                 seen.add(signature(branch["action"]))
-            if generation is not None:
+            if generation and generation.get("generation_truncated"):
+                branch["generation_truncated"] = True
+            if generation and generation.get("forced_prefix_tokens"):
                 branch["forced_prefix_tokens"] = int(generation["forced_prefix_tokens"])
+                forced_ids = generation["completion_token_ids"][: generation["forced_prefix_tokens"]]
+                if settings.save_all_observations:
+                    branch["forced_prefix_ids"] = list(forced_ids)
                 if canonical is not None and isinstance(branch.get("action"), Mapping) and branch["status"] in (STATUS_RAN, STATUS_DUPLICATE):
-                    forced_ids = generation["completion_token_ids"][: generation["forced_prefix_tokens"]]
                     try:
                         branch["prefix_canonical"] = bool(canonical(state["observation"], branch["action"], forced_ids))
                     except ValueError:
@@ -697,6 +762,8 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
                 rank = state_beam_ranks.get(signature(branch["action"]))
                 if rank is not None:
                     branch["state_beam_rank"] = int(rank)
+        if settings.save_all_observations and signature(own_action) in state_beam_ranks:
+            own_beam_ranks[index] = state_beam_ranks[signature(own_action)]
     score = own["score"]
     record: dict[str, Any] = {
         "contract": FORK_CONTRACT,
@@ -733,6 +800,26 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
         )
         record["harmful"] = harmful
         kept_states.update(int(item["state"]) for item in harmful)
+    if settings.save_all_observations:
+        kept_states = set(range(len(states)))
+        bundle = getattr(policy, "_bundle", None)
+        record["continuation_policy"] = {
+            "class": type(policy).__name__,
+            **{k: str(getattr(bundle, k)) for k in ("model_id", "model_revision", "adapter_snapshot_path")
+               if getattr(bundle, k, None) is not None},
+        }
+        record["own"].update(_episode_details(own))
+        for i, step in enumerate(record["own"]["steps"]):
+            following = states[i + 1]["observation"] if i + 1 < len(states) else None
+            step.update(state_digest=digests[i], prompt_digest=states[i].get("prompt_digest"),
+                        informative_inspect=informative_inspect(states[i]["observation"], step, following))
+            if i in own_beam_ranks:
+                step["state_beam_rank"] = own_beam_ranks[i]
+        for i, branch in enumerate(branches):
+            branch["branch_index"] = i
+    else:
+        # Preserve the legacy on-disk settings payload for the default path.
+        record["settings"].pop("save_all_observations", None)
     observations = {str(index): states[index]["observation"] for index in sorted(kept_states)}
     return {"record": record, "observations": observations}
 

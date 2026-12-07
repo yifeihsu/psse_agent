@@ -160,6 +160,36 @@ class SettingsTests(unittest.TestCase):
 
 
 class ForkCaseTests(unittest.TestCase):
+    def test_full_collection_keeps_all_prompts_and_terminal_components(self) -> None:
+        from psse_env.rl.prompt_digest import prompt_token_digest
+
+        class Observer(_Model):
+            def act(self, observation):
+                self.last_generation = {"prompt_token_digest": prompt_token_digest([observation["budget"]["used"]])}
+                if not observation["history"]:
+                    return {"tool": "inspect", "arguments": {"view": "breakers"}}
+                return super().act(observation)
+
+        root, order = ROOTS["cb2_split"], ORDERS["cb2_split"]
+        settings = ForkSettings(enabled=True, save_all_observations=True, ignore_noop_inspect=True,
+                                stop_on_refused_call=True, min_gain=10.)
+        payload = fork_case(root, env_factory=_env, policy=Observer(order), settings=settings)
+        r = payload["record"]
+        self.assertFalse(r["better"])
+        self.assertEqual(len(payload["observations"]), r["states"])
+        self.assertTrue(r["own"]["steps"][0]["informative_inspect"])
+        for t, step in enumerate(r["own"]["steps"]):
+            self.assertEqual(step["state_digest"], state_digest(payload["observations"][str(t)]))
+            self.assertEqual(step["prompt_digest"], prompt_token_digest([t]))
+        self.assertEqual(r["own"]["reward"]["total"], r["own"]["return"])
+        for j, branch in enumerate(r["branches"]):
+            self.assertEqual(branch["branch_index"], j)
+            if branch["status"] == STATUS_RAN:
+                self.assertEqual(branch["reward"]["total"], branch["return"])
+                self.assertIn("damage", branch)
+                self.assertIn("stopped_early", branch)
+        json.dumps(payload, allow_nan=False)
+
     def test_a_claim_without_a_correction_is_beaten_by_the_forced_correction(self) -> None:
         root, order = ROOTS["control_meter"], ORDERS["control_meter"]
         model = _Model(order, stop_after=0)

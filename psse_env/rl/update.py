@@ -74,8 +74,9 @@ import shutil
 import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping, Protocol, Sequence
 
+from psse_env.rl.checkpoint_files import publish
 from psse_env.rl.prompt_digest import prompt_token_digest
 from psse_env.rl.rows import TrainingRow
 
@@ -524,9 +525,31 @@ class UpdateReport:
     batch_digest: str | None = None
     #: Per optimizer step, with ``step_diagnostics``: :meth:`StepDiagnostics.summary`.
     diagnostics: list[dict[str, Any]] = field(default_factory=list)
+    auxiliary: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        report = asdict(self)
+        if self.auxiliary is None:
+            report.pop("auxiliary")
+        return report
+
+
+class AuxiliaryUpdate(Protocol):
+    """One frozen set of targets for an entire pass, separate from sampled rows.
+
+    Include all drawn roots, even those without a sampled row or target. The
+    caller's immutable digest binds the input model and the ordered candidate
+    tokens, labels, denominators and weighting settings. A control uses this
+    same schedule with a no-op callback. apply adds to the existing base
+    gradients and returns a finite JSON report. It must restore model mode,
+    leave empty gradients absent, and never step or clip the optimizer.
+    """
+
+    roots: Sequence[str]
+    digest: str
+
+    def apply(self, model: Any, *, roots: tuple[str, ...], chunk_count: int,
+              chunk_index: int) -> Mapping[str, Any]: ...
 
 
 def row_kind(row: TrainingRow) -> str:
@@ -936,10 +959,20 @@ class UpdateCheckpoint:
 
 
 def _commit_state(checkpoint: UpdateCheckpoint, state: Mapping[str, Any]) -> None:
+    if "auxiliary_plan" in state:
+        # Base forwards may use dropout. Restore their streams also when an
+        # interrupted candidate pass is replayed from the preceding boundary.
+        import torch
+
+        state = dict(state)
+        streams = [torch.get_rng_state()]
+        if torch.cuda.is_initialized():
+            streams.extend(torch.cuda.get_rng_state_all())
+        state["torch_rng"] = [bytes(stream.tolist()).hex() for stream in streams]
     checkpoint.directory.mkdir(parents=True, exist_ok=True)
     temporary = checkpoint.state_path.with_suffix(".json.tmp")
     temporary.write_text(json.dumps(dict(state), indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    temporary.replace(checkpoint.state_path)
+    publish(temporary, checkpoint.state_path)
     keep = {str(state.get("model_dir") or ""), str(state.get("optimizer_file") or ""), str(state.get("grads_file") or "")}
     for path in checkpoint.directory.iterdir():
         if path.name in {"state.json"} or path.name in keep:
@@ -1121,6 +1154,41 @@ def _group_chunks(rows: Sequence[TrainingRow], settings: UpdateSettings) -> list
     return chunks
 
 
+def _fixed_root_chunks(rows: Sequence[TrainingRow], roots: Sequence[str], seed: int,
+                       planned: int) -> tuple[list[list[str]], list[list[int]]]:
+    """Deal every root once, independently of rewards and auxiliary selection."""
+    order = list(roots)
+    if not order or len(set(order)) != len(order) or not all(isinstance(r, str) and r for r in order):
+        raise ValueError("auxiliary roots must be distinct nonempty strings")
+    random.Random(seed).shuffle(order)
+    count = min(planned, len(order))
+    plan = [order[j::count] for j in range(count)]
+    slot = {root: j for j, group in enumerate(plan) for root in group}
+    chunks: list[list[int]] = [[] for _ in plan]
+    for i, row in enumerate(rows):
+        if row.root not in slot:
+            raise ValueError(f"base row outside the auxiliary root schedule: {row.root}")
+        chunks[slot[row.root]].append(i)
+    # The first on-policy check and own clip baseline need sampled rows before
+    # any parameter change. Rotate intact blocks only if the first has none.
+    first = next(j for j, block in enumerate(chunks) if block)
+    return plan[first:] + plan[:first], chunks[first:] + chunks[:first]
+
+
+def _auxiliary_manifest(auxiliary: AuxiliaryUpdate, root_chunks: list[list[str]],
+                        rows: Sequence[TrainingRow]) -> dict[str, Any]:
+    if not isinstance(auxiliary.digest, str) or not auxiliary.digest.strip():
+        raise ValueError("auxiliary update needs a frozen input digest")
+    # Supplement the historical batch_digest, which predates sampler clipping
+    # and does not include the sampling record or token-aligned side inputs.
+    h = hashlib.sha256()
+    for row in rows:
+        h.update(json.dumps([row.sampling_logprobs, row.trajectory_tokens, row.attention_mask,
+                             row.completion_mask, row.side_inputs], sort_keys=True,
+                            separators=(",", ":"), allow_nan=False).encode("utf-8"))
+    return {"digest": auxiliary.digest, "root_chunks": root_chunks, "base_inputs_digest": h.hexdigest()}
+
+
 def _split_groups(rows: Sequence[TrainingRow], chunks: Sequence[Sequence[int]]) -> int:
     """How many groups (roots) have policy rows in more than one optimizer step."""
 
@@ -1292,6 +1360,7 @@ def policy_gradient_update(
     reference_logprobs: Callable[[TrainingRow], Any] | None = None,
     progress: Callable[[Mapping[str, Any]], None] | None = None,
     checkpoint: UpdateCheckpoint | None = None,
+    auxiliary: AuxiliaryUpdate | None = None,
 ) -> UpdateReport:
     """Apply ``settings.optimizer_steps`` AdamW steps over ``rows`` and report the losses.
 
@@ -1308,7 +1377,11 @@ def policy_gradient_update(
     not ``None``.  ``optimizer`` is the optimizer to step: a new AdamW when
     ``None``, or one the caller continues across updates
     (:func:`build_optimizer`); a resumed call loads the checkpoint's
-    optimizer state over either.
+    optimizer state over either. With an AuxiliaryUpdate, the root schedule
+    is fixed before considering auxiliary labels. Each callback sees the
+    accumulated, individually bounded base gradients before the one global
+    clip and step. A preemption inside it replays the entire callback from
+    the last committed base gradients, never a partially added group.
     """
 
     import torch
@@ -1340,13 +1413,23 @@ def policy_gradient_update(
     # Whether the optimizer is new is read before a checkpoint's state is loaded over it, so a
     # resumed update plans the steps the interrupted one planned (which its checkpoint also records).
     fresh = optimizer_steps_taken(optimizer.state_dict()) == 0
+    if auxiliary is not None and state is not None and "fresh_optimizer" in state:
+        fresh = bool(state["fresh_optimizer"])
     planned = int(settings.optimizer_steps)
     if settings.fresh_optimizer_steps is not None:
         if state is not None and state.get("planned_steps") is not None:
             planned = int(state["planned_steps"])
         elif fresh:
             planned = int(settings.fresh_optimizer_steps)
-    chunks = _chunks(rows, settings if planned == settings.optimizer_steps else replace(settings, optimizer_steps=planned))
+    auxiliary_plan = None
+    auxiliary_steps: list[dict[str, Any]] = []
+    if auxiliary is None:
+        chunks = _chunks(rows, settings if planned == settings.optimizer_steps else replace(settings, optimizer_steps=planned))
+    else:
+        if settings.chunk_by != "group" or any(row.supervised for row in rows):
+            raise ValueError("auxiliary updates require group chunking and no legacy supervised rows")
+        root_chunks, chunks = _fixed_root_chunks(rows, auxiliary.roots, settings.seed, planned)
+        auxiliary_plan = _auxiliary_manifest(auxiliary, root_chunks, rows)
     accounting = row_accounting(rows, chunks)
     if not accounting["each_row_once"]:
         raise RuntimeError(f"the deal of rows to optimizer steps is not one pass over the batch: {accounting}")
@@ -1373,6 +1456,8 @@ def policy_gradient_update(
     partial_clip: Mapping[str, Any] = {}
     resumed_from: dict[str, Any] | None = None
     extra_state: dict[str, Any] = {}
+    if auxiliary_plan is not None:
+        extra_state.update(auxiliary_plan=auxiliary_plan, auxiliary_steps=auxiliary_steps, fresh_optimizer=fresh)
     if settings.chunk_by != "trajectory":
         # Recorded so that a resumed update cannot continue under the other chunking (same row and
         # step counts, other rows per step); left out under the default, whose state reads as before.
@@ -1390,6 +1475,29 @@ def policy_gradient_update(
         extra_state["step_diagnostics"] = diagnostic_steps
         extra_state["partial_diagnostics"] = {}
     if state is not None:
+        if state.get("auxiliary_plan") != auxiliary_plan:
+            raise RuntimeError("checkpoint auxiliary digest, root schedule or sampled inputs changed")
+        if auxiliary is not None:
+            auxiliary_steps.extend(state["auxiliary_steps"])
+            completed = int(state["completed_chunks"])
+            if not 0 <= completed <= len(chunks) or len(auxiliary_steps) != completed:
+                raise RuntimeError("checkpoint auxiliary cursor does not match completed chunks")
+            if sum(step["stepped"] for step in auxiliary_steps) != len(state["grad_norms"]):
+                raise RuntimeError("checkpoint auxiliary optimizer step count changed")
+            if any(step["chunk_index"] != i for i, step in enumerate(auxiliary_steps)):
+                raise RuntimeError("checkpoint auxiliary chunk order changed")
+            if hasattr(auxiliary, "weights") and any(
+                step["result"].get("weights") != auxiliary.weights for step in auxiliary_steps
+            ):
+                raise RuntimeError("checkpoint auxiliary calibration weights changed")
+            if not state.get("optimizer_file") or (completed and checkpoint.model_dir() is None):
+                raise RuntimeError("missing auxiliary checkpoint model or optimizer")
+            if not all(state.get(k) for k in ("plan_digest", "batch_digest", "settings")):
+                raise RuntimeError("incomplete auxiliary checkpoint provenance")
+            done = int(state.get("chunk_rows_done") or 0)
+            if done < 0 or (done and (completed == len(chunks) or done > len(chunks[completed])
+                                      or not state.get("grads_file"))):
+                raise RuntimeError("invalid auxiliary checkpoint base row cursor")
         if int(state.get("row_count", -1)) != len(rows) or int(state.get("chunk_count", -1)) != len(chunks):
             raise RuntimeError("the update checkpoint was written for a different batch of rows")
         if state.get("batch_digest") and str(state["batch_digest"]) != digest:
@@ -1468,7 +1576,12 @@ def policy_gradient_update(
         elif start_chunk > 0 or (checkpoint is not None and checkpoint.model_dir() is not None):
             raise RuntimeError("the update checkpoint has no clip baseline although an optimizer step was applied")
         else:
-            training_old = _partial_baseline(checkpoint, rows, torch, digest)
+            baseline_digest = digest
+            if auxiliary_plan is not None:
+                baseline_digest = hashlib.sha256(json.dumps(
+                    [digest, auxiliary_plan, settings.as_dict()], sort_keys=True, allow_nan=False
+                ).encode("utf-8")).hexdigest()
+            training_old = _partial_baseline(checkpoint, rows, torch, baseline_digest)
             if training_old:
                 resumed_from = {"completed_chunks": 0, "chunk_rows_done": 0, "baseline_rows_done": len(training_old)}
             model.eval()
@@ -1483,7 +1596,7 @@ def policy_gradient_update(
                         )
                     if checkpoint is not None and (index + 1) % checkpoint.every_rows == 0 and index + 1 < len(rows):
                         _save_tensors(checkpoint.directory / PARTIAL_BASELINE_FILE,
-                                      {"rows": len(rows), "logprobs": training_old, "batch_digest": digest}, torch)
+                                      {"rows": len(rows), "logprobs": training_old, "batch_digest": baseline_digest}, torch)
                         if progress is not None:
                             progress({"clip_baseline_rows": index + 1, "rows": len(rows)})
             if checkpoint is not None:
@@ -1492,6 +1605,16 @@ def policy_gradient_update(
                 extra_state["old_logprobs_file"] = "old_logprobs.pt"
     clip_threshold = math.log(1.0 + float(settings.clip_ratio)) if settings.clip_ratio is not None else math.log(1.2)
 
+    if auxiliary is not None and state is None:
+        # Rollout and frozen scoring can consume different RNG streams across arms.
+        torch.manual_seed(settings.seed)
+    if auxiliary is not None and state is not None:
+        streams = [torch.tensor(list(bytes.fromhex(value)), dtype=torch.uint8) for value in state["torch_rng"]]
+        torch.set_rng_state(streams[0])
+        if len(streams) > 1:
+            if len(streams) != torch.cuda.device_count() + 1:
+                raise RuntimeError("CUDA device count changed since the auxiliary checkpoint")
+            torch.cuda.set_rng_state_all(streams[1:])
     model.train()
     for chunk_index in range(start_chunk, len(chunks)):
         chunk = chunks[chunk_index]
@@ -1525,6 +1648,7 @@ def policy_gradient_update(
             chunk_lifecycle = partial_lifecycle
             chunk_supervised = partial_supervised
         weight = weights[chunk_index]
+        base_kl_loss = float(state["partial_base_kl_loss"]) if auxiliary is not None and first_row else 0.0
         chunk_row_multiplicity = sum(int(rows[index].multiplicity) for index in chunk)
         for position in range(first_row, len(chunk)):
             row = rows[chunk[position]]
@@ -1661,8 +1785,15 @@ def policy_gradient_update(
                 loss.backward()
             if kl_term is not None:
                 chunk_kl += float(multiplicity) * float(kl_term.mean().detach()) / max(1, chunk_row_multiplicity)
+                if auxiliary is not None:
+                    # The historical 'kl' is a row mean. Keep the actual
+                    # objective's token weights and beta in the new report.
+                    base_kl_loss += float(kl_loss.detach())
             done = position + 1
-            if checkpoint is not None and done < len(chunk) and done % checkpoint.every_rows == 0:
+            if checkpoint is not None and (
+                (done < len(chunk) and done % checkpoint.every_rows == 0)
+                or (auxiliary is not None and done == len(chunk))
+            ):
                 _save_partial(checkpoint, model, optimizer,
                               state_base={**_state_base(rows, chunks, chunk_index, policy_losses, kls, grad_norms,
                                                         lifecycle_losses, supervised_losses),
@@ -1673,6 +1804,7 @@ def policy_gradient_update(
                                           "partial_on_policy": check.state(),
                                           "clip_checks": list(clip_summaries),
                                           "partial_clip": clip_check.state(),
+                                          **({"partial_base_kl_loss": base_kl_loss} if auxiliary is not None else {}),
                                           **extra_state,
                                           **({"partial_diagnostics": diagnostics.partial_state()} if diagnostics is not None else {})},
                               rows_done=done, partial_policy=chunk_policy, partial_kl=chunk_kl,
@@ -1690,22 +1822,48 @@ def policy_gradient_update(
                     f"{gap['rows_without_record']} rows without a record; decision tokens: {gap['uncertain_tokens']} "
                     f"with mean gap {gap['uncertain_mean_abs_log_ratio']}. The update was not applied."
                 )
-        if diagnostics is not None:
-            diagnostics.before_step(parameters)
-        grad_norm = float(torch.nn.utils.clip_grad_norm_(parameters, settings.max_grad_norm))
-        optimizer.step()
-        if diagnostics is not None:
-            diagnostic_steps.append(diagnostics.summary(rows, parameters, grad_norm=grad_norm))
-        policy_losses.append(chunk_policy)
-        kls.append(chunk_kl)
-        lifecycle_losses.append(chunk_lifecycle)
-        supervised_losses.append(chunk_supervised)
-        grad_norms.append(grad_norm)
-        if settings.bounds_rows:
-            row_summaries.append(bound.summary())
-        check_summaries.append(check.summary())
-        if settings.clip_ratio is not None:
-            clip_summaries.append(clip_check.summary())
+        if auxiliary is not None:
+            result = dict(auxiliary.apply(model, roots=tuple(root_chunks[chunk_index]),
+                                          chunk_count=len(chunks), chunk_index=chunk_index))
+            # Keep the in-memory and resumed reports identical, including
+            # conversion of immutable coefficient tuples to JSON arrays.
+            result = json.loads(json.dumps(result, allow_nan=False))
+        # A block can contain only auxiliary targets, or nothing at all. Do
+        # not advance Adam's moments on an empty block, even with zero buffers.
+        stepped = bool(chunk) or any(p.grad is not None and bool(torch.count_nonzero(p.grad)) for p in parameters)
+        grad_norm = 0.0
+        post_norm = 0.0
+        if stepped:
+            if diagnostics is not None:
+                diagnostics.before_step(parameters)
+            grad_norm = float(torch.nn.utils.clip_grad_norm_(parameters, settings.max_grad_norm,
+                                                            error_if_nonfinite=auxiliary is not None))
+            if auxiliary is not None:
+                clip_norms = {}
+                for p in parameters:
+                    if p.grad is not None:
+                        clip_norms.setdefault(p.device, []).append(torch.linalg.vector_norm(p.grad.detach().float()))
+                post_norm = math.hypot(*(float(torch.linalg.vector_norm(torch.stack(ns))) for ns in clip_norms.values()))
+            optimizer.step()
+            if diagnostics is not None:
+                diagnostic_steps.append(diagnostics.summary(rows, parameters, grad_norm=grad_norm))
+            policy_losses.append(chunk_policy)
+            kls.append(chunk_kl)
+            lifecycle_losses.append(chunk_lifecycle)
+            supervised_losses.append(chunk_supervised)
+            grad_norms.append(grad_norm)
+            if settings.bounds_rows:
+                row_summaries.append(bound.summary())
+            check_summaries.append(check.summary())
+            if settings.clip_ratio is not None:
+                clip_summaries.append(clip_check.summary())
+        if auxiliary is not None:
+            auxiliary_steps.append({
+                "chunk_index": chunk_index, "stepped": stepped, "result": result,
+                "base_counts": dict(weight), "base_kl_loss": base_kl_loss,
+                "base_loss": chunk_policy + chunk_lifecycle + base_kl_loss,
+                "pre_clip_norm": grad_norm, "post_clip_norm": post_norm,
+            })
         if checkpoint is not None:
             _save_step(checkpoint, model, optimizer, rows=rows, chunks=chunks, completed=chunk_index + 1,
                        policy_losses=policy_losses, kls=kls, grad_norms=grad_norms, row_summaries=row_summaries,
@@ -1714,7 +1872,8 @@ def policy_gradient_update(
             state = checkpoint.load_state()
         if progress is not None:
             progress({
-                "optimizer_step": chunk_index + 1,
+                "optimizer_step": len(grad_norms),
+                **({"auxiliary": auxiliary_steps[-1]} if auxiliary is not None else {}),
                 "rows": len(chunk),
                 "completion_tokens": tokens,
                 "policy_loss": chunk_policy,
@@ -1724,10 +1883,10 @@ def policy_gradient_update(
                 "supervised_loss": chunk_supervised,
                 "supervised_rows": weight["supervised_rows"],
                 "grad_norm": grad_norm,
-                "row_grad_norms": row_summaries[-1] if settings.bounds_rows else None,
-                "on_policy_check": check_summaries[-1],
-                "clip_check": clip_summaries[-1] if clip_summaries else None,
-                "movement": diagnostic_steps[-1].get("movement") if diagnostics is not None else None,
+                "row_grad_norms": row_summaries[-1] if stepped and settings.bounds_rows else None,
+                "on_policy_check": check_summaries[-1] if stepped else None,
+                "clip_check": clip_summaries[-1] if stepped and clip_summaries else None,
+                "movement": diagnostic_steps[-1].get("movement") if stepped and diagnostics is not None else None,
                 "elapsed_seconds": time.perf_counter() - started,
             })
     model.eval()
@@ -1736,7 +1895,7 @@ def policy_gradient_update(
         contract=UPDATE_CONTRACT,
         rows=len(rows),
         completion_tokens=sum(chunk_tokens),
-        optimizer_steps=len(chunks),
+        optimizer_steps=len(grad_norms),
         policy_loss=policy_losses,
         kl=kls,
         grad_norm=grad_norms,
@@ -1759,6 +1918,7 @@ def policy_gradient_update(
         planned_steps=planned,
         batch_digest=digest,
         diagnostics=[dict(item) for item in diagnostic_steps],
+        auxiliary={**auxiliary_plan, "steps": auxiliary_steps} if auxiliary_plan is not None else None,
     )
 
 
@@ -1908,7 +2068,7 @@ def _save_tensors(path: Path, payload: Any, torch_module: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     torch_module.save(payload, temporary)
-    temporary.replace(path)
+    publish(temporary, path)
 
 
 def _partial_baseline(checkpoint: UpdateCheckpoint | None, rows: Sequence[TrainingRow], torch_module: Any,
@@ -1944,8 +2104,14 @@ def _save_partial(checkpoint, model, optimizer, *, state_base, rows_done, partia
     # The diagnostics' split of the same gradient travels in the same file, under keys no parameter has.
     payload.update(components or {})
     torch.save(payload, temporary)
-    temporary.replace(checkpoint.directory / name)
+    publish(temporary, checkpoint.directory / name)
     previous = previous or {}
+    optimizer_file = previous.get("optimizer_file")
+    if "auxiliary_plan" in state_base and not optimizer_file:
+        # A first-block interruption can precede the first model checkpoint
+        # but still depend on Adam moments carried from the previous round.
+        optimizer_file = "optimizer_initial.pt"
+        _save_tensors(checkpoint.directory / optimizer_file, optimizer.state_dict(), torch)
     _commit_state(checkpoint, {
         **state_base,
         "chunk_rows_done": int(rows_done),
@@ -1955,7 +2121,7 @@ def _save_partial(checkpoint, model, optimizer, *, state_base, rows_done, partia
         "partial_supervised": float(partial_supervised),
         "grads_file": name,
         "model_dir": previous.get("model_dir"),
-        "optimizer_file": previous.get("optimizer_file"),
+        "optimizer_file": optimizer_file,
     })
 
 
@@ -1976,7 +2142,7 @@ def _save_step(checkpoint, model, optimizer, *, rows, chunks, completed, policy_
     optimizer_file = f"optimizer_{completed}.pt"
     temporary = checkpoint.directory / (optimizer_file + ".tmp")
     torch.save(optimizer.state_dict(), temporary)
-    temporary.replace(checkpoint.directory / optimizer_file)
+    publish(temporary, checkpoint.directory / optimizer_file)
     _commit_state(checkpoint, {
         **_state_base(rows, chunks, completed, policy_losses, kls, grad_norms, lifecycle_losses, supervised_losses),
         "row_grad_norms": list(row_summaries),
@@ -1998,6 +2164,7 @@ def _save_step(checkpoint, model, optimizer, *, rows, chunks, completed, policy_
 
 
 __all__ = [
+    "AuxiliaryUpdate",
     "CHUNKINGS",
     "COMPONENTS",
     "LOSS_NORMALIZATIONS",

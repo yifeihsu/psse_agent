@@ -52,6 +52,10 @@ is nowhere written: the forks are everywhere, and the truth enters through the r
 the harness's, so nothing after it is trained, and such a row has no sampling record, no advantage and no part
 in the KL term, like a truth-built example's.  ``evaluate_every`` evaluates every N-th iteration's adapter only.
 
+The optional ``counterfactual`` block selects the paired A/D/E/G design. It keeps the sampled rows
+separate from frozen candidate groups. Only the first rollout may be shared across arms. Omit the
+block to use the original driver, including its legacy supervised fork and deterrence rows.
+
 Settings that carry what the earlier RL arms measured (``rl_config_example.json`` beside this file sets them;
 docs/minimal_env_20261115.md, section 12, has the reasons):
 
@@ -133,6 +137,7 @@ from psse_env.rl.update import (  # noqa: E402
     save_optimizer_state,
 )
 from research.minimal_env import evaluate, truth_sequences  # noqa: E402
+from research.minimal_env import paired_training  # noqa: E402
 
 DRIVER_CONTRACT = "minimal_rl_driver_v1"
 #: A truth-built sequence replayed for a case none of whose samples was repaired.
@@ -264,6 +269,8 @@ class MinimalRLConfig:
     #: Do not advance past an update that shows a stop condition of ``psse_env.rl.integrity`` (a prompt that is
     #: not the sampled one, a row without its sampling record, a nonfinite loss, duplicated or missing work).
     stop_on_integrity_failure: bool = True
+    #: Empty preserves the legacy update, including B. See paired_training.Settings.
+    counterfactual: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: str | Path) -> "MinimalRLConfig":
@@ -332,6 +339,8 @@ class MinimalRLConfig:
         RootSampling.from_mapping(self.root_sampling).validate(self.roots_per_iteration)
         RowSettings.from_mapping(self.rows)
         focus = FocusSettings.from_mapping(self.focus)
+        if self.counterfactual:
+            paired_training.settings(self)
         if focus.enabled and (self.root_sampling or self.roots_per_iteration is not None):
             raise ValueError("focus draws an iteration's cases itself: leave root_sampling empty and roots_per_iteration null")
         if focus.examples and RowSettings.from_mapping(self.rows).preservation == "none":
@@ -747,6 +756,8 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
     if shard is None:
         (out / "roots.json").write_text(json.dumps([scenario_root(root) for root in drawn], indent=1) + "\n", encoding="utf-8")
     mine = shard_scenarios(drawn, shard)
+    if config.counterfactual:
+        paired_training.prepare_rollout(config, manifest, drawn, mine)
     limits = apply_prompt_limits(config)
     weights = RewardWeights.from_mapping(config.reward)
     store = TrajectoryStore(out / "trajectories")
@@ -794,6 +805,8 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
             result["truth_built_examples"] = truth_built_examples(config, drawn, focused["sequences"], store, out, weights)
     if forks.enabled:
         result["forks"] = fork_summary(fork_store, drawn)
+    if config.counterfactual:
+        result["paired_batch"] = paired_training.seal_rollout(config, manifest)
     _write_json(out / "rollout_summary.json", result)
     return result
 
@@ -1193,11 +1206,15 @@ def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Calla
     focus = config.focus_settings()
     examples = stored_examples(out, groups) if focus.examples else []
     forks = config.fork_settings()
-    forked = stored_forks(out, forks) if forks.enabled else []
+    paired = bool(config.counterfactual)
+    if paired:
+        paired_training.verify_rollout(config, manifest)
+    forked = stored_forks(out, forks) if forks.enabled and not paired else []
     if not informative_paired and not examples and not forked:
         report["update"] = None
         report["note"] = ("no case whose paired samples scored differently" + (" and no truth-built example" if focus.examples else "")
-                          + (" and no forced branch above the greedy episode" if forks.enabled else "")
+                          + ("; paired arms skip rounds without a base signal" if paired else
+                             " and no forced branch above the greedy episode" if forks.enabled else "")
                           + ": the adapter is carried over unchanged")
         _carry_adapter_over(manifest.current_adapter, next_adapter)
         report["adapter_out"] = str(next_adapter)
@@ -1208,6 +1225,9 @@ def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Calla
     checkpoint = UpdateCheckpoint(directory=out / "update_checkpoint", save_model=save_trained_adapter,
                                   every_rows=int(config.update_checkpoint_rows))
     resume_dir = checkpoint.model_dir()
+    saved_update = checkpoint.load_state() if paired else None
+    if saved_update and saved_update.get("model_dir") and resume_dir is None:
+        raise IntegrityError("paired update checkpoint is missing its saved student")
     start_adapter = str(resume_dir) if resume_dir is not None else manifest.current_adapter
     # The KL reference defaults to the run's starting adapter unless ``kl_reference_adapter`` names another.
     reference = (config.kl_reference_adapter or config.initial_adapter) if settings.beta_kl > 0.0 else None
@@ -1280,11 +1300,26 @@ def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Calla
                 carried = _carried_optimizer_file(config, manifest.iteration)
                 carried_state = load_optimizer_state(carried) if carried is not None else None
                 optimizer = build_optimizer(model, settings, carried_state)
+                if paired:
+                    paired_training.verify_optimizer(config, manifest.iteration, carried,
+                                                     optimizer_steps_taken(optimizer.state_dict()))
                 report["optimizer"] = {"carried_from": str(carried) if carried is not None else None,
                                        "steps_before": optimizer_steps_taken(carried_state),
                                        "continuity_since_iteration": _continuity_start(config, manifest.iteration)}
-            update = policy_gradient_update(model, rows, settings, optimizer=optimizer, progress=progress, checkpoint=checkpoint)
+            extra = {}
+            if paired:
+                auxiliary, details = paired_training.prepare_update(
+                    config, manifest, model, render_prompt=render, prompt_token_ids=prompt_ids,
+                    render_target=(target_function(config, manifest.current_adapter, processor) if forks.enabled else None),
+                    side_inputs=side_inputs, resuming=saved_update is not None,
+                )
+                report["counterfactual"] = details
+                extra["auxiliary"] = auxiliary
+            update = policy_gradient_update(model, rows, settings, optimizer=optimizer, progress=progress,
+                                            checkpoint=checkpoint, **extra)
             report["update"] = update.as_dict()
+            if paired:
+                report["counterfactual"]["weights"] = auxiliary.weights
             temporary = out / "adapter.tmp"
             if temporary.exists():
                 shutil.rmtree(temporary)
@@ -1296,7 +1331,8 @@ def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Calla
                 # Before the checkpoint goes: until then a restart resumes from it and writes this again.
                 save_optimizer_state(optimizer, out / OPTIMIZER_FILE)
                 report["optimizer"]["steps_after"] = optimizer_steps_taken(optimizer.state_dict())
-            shutil.rmtree(checkpoint.directory, ignore_errors=True)
+            if not paired:
+                shutil.rmtree(checkpoint.directory, ignore_errors=True)
     finally:
         del model
         _release_gpu()
@@ -1459,6 +1495,7 @@ def run_phase(config: MinimalRLConfig, phase: str, *, progress: Callable[[Mappin
         raise RuntimeError(f"the run is at phase {manifest.phase!r} of iteration {manifest.iteration}, not {phase!r}")
     if shard is not None and phase not in SHARDED_PHASES:
         raise ValueError(f"only the {', '.join(SHARDED_PHASES)} phases are sharded")
+    paired_training.bind_run(config)
     started = time.perf_counter()
     if phase == "baseline":
         result = phase_baseline(config, manifest, shard=shard, progress=progress)
@@ -1485,6 +1522,10 @@ def run_phase(config: MinimalRLConfig, phase: str, *, progress: Callable[[Mappin
             manifest.iteration += 1
             manifest.phase = "rollout"
         manifest.save(manifest_path)
+        if phase == "update" and config.counterfactual:
+            # A preemption before the manifest advances must still be able
+            # to resume the completed update, including its calibrated weights.
+            shutil.rmtree(iteration_dir(config, manifest.iteration) / "update_checkpoint", ignore_errors=True)
     print(json.dumps({"phase": phase, "shard": None if shard is None else f"{shard[0]}/{shard[1]}",
                       "iteration": manifest.iteration, "seconds": round(time.perf_counter() - started, 1),
                       "result": result}, default=str), flush=True)
@@ -1555,6 +1596,7 @@ def check(config: MinimalRLConfig) -> dict[str, Any]:
         "run_is_at": {"iteration": manifest.iteration, "phase": manifest.phase},
         "evaluate_every": int(config.evaluate_every),
         **({"focus": focused} if focused is not None else {}),
+        **({"counterfactual": asdict(paired_training.settings(config))} if config.counterfactual else {}),
         **({"forks": asdict(config.fork_settings())} if config.fork_settings().enabled else {}),
     }
 
