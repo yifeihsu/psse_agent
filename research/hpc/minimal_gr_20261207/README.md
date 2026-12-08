@@ -2,6 +2,8 @@
 
 Use **A.json** and **G-R.json** in this directory for the new comparison. The earlier physical-label A/D/E/G files remain available for reproduction. In particular, old A reads E's first batch and uses a privileged focus pool. Do not mix the two protocols. No job is submitted by any config builder or test here.
 
+The [preregistered protocol](fork_policy.tex) fixes the common configuration field `eta=0.25` before training. Only G-R uses the teacher. A carries the same value for the paired configuration fingerprint. The primary endpoint stays at +17 optimizer steps. The [offline audit](preregistration_audit.json) records the temperature comparison and the historical pool overlap. Neither is a training input. Compile the report with `latexmk -xelatex fork_policy.tex`.
+
 ## Information contract
 
 The claim covers this continuation from a fixed, historically supervised checkpoint. Its pretraining history and the simulator's benchmark construction are outside that claim. The simulator uses hidden physical references to score completed episodes. Only a finite total enters the learning path. Evaluation has separate access to the audit. The actor sees the same execution-only numerical evidence and action history as before.
@@ -12,7 +14,7 @@ The claim covers this continuation from a fixed, historically supervised checkpo
 - A does no forks. It publishes the first raw sample batch. G-R checks its identity, copies the samples and runs its own greedy branches with the original adapter. It does not read A's updated adapter. Later iterations use each arm's own policy and the same case plan.
 - G-R collects all replayable positions. Candidate proposal still uses the available tool interface, complete calls (including both possible finish declarations), and a width-two state beam. The selection and loss have no tool-name tests. Use the same prompt, prefix and budget, deduplicate complete calls, and exclude unverifiable or artificially terminated alternatives. Retain the real original call even after a refusal when the recorded continuation was natural and the call renders. Raw training fork records have an explicit field allowlist. Unknown fields, drift, missing provenance and stale cache identities are checked.
 - Let R0 be the original total. Include each nonconstant comparable state in **improve** when R0 < 0.55 and some alternative reaches 0.55, or **preserve** when R0 >= 0.55. Flat groups and low-only groups get no auxiliary loss. Retain all comparable calls in a selected group. A difference of 0.01 is eligible. High return is an operational category, not an exact physical label.
-- Both channels use conditional CE against softmax(z_old + R/0.5), where z sums the entire canonical call's log probabilities, including any forced tool prefix, on the unforced prompt. The auxiliary gradient coefficients are student minus teacher conditional probabilities. Two passes avoid holding a full state of forward graphs. Auxiliary data stay outside GRPO and reference denominators.
+- Both channels use conditional CE against softmax(z_old + R/0.25), where z sums the entire canonical call's log probabilities, including any forced tool prefix, on the unforced prompt. The auxiliary gradient coefficients are student minus teacher conditional probabilities. The largest component is reconstructed by the zero-sum identity. No small nonzero coefficient is clipped. The existing optimizer gradient norm limits still apply. Two passes avoid holding a full state of forward graphs. Auxiliary data stay outside GRPO and reference denominators.
 - Average states inside a root and then roots inside each channel. Scale each disjoint block by the planned number of blocks so a single rare label in a block does not dominate. Calibrate auxiliary coefficients on G-R's first complete update at 0.20 and 0.10 of the pre-global-clip base gradient norm and freeze them. Explicit fixed lambda_I and lambda_P are supported for controlled checks. Do not copy synthetic smoke coefficients. A channel without a usable first calibration signal needs investigation before continuing.
 - The repeat penalty and original action charge are unchanged. Parameter-fit cost remains zero. The legacy evaluation mean reward uses its own defaults. Do not reuse it as the training score. Main comparisons use greedy endpoints.
 
@@ -35,7 +37,7 @@ python -m research.minimal_env.audit_gr_screening --main "$MAIN" --output screen
 python -m research.minimal_env.check_scalar_archive --raw "$MAIN/tmp/experiment0_20261206/raw" --scores "$MAIN/output/pdf/experiment0_20261206/scores" --tokenizer-files "$TOKENIZER"
 ~~~
 
-The checked summaries live in ../../minimal_env/fixtures/gr_screening.json and scalar_archive_check.json. Seven historical batches give coverage only. Four of them have frozen scores. The scalar gate selects 177 improvement and 294 preservation positions on those recorded proposals. New draws, full-state collection and fresh decoding need not reproduce those counts.
+The checked summaries live in ../../minimal_env/fixtures/gr_screening.json and scalar_archive_check.json. The archive checker preserves the original 0.50 replay and its hashes. Seven historical batches give coverage only. Four of them have frozen scores. The scalar gate selects 177 improvement and 294 preservation positions on those recorded proposals. At 0.25 the highest-ranked complete candidate reaches the threshold at 119/177 improvement positions, up from 71/177 at 0.50. Preservation stays at 294/294. These are teacher rankings on archived candidates. New draws, full-state collection and unrestricted student decoding need separate measurement.
 
 ## Future execution order
 
@@ -80,7 +82,9 @@ Across the relevant RL, fork, invariance, comparison, probe and driver checks, 3
 
 On the same seven historical proposal batches, the scalar screen retained 237 of 240 physical rescue states and at least one rescue for 80 of 81 recoverable case-rounds. All 161 physically repaired alternatives below the cutoff were handed off. There is no measured student performance advantage for privileged screening. The old archives were collected under different sampling and cannot establish the effect on fresh training.
 
-The four-batch rendering check used cached compatible Gemma 4 tokenizer and chat-template files. It verified 2697 full calls against archived 12B token sequences and scoring-time prompt hashes. It did not load the original model. The new full-suite starting index, real 12B training, cluster resource usage and independent performance comparisons have not been run.
+The four-batch rendering check used cached compatible Gemma 4 tokenizer and chat-template files. It verified 2697 full calls against archived 12B token sequences and scoring-time prompt hashes. It did not load the original model.
+
+The shared starting index is complete. Its 2,550 totals split into 771 low and 1,779 high at 0.55. The teacher temperature is absent from the index identity because it affects only the auxiliary target after sampling. Reuse the sealed index for both checks. The earlier index closure reports the previous configuration, so retain that record separately. No A or G-R training outcome was available at registration.
 
 ## Restart evidence
 

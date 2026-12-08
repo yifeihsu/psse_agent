@@ -1,0 +1,182 @@
+{
+  "scope": "Offline aggregates only. Never used for training, case selection or gradient computation.",
+  "registered_eta": 0.25,
+  "threshold": 0.55,
+  "initial_index_sha256": "2e75b8c84acb138d67f46f2e8406bc952680ca101d5a0bb66efeaf103d9548fb",
+  "training_cases": 2550,
+  "low": 771,
+  "high": 1779,
+  "archive_baseline_fixture": "research/minimal_env/fixtures/scalar_archive_check.json",
+  "method": "Reuse the groups verified by check_scalar_archive at 0.50. Hold each group and old complete-call log probabilities fixed. Recompute ScalarGroup.targets for each eta. Top means the highest probability in that candidate set. Means weight states equally. Coefficients use student = old. A root-round counts once if any of its improvement states has a high-return teacher top choice.",
+  "all_four_batches": {
+    "improve_states": 177,
+    "improve_root_rounds": 50,
+    "preserve_states": 294,
+    "preserve_calls": 1648,
+    "preserve_own_prior_first": 291,
+    "preserve_own_max_return": 243,
+    "sweep": [
+      {
+        "eta": 0.5,
+        "improve_top_high": 71,
+        "improve_mean_high_mass": 0.384278,
+        "improve_mean_kl_nats": 0.429799,
+        "improve_any_top_high_root_rounds": 43,
+        "improve_peak_ge_099": 22,
+        "preserve_top_high": 294,
+        "preserve_abs_coeff_le_1e_6": 399
+      },
+      {
+        "eta": 0.35,
+        "improve_top_high": 96,
+        "improve_mean_high_mass": 0.505937,
+        "improve_mean_kl_nats": 0.830797,
+        "improve_any_top_high_root_rounds": 48,
+        "improve_peak_ge_099": 24,
+        "preserve_top_high": 294,
+        "preserve_abs_coeff_le_1e_6": 375
+      },
+      {
+        "eta": 0.25,
+        "improve_top_high": 119,
+        "improve_mean_high_mass": 0.629404,
+        "improve_mean_kl_nats": 1.371437,
+        "improve_any_top_high_root_rounds": 49,
+        "improve_peak_ge_099": 37,
+        "preserve_top_high": 294,
+        "preserve_abs_coeff_le_1e_6": 365
+      },
+      {
+        "eta": 0.2,
+        "improve_top_high": 131,
+        "improve_mean_high_mass": 0.705727,
+        "improve_mean_kl_nats": 1.795222,
+        "improve_any_top_high_root_rounds": 49,
+        "improve_peak_ge_099": 50,
+        "preserve_top_high": 294,
+        "preserve_abs_coeff_le_1e_6": 361
+      },
+      {
+        "eta": 0.15,
+        "improve_top_high": 140,
+        "improve_mean_high_mass": 0.786419,
+        "improve_mean_kl_nats": 2.35744,
+        "improve_any_top_high_root_rounds": 50,
+        "improve_peak_ge_099": 67,
+        "preserve_top_high": 294,
+        "preserve_abs_coeff_le_1e_6": 357
+      },
+      {
+        "eta": 0.1,
+        "improve_top_high": 159,
+        "improve_mean_high_mass": 0.89222,
+        "improve_mean_kl_nats": 3.425651,
+        "improve_any_top_high_root_rounds": 50,
+        "improve_peak_ge_099": 92,
+        "preserve_top_high": 294,
+        "preserve_abs_coeff_le_1e_6": 350
+      }
+    ]
+  },
+  "control_start_only": {
+    "improve_states": 42,
+    "improve_root_rounds": 11,
+    "preserve_states": 73,
+    "preserve_calls": 411,
+    "preserve_own_prior_first": 73,
+    "preserve_own_max_return": 63,
+    "sweep": [
+      {
+        "eta": 0.5,
+        "improve_top_high": 16,
+        "improve_mean_high_mass": 0.380092,
+        "improve_mean_kl_nats": 0.415411,
+        "improve_any_top_high_root_rounds": 9,
+        "improve_peak_ge_099": 7,
+        "preserve_top_high": 73,
+        "preserve_abs_coeff_le_1e_6": 164
+      },
+      {
+        "eta": 0.35,
+        "improve_top_high": 24,
+        "improve_mean_high_mass": 0.491048,
+        "improve_mean_kl_nats": 0.768972,
+        "improve_any_top_high_root_rounds": 11,
+        "improve_peak_ge_099": 7,
+        "preserve_top_high": 73,
+        "preserve_abs_coeff_le_1e_6": 160
+      },
+      {
+        "eta": 0.25,
+        "improve_top_high": 27,
+        "improve_mean_high_mass": 0.588282,
+        "improve_mean_kl_nats": 1.182105,
+        "improve_any_top_high_root_rounds": 11,
+        "improve_peak_ge_099": 10,
+        "preserve_top_high": 73,
+        "preserve_abs_coeff_le_1e_6": 158
+      },
+      {
+        "eta": 0.2,
+        "improve_top_high": 28,
+        "improve_mean_high_mass": 0.642429,
+        "improve_mean_kl_nats": 1.494351,
+        "improve_any_top_high_root_rounds": 11,
+        "improve_peak_ge_099": 16,
+        "preserve_top_high": 73,
+        "preserve_abs_coeff_le_1e_6": 156
+      },
+      {
+        "eta": 0.15,
+        "improve_top_high": 30,
+        "improve_mean_high_mass": 0.710056,
+        "improve_mean_kl_nats": 2.054955,
+        "improve_any_top_high_root_rounds": 11,
+        "improve_peak_ge_099": 19,
+        "preserve_top_high": 73,
+        "preserve_abs_coeff_le_1e_6": 157
+      },
+      {
+        "eta": 0.1,
+        "improve_top_high": 33,
+        "improve_mean_high_mass": 0.805367,
+        "improve_mean_kl_nats": 3.180887,
+        "improve_any_top_high_root_rounds": 11,
+        "improve_peak_ge_099": 23,
+        "preserve_top_high": 73,
+        "preserve_abs_coeff_le_1e_6": 156
+      }
+    ]
+  },
+  "historical_pool": {
+    "source_sha256": "d59e1e83861be2f5462488d809239180cf45b2d44dc44d0c7893911802092a9a",
+    "low": {
+      "B_failed": 309,
+      "outside": 456,
+      "B_solved": 6
+    },
+    "high": {
+      "B_solved": 1778,
+      "outside": 1
+    },
+    "old_failed_in_first_nine_low_draws": [
+      9,
+      3,
+      8,
+      5,
+      4,
+      8,
+      7,
+      8,
+      6
+    ],
+    "interpretation": "Outside means absent from the historical demonstrated-path roster. It does not certify physical impossibility."
+  },
+  "archive_baseline_sha256_lf": "21a73ac4068771d7fa967cbfd5e14e1c1b44513caa2a63360806331ccad164f6",
+  "improve_top_high_by_batch_at_registered_eta": {
+    "control0": 27,
+    "accuracy0": 24,
+    "accuracy1": 35,
+    "accuracy2": 33
+  }
+}

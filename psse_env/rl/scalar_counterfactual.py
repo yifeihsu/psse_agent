@@ -16,6 +16,8 @@ from typing import Any, Mapping, Sequence
 from .counterfactual import _cos, _digest, _dropout_off, _lse, _norm, _prob, _take, _write_calibration
 from .rows import TrainingRow
 
+DEFAULT_ETA = 0.25
+
 
 def scalar_role(returns: Sequence[float], threshold: float = .55) -> str | None:
     """Classify on the comparable set, with the original trajectory at index zero."""
@@ -36,7 +38,7 @@ class ScalarGroup:
     rows: Sequence[TrainingRow]
     old_logps: Sequence[float]
     returns: Sequence[float]
-    eta: float = .5
+    eta: float = DEFAULT_ETA
     threshold: float = .55
 
     def __post_init__(self):

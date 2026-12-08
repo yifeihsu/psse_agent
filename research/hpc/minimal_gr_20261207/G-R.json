@@ -76,7 +76,7 @@
   "scalar_training": {
     "arm": "G-R",
     "threshold": 0.55,
-    "eta": 0.5,
+    "eta": 0.25,
     "low_per_iteration": 16,
     "high_per_iteration": 16,
     "initial_returns": "/scratch/yx3882/minimal_gr_20261207/out/seed-independent/initial_returns.json",

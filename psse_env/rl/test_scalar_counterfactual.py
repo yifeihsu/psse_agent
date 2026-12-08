@@ -76,7 +76,7 @@ def test_same_formula_in_both_channels_and_finite_difference():
 def test_preservation_can_redistribute_to_an_alternative():
     # The scalar tilt can favor even a below-threshold alternative over its
     # previous mass if another candidate has a much worse return.
-    g = replace(group(), returns=(.95, -.30, -.90), old_logps=tuple(map(math.log, [.01, .35, .64])))
+    g = replace(group(), eta=.5, returns=(.95, -.30, -.90), old_logps=tuple(map(math.log, [.01, .35, .64])))
     result = group_terms(g, g.old_logps)
     assert g.kind == "preserve"
     assert result["target"][1] > .52 and result["coefficients"][1] < 0.
@@ -110,6 +110,23 @@ def test_stream_equals_full_group_autograd(values):
     assert result["loss"] == pytest.approx(loss, abs=1e-6)
     assert result["max_recompute_delta"] == 0.
     torch.testing.assert_close(model.table.grad, grad*1.7, atol=1e-6, rtol=1e-6)
+
+
+def test_small_nonzero_coefficients_reach_backward():
+    torch = pytest.importorskip("torch")
+    model = tiny._TinyLM()
+    g = group(values=(.95, .95 - 1e-7, .95 + 1e-7))
+    assert g.eta == .25
+    with torch.no_grad():
+        from .update import completion_logprobs
+        z = tuple(float(completion_logprobs(model, r).sum()) for r in g.rows)
+    g = replace(g, old_logps=z)
+    _, grad = reference(model, g)
+    c = stream_group(model, g)["coefficients"]
+    assert 0 < max(map(abs, c)) < 1e-6
+    assert math.fsum(c) == pytest.approx(0., abs=1e-20)
+    assert torch.count_nonzero(model.table.grad)
+    torch.testing.assert_close(model.table.grad, grad, atol=1e-13, rtol=1e-4)
 
 
 def draw():

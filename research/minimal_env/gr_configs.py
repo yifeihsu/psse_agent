@@ -7,6 +7,8 @@ import copy
 import json
 from pathlib import Path
 
+from psse_env.rl.scalar_counterfactual import DEFAULT_ETA
+
 TEMPLATE = (
     Path(__file__).resolve().parents[1]
     / "hpc/minimal_rl_20261128/rl_stage_c2_from_control.json"
@@ -26,7 +28,7 @@ def configs(
         cfg["scalar_training"] = dict(
             arm=arm,
             threshold=0.55,
-            eta=0.5,
+            eta=DEFAULT_ETA,
             low_per_iteration=16,
             high_per_iteration=16,
             initial_returns=initial_returns

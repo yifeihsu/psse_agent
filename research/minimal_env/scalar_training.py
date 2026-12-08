@@ -16,6 +16,7 @@ from psse_env.minimal.forks import ForkStore
 from psse_env.minimal.rollout import _trace
 from psse_env.minimal.scoring import RewardWeights
 from psse_env.rl.integrity import IntegrityError
+from psse_env.rl.scalar_counterfactual import DEFAULT_ETA
 from psse_env.rl.rollout import (
     RecordingPolicy,
     Trajectory,
@@ -37,7 +38,7 @@ class Settings:
     low_per_iteration: int = 16
     high_per_iteration: int = 16
     threshold: float = 0.55
-    eta: float = 0.5
+    eta: float = DEFAULT_ETA
     first_batch_from: str | None = None
     weights: dict[str, float] | None = None
 

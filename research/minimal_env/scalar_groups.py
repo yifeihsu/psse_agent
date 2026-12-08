@@ -21,7 +21,7 @@ from psse_env.minimal.policy import MinimalModelPolicy, PromptLimitError
 from psse_env.minimal.scalar_records import validate_payload
 from psse_env.rl.prompt_digest import prompt_token_digest
 from psse_env.rl.rows import TrainingRow, build_step_row
-from psse_env.rl.scalar_counterfactual import ScalarGroup, scalar_role
+from psse_env.rl.scalar_counterfactual import DEFAULT_ETA, ScalarGroup, scalar_role
 
 
 def exclusion(branch):
@@ -177,7 +177,7 @@ def build_groups(
     score: Callable[[TrainingRow], float],
     max_length: int,
     required_side_inputs: Sequence[str] = (),
-    eta: float = 0.5,
+    eta: float = DEFAULT_ETA,
     threshold: float = 0.55,
     roots: Sequence[str] | None = None,
 ) -> tuple[list[ScalarGroup], dict[str, Any]]:

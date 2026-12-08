@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
+from psse_env.minimal.scoring import RewardWeights
 from psse_env.rl.integrity import IntegrityError
 from research.minimal_env import (
     gr_configs,
@@ -30,6 +31,18 @@ def config_pair(folder, template=None):
     for cfg in plans.values():
         cfg["scalar_training"].update(low_per_iteration=1, high_per_iteration=1)
     return {a: rt.MinimalRLConfig(**c) for a, c in plans.items()}
+
+
+def test_preregistered_pair_matches_generator():
+    runs = "/scratch/yx3882/minimal_gr_20261207/out"
+    plans = gr_configs.configs(json.loads(gr_configs.TEMPLATE.read_text()), runs, 20261202)
+    for arm in ("A", "G-R"):
+        cfg = json.loads((HERE / f"{arm}.json").read_text())
+        assert cfg == plans[arm]
+        s = scalar.settings(rt.MinimalRLConfig(**cfg))
+        assert (s.eta, s.threshold) == (0.25, 0.55)
+        assert s.initial_returns == f"{runs}/seed-independent/initial_returns.json"
+        assert RewardWeights.from_mapping(cfg["reward"]).parameter_fit_cost == 0
 
 
 def test_configs_and_guards():
