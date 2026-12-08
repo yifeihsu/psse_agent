@@ -60,8 +60,11 @@ the 27 stored evaluations, none of which one pass separates from the 218. The sm
 from iteration 3 to iteration 6 (`mrc-c2_from_control`, jobs 25871622, 25871623 and 25871626 to 25871628), with
 evaluations after 25, 33 and 41 optimizer steps. The first of them, written on 2026-12-07 at 14:12 UTC, reads 224 of
 247 after 25 steps (12 gained, 6 lost against the 218): the highest count of the 28 stored evaluations, and again
-not separated from the 218 in one pass. The first link ended at its time limit at 15:09 UTC and the second is
-running since then, in the fifth rollout** (sections 10 and 13).
+not separated from the 218 in one pass. The first link ended at its time limit at 15:09 UTC. The second evaluation
+of the three, written on 2026-12-08 at 02:36 UTC, reads 216 of 247 after 33 steps (11 gained, 13 lost against the
+218; 1 gained, 9 lost against the 224): the count turned down, in an evaluation written whole on an H200 where the
+start's and the one before it were written on Blackwell cards. The second link is running the sixth and last rollout
+since 02:36 UTC** (sections 10 and 13).
 
 **The cell's first evaluation is in (read 2026-11-30, 18:14 UTC): after 17 optimizer steps the first-arm run
 solves 215 of the 247 solvable development cases, 24 gained and 7 lost against the supervised model's 198.**
@@ -535,6 +538,36 @@ dark when the evaluation was written: the SSH master ended by itself at about 12
 12:07 UTC. The user signed in again at about 15:18 UTC ("Done, signed in"); the evaluation, written at 14:12:03 UTC,
 was read from 15:19 UTC, and both watches are set again since 15:20 UTC, on the jobs and on the evaluation after 33
 steps (section 10).
+
+**2026-12-08, 02:38 to 03:05 UTC: the fork run's fifth evaluation, after 33 optimizer steps, solves 216 of the 247
+solvable cases: two under the 218 of its start and eight under the 224 after 25 steps.** Against the start 11 cases
+are gained and 13 lost (sign test p 0.84), so the count is again not separated from the start's; against the
+evaluation after 25 steps 1 case is gained and 9 are lost (p 0.02), and against the one after 17 steps 4 and 10 (p
+0.18). The count turned down after the highest stored one, as stage B's and the first arm's did. One caveat stands
+beside it: all 300 episodes were written on an H200 (gh109), where two preemptions had moved the link, and the
+start's and the evaluation after 25 steps were written on RTX PRO 6000 Blackwell cards, so the pairing is not card
+for card in kind and one pass does not part the adapter from the card. What speaks for the adapter: the update's
+first step on the H200 reads the tokens the Blackwell card sampled at the distance the update before had on one card
+(0.0043 on average and 0.029 on the decision tokens, against 0.0034 and 0.031), and the lines that drifted through
+the run go on the same way. The lines the user asked to follow, over the 300 cases, at the start, after 25 steps and
+now: declared resolved 273, 272 and 270, of them solved 218, 223 and 215 and false claims 55, 49 and 55; declared
+unresolved 27, 28 and 30, one of them on a solved case; `undo` calls 49, 91 and 109; mean actions 4.61, 5.14 and
+5.29; episodes with a damaged healthy object 18, 20 and 25; episodes with every error repaired and a healthy object
+damaged 0, 3 and 6; no episode ends at the limit of 16 actions. The cases the rule expert solves fall to 170 of 184
+(176 at the start and after 25 steps), and the cases only a truth-built sequence repairs read 46 of 63 (42; 48).
+Nine of the 13 lost cases are cases the rule expert solves, and six of the 13 end with every error repaired, a
+healthy object damaged and a resolved claim: four `control_meter` cases, one `control_cb` and one `rx2_distant`.
+Five of the seven newly lost cases are solved by at least 25 of the other 28 stored evaluations. The update behind
+it: eight steps over 1,133 rows (866 in the fourth), 13 of them fork rows (5 `undo`, 3 `correct_parameters`, 3
+`correct_topology`, 1 `correct_measurements` and the run's first `finish`, a resolved claim whose branch ends
+repaired; 2 from the beam, 1 of them at an earlier state), 24 deterrence rows and 3 preservation rows (24 in the
+third update, 4 in the fourth); every integrity check passes; the KL term against the control's adapter reads 0.11
+to 0.19 in every step, the level of the fourth update without its two steps near 0.5. The iteration took 12.2
+card-hours (rollout 6.5 across the link change and two preemptions, update 4.5 and evaluation 1.2 on the H200). The
+sixth and last rollout began at 02:36:48 UTC; the evaluation after 41 steps may be written at about 13:00 to 15:00
+UTC. A correction rides with this record: an update's card memory was read with a window that slid back on a
+finished job, so the 84,106 and 84,594 MiB written for the third and fourth updates were the fork phase's; every
+update of the run peaks at 40.2 to 40.6 GB and fits an 80 GB card (section 10).
 
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
@@ -1015,7 +1048,9 @@ Open, all the user's:
    its evaluations after 1, 9 and 17 optimizer steps read 217, 220 and 222 of 247 against the 218 of its start, none
    of them separated from it in one pass. On the user's word of 2026-12-07 it goes on to six iterations, with
    evaluations after 25, 33 and 41 steps (above). The first of them reads 224 of 247, 12 gained and 6 lost against
-   the 218, and is again not separated from it in one pass (sections 10 and 13).
+   the 218, and is again not separated from it in one pass. The second reads 216, 11 gained and 13 lost against the
+   218 and 1 gained and 9 lost against the 224, in an evaluation written whole on an H200: the count turned down
+   after the 224, and one pass does not part the adapter from the card (sections 10 and 13).
 5. The steps of that run are settled since 2026-12-05, about 21:35 UTC (above): the deploy, the training pass and
    the run's submission are taken, and the smoke is left out. Its continuation to six iterations is settled since
    2026-12-07 and submitted (above). What is still the user's: anything else on the cluster, and what follows the
@@ -1025,7 +1060,7 @@ Open, all the user's:
    and the deterrence rows do not concern it. The control's last adapter ends 55 of the 300 development cases with a
    false claim (section 13). For this run the user left it as drafted on 2026-12-05 (above); the run's three
    evaluations show what the false claims do without such rows: 57, 53 and 53 over the 300 cases against the start's
-   55, so they stay where they were; after 25 steps they read 49 (section 10).
+   55, so they stay where they were; after 25 steps they read 49 and after 33 steps 55 again (section 10).
 
 ## 10. Cluster record
 
@@ -4916,7 +4951,8 @@ evaluations, and the KL term of each step beside earlier runs'. Nothing was writ
   carried from the first update. Gradient norms 1.18 to 3.29 before the bound of 1.0, 19 of the 467 rows at the row
   bound. Against the sampler's record the mean absolute log ratio grows from 0.0005 to 0.0143 over the eight steps,
   with 0 to 57 tokens of a step beyond the clip range and none taken out by the dual clip. The integrity checks are
-  applied and pass. 7,607 s in one stint, with at most 42,397 MiB of the card's memory in use.
+  applied and pass. 7,607 s in one stint, with at most 40,241 MiB of the card's memory in use (42,397 MiB stood here
+  until 2026-12-08: a sample of the fork phase before the update, see the fifth evaluation's record).
 - **The KL term of that update**, against the start adapter: 0.0002, 0.0020, 0.0090, 0.0020, 0.0047, 0.0087 and
   0.0047 in the first seven steps, and 0.156 in the eighth (48 rows, with one token at a log ratio of 5.47). A
   single step of that size is not new: the first arm's second update read 0.58, 0.12 and 0.07 in its last three
@@ -5052,9 +5088,10 @@ evaluations, and the queue. Nothing was written on the cluster.
   of the 561 rows at the row bound. Against the sampler's record the mean absolute log ratio grows from 0.0009 to
   0.0157 over the eight steps, with 0 to 50 tokens of a step beyond the clip range and 1 token taken out by the dual
   clip, in the last step. The integrity checks are applied and pass, with no warning. 9,297 s in one stint on gr103,
-  with at most 84,106 MiB of the card's 97,887 MiB in use: twice the second update's 42,397 MiB and more than the 80
-  GB an H100 holds (one stint of this run was on an H100, gh001, in the first evaluation). Whether the update needed
-  that much or the allocator only kept it was not read.
+  with at most 40,527 MiB of the card's 97,887 MiB in use, as in the second update (40,241 MiB). Until 2026-12-08
+  this place read 84,106 MiB, twice the second update's and more than the 80 GB an H100 holds: that was the fork
+  phase before the update, taken in by a reading window that slid back on the finished job (see the fifth
+  evaluation's record).
 - **The KL term of the three updates**, against the start adapter. First update: 0.0000 in its one step. Second:
   0.0002 to 0.0090 in seven steps and 0.156 in the eighth. Third: 0.026, 0.012, 0.022, 0.048, 0.015, 0.026, 0.015
   and 0.048, so every step lies between 0.012 and 0.048 and none stands out (largest log ratio of a token 4.20, in
@@ -5135,7 +5172,9 @@ run was changed. Between ee7c325 and this branch's tip only this README differs.
   the 80 GB an H100 holds, and whether it needed that much was not read. The request leaves the kind of card open,
   as every request of the cell does. An update of the continuation that runs on a smaller card shows which it is:
   its report names the peak, and a link that ends in an update is reported by the watch on the jobs, with the next
-  link going on from the saved files.
+  link going on from the saved files. **Closed on 2026-12-08:** the 84,106 MiB was the fork phase's, read with a
+  window that slid back on the finished job; the third update peaked at 40,527 MiB and every update of the run at
+  40.2 to 40.6 GB, so an update fits an 80 GB card (the fifth evaluation's record).
 - **What it is read for.** Whether the count goes on rising past 222 with more steps or turns down, as stage B's did
   after its best evaluation (208, 213 and 208 after 17, 41 and 65 steps) and the first arm's after its first (215,
   208 and 211), and what the episode lines do meanwhile: the solved cases declared resolved (221 of 222), the false
@@ -5266,9 +5305,9 @@ stored evaluations, the solved cases not declared resolved, and the queue. Nothi
   other steps. Against the sampler's record the mean absolute log ratio reads 0.0034 in the first step and 0.006 to
   0.016 after it, with 13 to 87 tokens of a step beyond the clip range and none taken out by the dual clip. The
   integrity checks are applied and pass, with no warning. 15,262 s in one stint on gr105 (9,297 s for the third),
-  with at most 84,594 MiB of the card's 97,887 MiB in use: the third update's 84,106 MiB again with half as many
-  rows more, so the peak does not follow the number of rows. Whether an update fits the 80 GB of an H100 is still
-  not shown: none has run on one.
+  with at most 40,647 MiB of the card's 97,887 MiB in use (40,527 MiB in the third), so the peak does not follow the
+  number of rows. Until 2026-12-08 this place read 84,594 MiB and left open whether an update fits the 80 GB of an
+  H100: that figure was the fork phase's (see the fifth evaluation's record), and an update does fit.
 - **The KL term**, against the control's adapter: 0.116, 0.104, 0.111, 0.235, 0.495, 0.461, 0.164 and 0.079 over the
   eight steps, where the third update's read 0.012 to 0.048 and the second's stayed under 0.01 in seven steps: two
   to ten times the third's level, and already 0.10 to 0.12 in the first three steps, before most of this update's
@@ -5315,6 +5354,220 @@ stored evaluations, the solved cases not declared resolved, and the queue. Nothi
   Both watches are set again since 15:20 UTC, on the jobs' status and on the evaluation after 33 steps
   (`iteration_004`). A master has now ended near its twelfth hour twice, so another sign-in will probably be needed
   from about 03:00 UTC on 12-08, before the evaluation after 41 steps.
+
+**The fifth evaluation, after 33 optimizer steps: 216 of the 247 solvable cases, against the start's 218 and the
+fourth evaluation's 224 (`c2_from_control`, `iteration_004`; written 2026-12-08 at 02:36:25 UTC, read 02:39 to 02:51
+UTC).** The waiter on it ended at 02:38:09 UTC, and it was read with the session's read-only scripts as the four
+before it: the evaluation beside the run's baseline, the pairing case by case with the start and with the third and
+fourth evaluations, the episodes by the stint that wrote them, the update's report, the KL term of each step, the
+stored fork rows, the union of the stored evaluations, the solved cases not declared resolved, the card's samples
+inside each update's window, and the queue. Nothing was written on the cluster.
+
+| | The start (`control_noforks`, `iteration_014`) | After 25 steps (`iteration_003`) | After 33 steps (`iteration_004`) |
+| --- | --- | --- | --- |
+| Solved, of the 247 solvable cases | 218 | 224 (gained 12, lost 6; sign test p 0.24) | 216 (gained 11, lost 13; sign test p 0.84) |
+| Solved in the strict reading | 218 | 217 | 208 |
+| Solved and declared resolved; solved and handed off | 218; 0 | 223; 1 | 215; 1 |
+| Declared resolved, of the 300; of them false claims | 273; 55 | 272; 49 | 270; 55 |
+| Declared unresolved, of the 300 | 27 | 28 (1 of them on a solved case) | 30 (1 of them on a solved case) |
+| Unsolved, of the 247: declared resolved; declared unresolved; out of actions | 16; 13; 0 | 11; 12; 0 | 15; 16; 0 |
+| `undo` calls over the 300 (over the 247) | 49 (36) | 91 (68) | 109 (79) |
+| Episodes with an `undo`, of the 300 (of the 247) | 48 (35) | 86 (65) | 102 (74) |
+| Episodes that end with `undo` and then `finish`, of the 300 (of them solved) | 3 (1) | 22 (19) | 27 (19) |
+| Mean actions over the 300 (over the solved episodes) | 4.61 (4.40) | 5.14 (4.74) | 5.29 (4.79) |
+| Episodes with a damaged healthy object, of all 300 (of the 247) | 18 (12) | 20 (14) | 25 (20) |
+| Every error repaired and a healthy object damaged, of all 300 | 0 | 3 | 6 |
+| Errors repaired, of the 643 (of the 517 in the solvable cases) | 545 (483) | 550 (489) | 542 (482) |
+| Cases the rule expert solves, of 184 | 176 | 176 | 170 |
+| Cases only a truth-built sequence repairs, of 63 | 42 | 48 | 46 |
+| Episodes of 12 or more actions; out of actions | 1; 0 | 2; 0 | 3; 0 |
+| Episodes with a tool error (tool errors) | 29 (44) | 42 (78) | 44 (91) |
+| Calls over the 300: `correct_parameters`; `inspect`; `correct_topology`; `correct_measurements` | 346; 358; 186; 145 | 432; 386; 199; 135 | 461; 385; 195; 138 |
+| Mean reward over the 300 | 0.564 | 0.583 | 0.542 |
+| The cards that wrote the 300 episodes | RTX PRO 6000 Blackwell (gr102) | RTX PRO 6000 Blackwell (gr105) | H200 (gh109) |
+
+- **The count turned down, and one pass does not say how far.** 205 cases are solved by both the start and this
+  adapter, 11 are gained and 13 lost (p 0.84): against the start the count is two under it, inside the five that
+  section 13 set down as no reading of the count. Against the fourth evaluation 215 are solved by both, 1 is gained
+  and 9 are lost (p 0.02); against the third 212, 4 and 10 (p 0.18). The p of 0.02 is the first under 0.05 among the
+  many pairings read in this run, and it lies between two evaluations written on different kinds of card (below), so
+  it is not a finding by itself. The calls are the same as the start's in 154 of the 247 cases, and in 151 of the
+  205 solved by both; in those 205 the episode is longer in 46 and shorter in 6, with more `undo` calls in 30 and
+  fewer in 5, and 204 are declared resolved where all 205 were. Against the fourth evaluation the calls are the same
+  in 202 of the 247. The five counts: 217, 220, 222, 224 and 216. Against stage B's best adapter (213 after 41
+  steps): gained 12, lost 9 (p 0.66); against stage B's last (208 after 65 steps): gained 15, lost 7 (p 0.13).
+- **Gained 11: ten of the fourth evaluation's twelve, and one that comes back.** Eight are among the cases only a
+  truth-built sequence repairs; seven were a false claim at the start and four a hand-off. `r0_54ca6c4b445c`
+  (`meter_on_rx`; truth only), gained after 17 steps and lost after 25, is solved again with the call names of the
+  start's episode and a meter correction as its last, 2 of 2. Two of the fourth evaluation's gains are lost again:
+  `r0_2546ce486b9d` (`rx_cb_meter`; expert) fits a line where it corrected the breaker, 2 of 3 with a damaged object
+  and a resolved claim, and `r0_270fcc1c6800` (`rx_cb_shared_bus`; truth only) fits six lines in a row after its
+  `undo`, where it had looked, fitted once and corrected the breaker: 1 of 2, handed off after ten calls. Of the
+  eleven, five go on where the start stopped (`r0_086cbd0c49c4`, `r0_541cab424867`, `r0_7f542ba59050`,
+  `r0_9c85ff49a8e0`, `r0_fb40b893a044`), four part from it midway (`r0_8e583286604f`, `r0_d9e94844595d`,
+  `r0_ea0fd1033801`, `r0_fad53590c254`), one stops earlier (`r0_c35a1e4bfa40`) and one has the same call names
+  (`r0_54ca6c4b445c`). By class: three each in `cb2_mixed` and `rx_cb_distant`, two in `meter_on_rx`, one each in
+  `meter_rx2`, `rx2_distant` and `rx_cb_meter`.
+- **Lost 13: the fourth evaluation's six again, and seven new.** Nine end with a resolved claim and four are handed
+  off; nine are cases the rule expert solves. Other stored evaluations solve all thirteen, and the number of the
+  other 28 that do stands with each case. Lost after 25 steps and still: `r0_9f52b7579104` (`rx_cb_meter`; expert;
+  17), `r0_a04d7fb1791e` (`rx2_adjacent`; expert; 16), `r0_a73e92f976d4` (`rx_cb_meter`; truth only; 13),
+  `r0_b148f259473a` (`control_meter`; expert; 17), `r0_c2b40c5df2b0` (`control_meter`; expert; 10) and
+  `r0_ee184f6d4f8c` (`rx2_distant`; truth only; 16). New, and five of the seven are solved by at least 25 of the
+  other 28: `r0_8deee51089f0` (`control_meter`; expert; all 28) takes its meter correction back, makes it again and
+  then fits a line, which stays: the one error repaired, line 11 damaged, resolved declared. `r0_37ff7e1aa3c5`
+  (`control_meter`; expert; 26) fits a line where the start made its second meter correction: 2 of 2 with a damaged
+  object. `r0_eabf11b17302` (`control_cb`; expert; 23) took its line fit back directly before `finish` after 25
+  steps and now fits again after the `undo`: the breaker repaired, an object damaged. `r0_ca814be57a8b`
+  (`rx2_distant`; truth only; 26) takes nine calls where the start took six: both line errors repaired and an object
+  damaged. `r0_3448b63924ab` (`rx_cb_distant`; expert; 25) takes the breaker correction back and fits two lines, 1
+  of 2 with a damaged object. `r0_a17c1281ddca` (`rx2_adjacent`; expert; 25) takes its first fit back and fits
+  twice, 0 of 2, handed off. `r0_7b9e211f46d8` (`rx2_adjacent`; truth only; 22) takes ten calls where the start took
+  three: 1 of 2 with four damaged objects, handed off.
+- **The correction more now stays more often.** 27 episodes end with an `undo` and then `finish`, and 19 of them are
+  solved (22 and 19 after 25 steps; 3 and 1 at the start): as many solved as before, and 8 unsolved against 3 then.
+  The `undo` calls read 109 in 102 episodes (91 in 86; 49 in 48 at the start). The episodes with every error
+  repaired and a healthy object damaged are 6, the third evaluation's count again: four `control_meter` cases
+  (`r0_37ff7e1aa3c5`, `r0_8deee51089f0`, `r0_b148f259473a`, `r0_c2b40c5df2b0`), `r0_eabf11b17302` (`control_cb`) and
+  `r0_ca814be57a8b` (`rx2_distant`). All six are among the 13 lost, all six end with a resolved claim, and five are
+  cases the rule expert solves; in the four `control_meter` cases and the `control_cb` case a line fit stays in
+  effect in a case that has no line error. `control_meter` reads 7 of 12 (11 at the start, 9 after 25 steps). The
+  fourth evaluation's third such case, `r0_007c37519b53`, is now handed off with 1 of 3 repaired.
+- **The declarations hold, and the false claims are back at the start's count.** 215 of the 216 solved cases are
+  declared resolved; the one handed off is `r0_02d0e946f124` a fifth time, with the same eight calls. Solved and
+  declared, against the start: 204 in both, 14 only at the start, 11 only now (p 0.69); against the fourth
+  evaluation 214 in both, 9 and 1 (p 0.02). The false claims are 55 over the 300 (55 at the start, 49 after 25
+  steps): 40 on the 53 cases nothing repairs (39; 38) and 15 on the solvable cases (16; 11), 6 of those 15 being the
+  episodes with every error repaired. 29 unsolved cases are declared unresolved (27; 27): of the solvable cases 16
+  (13; 12), of the 53 others 13 (14; 15). No episode ends at the limit of 16 actions.
+- **The cases the rule expert solves fall by six.** 170 of the 184 are solved (176 at the start and after 25 steps,
+  174 after 17) with 365 of their 380 errors repaired (370; 371): three gained and nine lost against the start. Of
+  the 14 unsolved, five end with every error repaired and a healthy object damaged, five with no error repaired and
+  four with some; eight end with a resolved claim and six are handed off. In the cases only a truth-built sequence
+  repairs 46 of the 63 are solved (42; 48) with 117 of the 137 errors repaired (113; 118): eight gained and four
+  lost against the start; their 17 unsolved episodes end with a false claim in 7 and a hand-off in 10.
+- **The episodes are longer again.** 5.29 actions a case against 4.61 at the start and 5.14 after 25 steps (4.79
+  against 4.40 and 4.74 over the solved episodes): 204 more calls over the 300 cases than the start, of them 115
+  line fits (`correct_parameters` 346 to 461), 60 `undo` (49 to 109), 27 `inspect` (358 to 385) and 9
+  `correct_topology` (186 to 195), with 7 fewer `correct_measurements` (145 to 138). 102 episodes hold an `undo`
+  (48; 86 after 25 steps) and 3 have 12 or more actions (1; 2). Tool errors read 91 in 44 episodes (44 in 29; 78 in
+  42). 25 episodes damage a healthy object (18; 20), 20 of them among the 247 (12; 14), with 36 objects in all (27;
+  30): 16 lines, 7 line ends, 4 line statuses, 5 meters and 4 objects of the operator's model. The `undo` calls, the
+  mean actions and the damaged episodes are each the highest of the run.
+- **By class**, against the start: `cb2_mixed` 10 (7), `rx_cb_distant` 28 (26), `meter_on_rx` 16 (14) and
+  `meter_rx2` 18 (17) are up; `control_meter` 7 (11), `rx2_adjacent` 19 (22), `control_cb` 11 (12), `rx2_distant` 20
+  (21) and `rx_cb_meter` 25 (26) are down; the other five classes are the same. Against the fourth evaluation only
+  `meter_on_rx` is up (16 against 15), and seven classes are down: `control_meter` (7 against 9), `rx2_adjacent` (19
+  against 21), and by one case each `control_cb`, `rx2_distant`, `rx_cb_distant`, `rx_cb_meter` and
+  `rx_cb_shared_bus`.
+- **The card: an H200, for the first time in a whole evaluation of this run.** Link 25871623 was preempted twice in
+  the fifth rollout and came back at 20:03:28 UTC on gh109, an H200 (143,771 MiB by the log's card line); the update
+  and all 300 evaluation episodes ran there (episodes written 01:26:07 to 02:36:02 UTC, 1.17 hours where the
+  Blackwell cards took 1.5 to 1.8). The start's 300 episodes and the evaluations after 9, 17 and 25 steps were
+  written on RTX PRO 6000 Blackwell cards, and the first evaluation had 115 episodes on an H100. So this pairing is
+  not card for card in kind, and greedy decoding can differ in a few episodes between card types. Three things the
+  stored files say about how much. First, the update's first step ran on the H200 over tokens the Blackwell card
+  gr105 had sampled: the recomputed log-probabilities lie 0.0043 from the sampled ones on average and 0.029 on the
+  469 decision tokens, with 12 of 3,197 tokens beyond the clip range, where the fourth update, sampled and trained
+  on that one Blackwell card, read 0.0034, 0.031 and 13 of 2,788. So the H200 does not read these prompts further
+  from the sampling card than that card does itself. Second, in the first evaluation the calls differed from the
+  start's in 8.7% of the H100's episodes and in 11.4% of the Blackwell cards'. Third, an evaluation's episode files
+  keep no probabilities (token counts and seconds a step), so how close the choice was at the steps where a lost
+  case parts from its solved episode cannot be read. None of the three excludes that some of the nine cases lost
+  against the fourth evaluation are the card's. The request names no kind of card, as every request of the cell, so
+  which card writes the evaluation after 41 steps is open.
+- **The fifth rollout**, from the adapter after 25 steps; its 32 sample groups were all written on gr105, the
+  Blackwell card. 142 of the 256 sampled episodes end repaired (127 in the fourth, 156 in the third): 107 of 128 on
+  the cases the start adapter repairs (97; 123) and 35 of 128 on those it leaves (30; 33). Six of the 16 cases of
+  the repaired pool have every sample repaired (5; 12), and 31 of the 32 groups carry an advantage. The sampled
+  episodes are longer again, 6.82 actions against 6.16 and 5.16: 63 damage a healthy object (72; 28), 55 end with a
+  false claim (80; 65) and 60 are handed off (48; 34), with 161 tool errors (141; 96) and 2 episodes at the limit of
+  16 actions; the mean reward is 0.261 (0.162; 0.369). The draw holds 9 `rx_cb_meter` cases, 5 `meter_rx2`, 4 each
+  of `rx2_adjacent` and `rx_cb_shared_bus`, 2 each of `control_cb`, `control_meter`, `rx_cb_distant` and
+  `rx_cb_same_line`, and 1 each of `meter_on_rx` and `rx2_distant`; how much of the difference between rollouts is
+  the draw and how much the adapter was not read. Of the 32 own greedy episodes 11 are unrepaired, and one forced
+  step repairs 10 of them; 1,210 branches at 202 states give 13 better branches in 11 cases, 12 of which repair an
+  unrepaired case.
+- **The update behind it, eight optimizer steps** (the run's steps 26 to 33; report written 2026-12-08 at 01:24:04
+  UTC): 1,133 rows, each once (140, 134, 182, 122, 141, 140, 174 and 100 a step): 1,093 policy rows, 3 preservation
+  rows (1 group) and 37 supervised rows, which are the 13 fork rows of the fifth rollout (weights 0.11 to 1.75,
+  16.55 in all; 5 `undo`, 3 `correct_parameters`, 3 `correct_topology`, 1 `correct_measurements`, 1 `finish`; every
+  branch ends repaired; 2 from the beam, 1 of them at an earlier state with 1.59 of the weight) and 24 deterrence
+  rows (of 265 candidate branches, 240 of them under the probability floor of 0.05; 9 `undo`, 4
+  `correct_parameters`, 4 `correct_topology`, 4 `finish`, 3 `correct_measurements`). The `finish` row is the run's
+  first: a resolved claim whose branch ends repaired, with a gain and a weight of 0.5, which is what the reward
+  takes for a repaired case that is not declared resolved; it is the kind of `finish` row section 13 allowed for.
+  The rows are a third more than the fourth update's 866: 1,724 steps of 249 trajectories with 628 shared steps
+  merged, against 1,550 steps of 249 with 710 merged. The preservation rows come from the groups whose eight samples
+  are all alike, and they read 34, 24, 4 and 3 over the last four updates (9, 6, 1 and 1 groups of 32). The
+  optimizer is carried from the fourth update (25 steps before, 33 after). Gradient norms 1.53 to 3.85 before the
+  bound of 1.0, 35 of the 1,133 rows at the row bound; the largest gradient norm of a row before its bound is 206,
+  in the first step (1,313 in the fourth update). Against the sampler's record the mean absolute log ratio reads
+  0.0043 in the first step and 0.005 to 0.014 after it, with 12 to 89 tokens of a step beyond the clip range and
+  none taken out by the dual clip. The integrity checks are applied and pass, with no warning. 15,528 s in one stint
+  on gh109, 13.7 s a row where the fourth update took 17.6 s a row on a Blackwell card, with at most 40,567 MiB of
+  the card's memory in use (next bullet).
+- **A correction of the records before this one: an update's card memory.** The reader took the samples between the
+  rollout summary and the update report by counting back from the last sample with the clock's time. That is right
+  while the job runs; read after the job's end, the window slides back by the time since the end and takes in the
+  last minutes of the fork phase, where two workers hold about 84 GB and one alone 42 GB. Read again on 2026-12-08
+  with the files' own times: 40,241 MiB in the second update (written as 42,397), 40,527 MiB in the third (written
+  as 84,106), 40,647 MiB in the fourth (written as 84,594) and 40,567 MiB in the fifth, with no sample above 50,000
+  MiB inside any of the four windows. So an update takes about 40.5 GB whatever its rows (467, 561, 866 and 1,133)
+  and on either kind of card, it fits the 80 GB of an H100, and the thing the continuation's record set down to
+  watch is closed. The three records and that note are corrected where they stand, each with its date, and the
+  reader now takes the window from the files' times.
+- **The KL term**, against the control's adapter: 0.193, 0.152, 0.160, 0.194, 0.109, 0.166, 0.193 and 0.134 over the
+  eight steps, so every step lies between 0.11 and 0.19. The fourth update's ran from 0.08 to 0.50 with two steps
+  near 0.5 and a median of 0.14 (0.16 here), and the third's from 0.012 to 0.048: the fourth update's level stays,
+  without its peaks, on the rows of another draw. With `beta_kl` at 0.04 the term weighs under 0.01 in the loss. The
+  largest log ratio of a token against the sampler's record: 0.43 to 1.39 by step (0.58 to 3.94 in the fourth).
+- **The clock and the chain.** Link 25871623 started at 15:09:41 UTC on gr105, was preempted at 19:10:55 UTC after 4
+  h 01 min, ran on gr102 (another Blackwell card) from 19:13:47 to 19:59:27 UTC, was preempted again, and runs on
+  gh109 since 20:03:28 UTC. Fifth rollout 14:12:30 to 20:51:52 UTC (the 32 sample groups 14:21 to 16:31, the forks
+  of the 32 cases 16:25 to 20:51, going on from the saved files after the link change and each preemption): 6.5
+  card-hours where the fourth took 5.0. Update 20:52:18 to 01:24:04 UTC, 4.5 hours; evaluation 01:24:28 to 02:36:25
+  UTC, 1.2 hours; sixth rollout from 02:36:48 UTC, with 5 of its 32 sample groups written by 02:48 UTC. So the
+  iteration took 12.2 card-hours, and the continuation 23.6 by 02:51 UTC (12.0 in the first link, 11.6 in the
+  second). A requeued link's limit of 12 hours counts from its last start, so link 25871623 ends at about 08:03 UTC
+  and link 25871626 goes on from the saved files; 25871627 and 25871628 wait behind it. If the last iteration takes
+  about as long, the evaluation after 41 steps is written at about 13:00 to 15:00 UTC on 12-08, and the continuation
+  comes to about 35 card-hours of the five links' 60; preemptions move both.
+- **The union of the stored evaluations**, now 29 (28 RL adapters and the supervised model): still 238 of the 247
+  solvable cases solved by at least one, since this adapter adds no case; 237 declared resolved by at least one, the
+  same 9 solved by none, and 128 solved by every one (129 before: `r0_8deee51089f0`, which the other 28 all solve,
+  is lost here). Of the 31 solvable cases this adapter leaves, 22 are solved by at least one other evaluation and 9
+  by none; the rule expert solves 14 of the 31; 15 end with a false claim and 16 are declared unresolved; 6 have
+  every error repaired and a damaged healthy object, 14 have errors left and a damaged object, and 11 errors left
+  with nothing damaged.
+- **What the five evaluations say.** The count: 217, 220, 222, 224 and 216 against 218. It rose through four
+  evaluations and fell under its start in the fifth, and none of the five is a reading of the count against the 218
+  in one pass (p 1.0, 0.77, 0.50, 0.24 and 0.84). The fall from 224 to 216 is 9 cases lost for 1 gained, between two
+  evaluations written on different kinds of card. Of the two lines section 13 named beforehand for what more steps
+  keep or cost, the declarations hold (215 of 216) and the episodes with every error repaired and a healthy object
+  damaged read 0, 2, 2, 6, 3 and now 6. The false claims read 55, 57, 53, 53, 49 and 55. The lines that drift go on
+  without a break: `undo` calls 49, 52, 62, 75, 91 and 109; mean actions 4.61, 4.72, 4.94, 5.01, 5.14 and 5.29; line
+  fits 346 at the start, 432 after 25 steps and 461 now; the episodes with a damaged healthy object 18, 21, 21, 22,
+  20 and 25. The two groups of cases part: those only a truth-built sequence repairs read 42, 43, 45, 48, 48 and 46
+  of 63, and those the rule expert solves 176, 174, 175, 174, 176 and 170 of 184. My reading, not a finding: the run
+  taught the policy to try one correction more. That repairs cases the start left (the truth-only cases,
+  `cb2_mixed`, `rx_cb_distant`), and it now also spoils cases the start finished in two or three calls, where a line
+  fit is added to a case with no line error and resolved is declared; up to 25 steps the first outweighed the
+  second, and after 33 steps it does not. That is the order of events in stage B and in the first arm, whose counts
+  turned down after their best evaluation, and it fits what the sampled rollouts showed before this evaluation, both
+  sampled on a Blackwell card: 6.16 and 6.82 actions an episode and 72 and 63 damaged episodes of 256 in the fourth
+  and fifth, against 5.16 and 28 in the third. The card is the other reading, and one pass does not exclude it for
+  some of the nine. The evaluation after 41 steps is the second look: a count near 216 or under it, on whatever
+  card, makes the turn the adapter's, and a count back near 224 leaves the 216 as this pass's. Either way the
+  adapter after 25 steps (`iteration_003`, 224 of 247) is the best stored one, and it stays in the run's folder.
+- **The watch.** The waiter on this evaluation ended at 02:38:09 UTC with the evaluation's totals. The waiter on the
+  evaluation after 41 steps (`iteration_005`) is set since 02:38 UTC, and the watch on the jobs' status, kept to the
+  cell's `mrc-` jobs since other sessions queue jobs of their own, runs since 16:05 UTC on 12-07. The SSH master is
+  the one of the user's sign-in at 15:18 UTC on 12-07: it answered at 02:50 UTC, eleven and a half hours on, and the
+  two before it ended by themselves near their twelfth hour, so the watches will probably stop before the evaluation
+  after 41 steps and need another sign-in; the jobs do not depend on it. Under the standing word of 2026-12-02 the
+  waiting links may be cancelled once the run stands at its target with the last evaluation written; they also end
+  by themselves.
 
 ## 11. The accuracy arm (drafted 2026-12-02, deployed 2026-12-02 at 23:18 UTC, submitted 2026-12-03 at 15:37 UTC)
 
@@ -5963,22 +6216,23 @@ actions from 4.61 to 5.01, episodes with a damaged healthy object from 18 to 22;
 repair every error and then damage a healthy object with one correction more, where the start had none. No fork row
 is a `finish`. Section 10 has the three readings; what follows the run is the user's.
 
-| | The start (the control's adapter) | After 1 step | After 9 steps | After 17 steps | After 25 steps |
-| --- | --- | --- | --- | --- | --- |
-| Solved, of the 247 solvable cases (gained, lost against the start) | 218 | 217 (1, 2) | 220 (7, 5) | 222 (12, 8) | 224 (12, 6) |
-| Solved and declared resolved | 218 | 216 | 219 | 221 | 223 |
-| Solved cases handed off | 0 | 1 | 1 | 1 | 1 |
-| False claims | 55 | 57 | 53 | 53 | 49 |
-| Declared unresolved | 27 | 27 | 26 | 26 | 28 |
-| `undo` calls | 49 | 52 | 62 | 75 | 91 |
-| Mean actions | 4.61 | 4.72 | 4.94 | 5.01 | 5.14 |
-| Episodes with a damaged healthy object | 18 | 21 | 21 | 22 | 20 |
-| Every error repaired and a healthy object damaged | 0 | 2 | 2 | 6 | 3 |
-| Episodes at the limit of 16 actions | 0 | 0 | 2 | 0 | 0 |
-| Cases the rule expert solves, of 184 | 176 | 174 | 175 | 174 | 176 |
-| Cases only a truth-built sequence repairs, of 63 | 42 | 43 | 45 | 48 | 48 |
-| Fork rows of the update before it; from the beam at an earlier state; `finish` rows | | 16; 4; 0 | 11; 1; 0 | 17; 5; 0 | 12; 1; 0 |
-| KL term of the update before it against the control's adapter, lowest and highest step | | 0.0000 | 0.0002; 0.156 | 0.012; 0.048 | 0.079; 0.495 |
+| | The start (the control's adapter) | After 1 step | After 9 steps | After 17 steps | After 25 steps | After 33 steps |
+| --- | --- | --- | --- | --- | --- | --- |
+| Solved, of the 247 solvable cases (gained, lost against the start) | 218 | 217 (1, 2) | 220 (7, 5) | 222 (12, 8) | 224 (12, 6) | 216 (11, 13) |
+| Solved and declared resolved | 218 | 216 | 219 | 221 | 223 | 215 |
+| Solved cases handed off | 0 | 1 | 1 | 1 | 1 | 1 |
+| False claims | 55 | 57 | 53 | 53 | 49 | 55 |
+| Declared unresolved | 27 | 27 | 26 | 26 | 28 | 30 |
+| `undo` calls | 49 | 52 | 62 | 75 | 91 | 109 |
+| Mean actions | 4.61 | 4.72 | 4.94 | 5.01 | 5.14 | 5.29 |
+| Episodes with a damaged healthy object | 18 | 21 | 21 | 22 | 20 | 25 |
+| Every error repaired and a healthy object damaged | 0 | 2 | 2 | 6 | 3 | 6 |
+| Episodes at the limit of 16 actions | 0 | 0 | 2 | 0 | 0 | 0 |
+| Cases the rule expert solves, of 184 | 176 | 174 | 175 | 174 | 176 | 170 |
+| Cases only a truth-built sequence repairs, of 63 | 42 | 43 | 45 | 48 | 48 | 46 |
+| Fork rows of the update before it; from the beam at an earlier state; `finish` rows | | 16; 4; 0 | 11; 1; 0 | 17; 5; 0 | 12; 1; 0 | 13; 1; 1 |
+| KL term of the update before it against the control's adapter, lowest and highest step | | 0.0000 | 0.0002; 0.156 | 0.012; 0.048 | 0.079; 0.495 | 0.109; 0.194 |
+| The cards that wrote the 300 episodes | Blackwell | Blackwell 185, H100 115 | Blackwell | Blackwell | Blackwell | H200 |
 
 **The continuation to six iterations (2026-12-07, on the user's word).** The report of the result above closed with
 the question "Shall I submit `c2-from-control 6` to continue this run for three more iterations (evaluations after
@@ -6010,3 +6264,16 @@ report: 12 fork rows, none a `finish`, 2 from the beam and 1 of them at an earli
 0.495 over its eight steps against the third update's 0.012 to 0.048, on the rows of a rollout whose sampled
 episodes were longer and worse than the third's (127 of 256 repaired against 156). Section 10 has the reading; the
 evaluations after 33 and 41 steps follow.
+
+**The second of the three, after 33 steps (2026-12-08): 216, with 11 gained and 13 lost against the control's 218,
+and 1 gained and 9 lost against the run's own 224.** The count turned down after the highest stored one, as stage
+B's and the first arm's did. Against the 218 it is no reading (p 0.84); against the 224 the pairing reads p 0.02,
+between two evaluations written on different kinds of card (this one whole on an H200, the one after 25 steps on a
+Blackwell card), so one pass does not part the adapter from the card. Of the two lines named above, the declarations
+hold (215 of the 216 solved cases), and the episodes with every error repaired and a healthy object damaged are 6
+again: all six with a resolved claim, five of them on cases the rule expert solves, which fall to 170 of 184. The
+false claims are back at 55; `undo` calls (109), mean actions (5.29) and the episodes with a damaged healthy object
+(25) are the highest of the run. The update's report: 13 fork rows, one of them the run's first `finish` (a resolved
+claim whose branch ends repaired), 2 from the beam and 1 of them at an earlier state; the KL term reads 0.109 to
+0.194 over its eight steps. Section 10 has the reading, and a correction of the card memory written for the third
+and fourth updates; the evaluation after 41 steps follows.
