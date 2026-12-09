@@ -17,6 +17,7 @@ from .counterfactual import _cos, _digest, _dropout_off, _lse, _norm, _prob, _ta
 from .rows import TrainingRow
 
 DEFAULT_ETA = 0.25
+DEFAULT_IMPROVE_RATIO = 0.20
 
 
 def scalar_role(returns: Sequence[float], threshold: float = .55) -> str | None:
@@ -155,20 +156,29 @@ def _weights(values):
     return {k: float(v) for k, v in values.items()}
 
 
-def _calibrate(norms):
+def _improve_ratio(value):
+    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+        raise ValueError("improve_ratio must be finite and positive")
+    return float(value)
+
+
+def _calibrate(norms, improve_ratio):
     for key in ("base", "I", "P"):
         if not math.isfinite(norms[key]) or norms[key] <= 0.:
             raise ValueError(f"cannot calibrate {key}: zero or non-finite norm")
-    return _weights({"lambda_I": .20 * norms["base"] / norms["I"],
+    return _weights({"lambda_I": improve_ratio * norms["base"] / norms["I"],
                      "lambda_P": .10 * norms["base"] / norms["P"]})
 
 
 def read_calibration(path: str | Path) -> dict:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     checksum = data.pop("sha256", None)
-    if checksum != _digest(data) or data.get("version") != 1 or data.get("arm") != "G-R":
+    if checksum != _digest(data) or data.get("version") not in (1, 2) or data.get("arm") != "G-R":
         raise ValueError("invalid G-R calibration version, arm or checksum")
-    if data["weights"] != _calibrate(data["norms"]):
+    if ("improve_ratio" in data) != (data["version"] == 2):
+        raise ValueError("improve_ratio disagrees with calibration version")
+    ratio = _improve_ratio(data.get("improve_ratio", DEFAULT_IMPROVE_RATIO))
+    if data["weights"] != _calibrate(data["norms"], ratio):
         raise ValueError("G-R weights disagree with calibration norms")
     return dict(data, sha256=checksum)
 
@@ -182,8 +192,11 @@ class ScalarUpdate:
     """
 
     def __init__(self, roots, groups, *, arm="G-R", weights=None, calibration_path=None, identity="",
-                 calibration_identity="", allow_calibration=True):
+                 calibration_identity="", allow_calibration=True, improve_ratio=DEFAULT_IMPROVE_RATIO):
         self.arm = arm
+        self.improve_ratio = _improve_ratio(improve_ratio)
+        if self.improve_ratio != DEFAULT_IMPROVE_RATIO and (arm != "G-R" or weights is not None):
+            raise ValueError("custom improve_ratio requires automatic G-R calibration")
         self.roots, self.groups = tuple(roots), tuple(groups)
         if arm not in ("A", "G-R") or (arm == "A" and self.groups):
             raise ValueError("expected G-R or A without candidate groups")
@@ -215,6 +228,8 @@ class ScalarUpdate:
         if fixed is None:
             if self._path is not None and self._path.exists():
                 self.calibration = read_calibration(self._path)
+                if self.calibration.get("improve_ratio", DEFAULT_IMPROVE_RATIO) != self.improve_ratio:
+                    raise ValueError("G-R calibration improve_ratio changed")
                 if self.calibration["calibration_identity"] != calibration_identity:
                     raise ValueError("G-R calibration identity changed")
                 self.weights = self.calibration["weights"]
@@ -222,7 +237,7 @@ class ScalarUpdate:
                 raise ValueError("missing frozen G-R calibration")
         # Stay stable across first-batch preemption after calibration publication.
         # Later batches bind the already published calibration into their identity.
-        self.digest = _digest(dict(version=1, arm=self.arm, roots=self.roots, counts=self.counts,
+        self.digest = _digest(dict(**self._calibration_protocol(), arm=self.arm, roots=self.roots, counts=self.counts,
                                    groups=[_digest(g.record()) for g in self.groups], identity=identity,
                                    calibration_identity=calibration_identity, fixed=fixed,
                                    allow_calibration=allow_calibration,
@@ -230,9 +245,15 @@ class ScalarUpdate:
         if self.calibration and allow_calibration and self.calibration["initial_digest"] != self.digest:
             raise ValueError("G-R calibration inputs changed on first-batch resume")
 
+    def _calibration_protocol(self):
+        # Preserve the original first-batch and checkpoint digests for the 0.20 protocol.
+        if self.improve_ratio == DEFAULT_IMPROVE_RATIO:
+            return dict(version=1)
+        return dict(version=2, improve_ratio=self.improve_ratio)
+
     def _freeze(self, norms):
-        weights = _calibrate(norms)
-        data = dict(version=1, arm=self.arm, calibration_identity=self._cal_id,
+        weights = _calibrate(norms, self.improve_ratio)
+        data = dict(**self._calibration_protocol(), arm=self.arm, calibration_identity=self._cal_id,
                     initial_digest=self.digest, norms=norms, weights=weights)
         data["sha256"] = _digest(data)
         if self._path is not None:

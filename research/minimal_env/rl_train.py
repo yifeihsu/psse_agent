@@ -54,7 +54,9 @@ in the KL term, like a truth-built example's.  ``evaluate_every`` evaluates ever
 
 For the two new arms, ``scalar_training`` selects the matched A/G-R design. Build the full
 starting-return index with research.minimal_env.initial_returns before either rollout.
-Only terminal scalar rewards cross the scoring boundary into sampling and optimization.
+The original pair uses only terminal scalar rewards for sampling and optimization.
+The separate historical_pool option changes sampling to the privileged B strata.
+It leaves the reward boundary for action selection targets and gradients unchanged.
 
 The older ``counterfactual`` block selects the physical-label A/D/E/G design. It keeps the sampled rows
 separate from frozen candidate groups. Only the first rollout may be shared across arms. Omit the

@@ -187,7 +187,26 @@ def test_missing_channel_stops_auto_calibration_without_damaging_base():
     assert torch.equal(model.table.grad, torch.ones_like(model.table))
 
 
-def test_real_optimizer_calibration_preemption_and_frozen_resume(tmp_path):
+def test_calibration_protocol_preserves_original_digest_and_rejects_invalid_ratios(tmp_path):
+    roots = ("a", "b", "c")
+    path = tmp_path / "calibration.json"
+    original = ScalarUpdate(roots, draw(), calibration_path=path)
+    # Captured from the frozen 31d6b08 implementation with these inputs.
+    assert original.digest == "5aedb48f77acbdecee6ef9f1ad46b56c3be1f2d343a1fdde50cc03c318e19df0"
+    assert ScalarUpdate(roots, draw(), improve_ratio=.30).digest != original.digest
+    original._freeze(dict(base=1., I=2., P=3.))
+    assert read_calibration(path)["sha256"] == "77b825a3c85522354af063aabc498499493f90b77dffcf784c1f9ce098456fbc"
+    for invalid in (True, "0.30", None, 0, -1, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="improve_ratio"):
+            ScalarUpdate(roots, draw(), improve_ratio=invalid)
+    with pytest.raises(ValueError, match="automatic"):
+        ScalarUpdate(roots, draw(), improve_ratio=.30, weights=dict(lambda_I=.1, lambda_P=.2))
+    with pytest.raises(ValueError, match="automatic"):
+        ScalarUpdate(roots, [], arm="A", improve_ratio=.30)
+
+
+@pytest.mark.parametrize("ratio", [.20, .30])
+def test_real_optimizer_calibration_preemption_and_frozen_resume(tmp_path, ratio):
     torch = pytest.importorskip("torch")
     roots = ("a", "b", "c")
     rows = [tiny._group_row(r, i, [1, 2], [3+i], advantage)
@@ -203,12 +222,12 @@ def test_real_optimizer_calibration_preemption_and_frozen_resume(tmp_path):
     baseline, _ = step(ScalarUpdate(roots, [], arm="A"))
     zero, _ = step(ScalarUpdate(roots, draw(), weights=dict(lambda_I=0., lambda_P=0.)))
     assert torch.equal(baseline, zero)
-    expected, report = step(ScalarUpdate(roots, draw()))
-    assert report["steps"][0]["result"]["weighted_norm_ratios"] == pytest.approx(dict(I=.20, P=.10))
+    expected, report = step(ScalarUpdate(roots, draw(), improve_ratio=ratio))
+    assert report["steps"][0]["result"]["weighted_norm_ratios"] == pytest.approx(dict(I=ratio, P=.10))
     path = tmp_path / "calibration.json"
     cp = UpdateCheckpoint(tmp_path / "checkpoint", tiny._save_tiny, every_rows=2)
     def build(**kwargs):
-        return ScalarUpdate(roots, draw(), calibration_path=path, **kwargs)
+        return ScalarUpdate(roots, draw(), calibration_path=path, improve_ratio=ratio, **kwargs)
     hook = build()
     apply = hook.apply
     def stop(*args, **kwargs):
@@ -218,6 +237,11 @@ def test_real_optimizer_calibration_preemption_and_frozen_resume(tmp_path):
     with pytest.raises(tiny._Preempted):
         step(hook, cp)
     assert path.exists() and read_calibration(path)["weights"] == hook.weights
+    assert read_calibration(path).get("improve_ratio", .20) == ratio
+    other = .30 if ratio == .20 else .20
+    for first in (True, False):
+        with pytest.raises(ValueError, match="improve_ratio changed"):
+            ScalarUpdate(roots, draw(), calibration_path=path, improve_ratio=other, allow_calibration=first)
     assert build().digest == hook.digest
     got, resumed = step(build(), cp)
     assert torch.equal(got, expected) and resumed["steps"] == report["steps"]

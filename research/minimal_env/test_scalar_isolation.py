@@ -42,7 +42,7 @@ class Actor:
         return action(tool, line=2)
 
 
-def run_twin(folder, label):
+def run_twin(folder, label, *, historical=False):
     folder.mkdir()
     template = fixture._config(str(folder), development_suite=None, baseline_evaluation=False)
     suite = [
@@ -53,6 +53,15 @@ def run_twin(folder, label):
     from dataclasses import asdict
 
     pair = config_pair(folder, asdict(template))
+    if historical:
+        pool = folder / "pool.json"
+        # Deliberately reverse the scalar split. Only case sampling may depend
+        # on this assignment. The actual returns still determine state roles.
+        pool.write_text(json.dumps({"failed": ["a"], "solved": ["b"]}))
+        pair["G-R"].scalar_training.update(
+            historical_pool=str(pool), historical_pool_sha256=paired._file(pool),
+            first_batch_from=None, improve_ratio=0.30,
+        )
     for c in pair.values():
         if c.forks["enabled"]:
             c.forks["state_beam_size"] = 0
@@ -120,6 +129,11 @@ def run_twin(folder, label):
             )
             if arm == "G-R":
                 assert {g["kind"] for g in step["groups"]} == {"improve", "preserve"}
+                if historical:
+                    assert info["scalar_draw"]["sampling"] == "privileged_historical_B"
+                    assert json.loads((d / "roots.json").read_text()) == ["a", "b"]
+                    assert {g["root"]: g["kind"] for g in step["groups"]} == {"a": "preserve", "b": "improve"}
+                    assert step["weighted_norm_ratios"] == pytest.approx({"I": 0.30, "P": 0.10})
                 path = next((d / "forks/cases").glob("*.json"))
                 path.write_bytes(path.read_bytes() + b" ")
                 with pytest.raises(IntegrityError, match="stale or changed"):
@@ -138,6 +152,17 @@ def test_flipped_or_absent_private_labels_do_not_change_any_training_output(tmp_
     expected = run_twin(tmp_path / "one", True)
     assert expected == run_twin(tmp_path / "two", False)
     assert expected == run_twin(tmp_path / "three", None)
+
+
+@pytest.mark.skipif(fixture.torch is None, reason="requires torch")
+def test_privileged_draw_still_uses_only_returns_after_sampling(tmp_path, monkeypatch):
+    from research.minimal_env import historical_pool
+
+    monkeypatch.setattr(historical_pool, "SIZES", {"failed": 1, "solved": 1})
+    monkeypatch.setattr(rt, "focus_cases", lambda *a: pytest.fail("runtime loaded legacy supervision"))
+    expected = run_twin(tmp_path / "one", True, historical=True)
+    assert expected == run_twin(tmp_path / "two", False, historical=True)
+    assert expected == run_twin(tmp_path / "three", None, historical=True)
 
 
 @pytest.mark.parametrize("name", ["forks/cases/r.json", "trajectories/groups/r.jsonl"])

@@ -45,6 +45,29 @@ def test_preregistered_pair_matches_generator():
         assert RewardWeights.from_mapping(cfg["reward"]).parameter_fit_cost == 0
 
 
+def test_historical_variant_changes_only_draw_import_and_improvement_ratio():
+    path = HERE.parent / "minimal_gr_b_20261208/G-R.json"
+    cfg = rt.MinimalRLConfig.load(path)
+    s = scalar.settings(cfg)
+    assert s.improve_ratio == .30 and s.first_batch_from is None
+    assert s.historical_pool and len(s.historical_pool_sha256) == 64
+    original = rt.MinimalRLConfig.load(HERE / "G-R.json")
+    assert cfg.output_dir != original.output_dir
+    cfg.output_dir = original.output_dir
+    for key in ("historical_pool", "historical_pool_sha256", "improve_ratio"):
+        cfg.scalar_training.pop(key)
+    assert cfg.scalar_training["initial_returns"].endswith("/minimal_gr_b_20261208/data/initial_returns.json")
+    cfg.scalar_training["initial_returns"] = original.scalar_training["initial_returns"]
+    cfg.scalar_training["first_batch_from"] = original.scalar_training["first_batch_from"]
+    assert cfg.as_dict() == original.as_dict()
+    for field, value in (("historical_pool_sha256", None), ("first_batch_from", "other"),
+                         ("improve_ratio", float("nan")), ("weights", {"lambda_I": 1., "lambda_P": 1.})):
+        bad = rt.MinimalRLConfig.load(path)
+        bad.scalar_training[field] = value
+        with pytest.raises(ValueError):
+            bad.validate()
+
+
 def test_configs_and_guards():
     for arm in ("A", "G-R"):
         cfg = rt.MinimalRLConfig.load(HERE / f"{arm}.json")

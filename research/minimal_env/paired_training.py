@@ -163,8 +163,12 @@ def _fingerprint(config, manifest):
     common = config.as_dict()
     if config.scalar_training:
         scalar = asdict(_protocol(config))
-        for key in ("arm", "first_batch_from", "weights"):
+        for key in ("arm", "first_batch_from", "weights", "improve_ratio"):
             scalar.pop(key)
+        # Keep the original A/G-R batch fingerprints byte-compatible.
+        if scalar["historical_pool"] is None:
+            scalar.pop("historical_pool")
+            scalar.pop("historical_pool_sha256")
         common["scalar_training"] = scalar
         common["initial_returns_digest"] = _file(Path(scalar["initial_returns"]))
     for key in ("output_dir", "counterfactual", "forks"):

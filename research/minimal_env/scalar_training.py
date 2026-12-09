@@ -1,8 +1,9 @@
-"""Return-only A and G-R continuation protocol. Legacy label-driven paths are separate.
+"""Scalar A and G-R updates with an optional, explicitly privileged historical sampler.
 
 Full scenarios are needed by the simulator's terminal scorer. The trainable
 objects below receive observations, executed calls, sampling records and one
 scalar per episode. The initial pass covers the entire supplied training suite.
+Only the separate historical experiment selects IDs from a privileged roster.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from psse_env.minimal.forks import ForkStore
 from psse_env.minimal.rollout import _trace
 from psse_env.minimal.scoring import RewardWeights
 from psse_env.rl.integrity import IntegrityError
-from psse_env.rl.scalar_counterfactual import DEFAULT_ETA
+from psse_env.rl.scalar_counterfactual import DEFAULT_ETA, DEFAULT_IMPROVE_RATIO
 from psse_env.rl.rollout import (
     RecordingPolicy,
     Trajectory,
@@ -41,6 +42,9 @@ class Settings:
     eta: float = DEFAULT_ETA
     first_batch_from: str | None = None
     weights: dict[str, float] | None = None
+    historical_pool: str | None = None
+    historical_pool_sha256: str | None = None
+    improve_ratio: float = DEFAULT_IMPROVE_RATIO
 
 
 def finite(v):
@@ -55,7 +59,18 @@ def settings(config) -> Settings:
     if s.arm not in ("A", "G-R"):
         raise ValueError("scalar_training.arm must be A or G-R")
     if config.counterfactual or config.focus or config.root_sampling or config.roots_per_iteration is not None:
-        raise ValueError("return-only sampling cannot mix in legacy labels, demonstrations or alternate sampling")
+        raise ValueError("scalar updates cannot mix in legacy supervision, demonstrations or alternate sampling")
+    if not finite(s.improve_ratio) or s.improve_ratio <= 0:
+        raise ValueError("improve_ratio must be positive and finite")
+    if s.improve_ratio != DEFAULT_IMPROVE_RATIO and (s.arm != "G-R" or s.weights is not None):
+        raise ValueError("custom improve_ratio requires automatic G-R calibration")
+    if s.historical_pool is not None or s.historical_pool_sha256 is not None:
+        if (not isinstance(s.historical_pool, str) or not s.historical_pool.strip()
+                or not isinstance(s.historical_pool_sha256, str) or len(s.historical_pool_sha256) != 64
+                or any(c not in "0123456789abcdef" for c in s.historical_pool_sha256)):
+            raise ValueError("privileged sampling requires the historical_pool path and pinned SHA-256")
+        if s.first_batch_from is not None:
+            raise ValueError("historical sampling collects its own first batch")
     if not isinstance(s.initial_returns, str) or not s.initial_returns.strip():
         raise ValueError("initial_returns must name the common full-suite return index")
     if not finite(s.threshold) or not finite(s.eta) or s.eta <= 0:
@@ -129,6 +144,11 @@ def draw(config, suite, iteration):
     returns = index["returns"]
     if not isinstance(returns, dict) or set(returns) != set(cases) or not all(map(finite, returns.values())):
         raise IntegrityError("the starting-return index must contain exactly one finite total per training case")
+    if s.historical_pool is not None:
+        from research.minimal_env.historical_pool import draw_historical
+
+        chosen, counts = draw_historical(s, cases, config.seed, iteration)
+        return chosen, dict(counts, state_threshold=s.threshold, index=paired.digest(index))
     low = [cases[k] for k in cases if returns[k] < s.threshold]
     high = [cases[k] for k in cases if returns[k] >= s.threshold]
     if len(low) < s.low_per_iteration or len(high) < s.high_per_iteration:
@@ -279,6 +299,7 @@ def prepare_update(config, manifest, model, *, render_prompt, prompt_token_ids, 
         groups,
         arm=s.arm,
         weights=s.weights,
+        improve_ratio=s.improve_ratio,
         identity=identity,
         calibration_path=Path(config.output_dir) / "calibration.json",
         calibration_identity=paired.digest(config.as_dict()),
