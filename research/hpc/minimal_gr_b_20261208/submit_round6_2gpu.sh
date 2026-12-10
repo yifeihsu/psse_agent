@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Hold the first job until the complete chain is recorded. --stage allows a
-# previous one-GPU writer to keep collecting during scheduler admission.
+# Direct admission is the default. Optional staging requires a scheduler
+# that supports user release of held jobs.
 set -euo pipefail
 export CUDA_VISIBLE_DEVICES=""
 source /scratch/yx3882/minimal_gr_b_20261208/source/research/hpc/minimal_gr_b_20261208/round6_env.sh
@@ -51,7 +51,8 @@ prev=first
 prior=
 for i in {1..6}; do
   dep=-
-  opts=(--hold)
+  opts=()
+  if [[ "$mode" == --stage ]]; then opts=(--hold); fi
   if [[ -n "$prior" ]]; then
     dep="afternotok$prior"
     opts=("--dependency=$dep" --kill-on-invalid-dep=yes)
@@ -71,5 +72,5 @@ printf '%s\n' "$first" > "$a/chain.ready"
 if [[ "$mode" == --stage ]]; then
   echo "Staged $first. Stop only the prior writer chain, wait until it leaves the queue, then use --release."
 else
-  release
+  echo "Submitted $first directly"
 fi

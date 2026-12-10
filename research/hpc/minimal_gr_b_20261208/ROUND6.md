@@ -8,12 +8,12 @@ only write launch evidence and the normal next phases of the same run.
 
 ## Handoff
 
-Run `bash "$CELL/submit_round6_2gpu.sh" --stage` to create a held first job and
-five conditional successors. Use the deployed cell path. Before releasing it,
-retire only the previous one-GPU chain, pending successors first. Confirm the
-old writer has left the queue, and check the saved groups and receipts. Use
-`bash "$CELL/submit_round6_2gpu.sh" --release` to recheck state and release.
-Without an older chain, the no-argument command stages and releases together.
+Use the deployed cell path. Retire only the previous one-GPU chain, pending
+successors first. Confirm the old writer has left the queue and check the
+saved groups and receipts. Run `bash "$CELL/submit_round6_2gpu.sh"` for
+direct admission of the first job and five conditional successors.
+Optional `--stage` and `--release` are for sites supporting user release of
+held jobs. Prefer direct submission on Torch, where release can fail.
 An existing jobs.tsv blocks duplicate submission. Review partial submissions
 manually. Never start the legacy launcher against this run in parallel.
 

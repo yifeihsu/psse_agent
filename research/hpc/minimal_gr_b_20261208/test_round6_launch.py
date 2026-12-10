@@ -54,6 +54,12 @@ save(r/'manifest.json',m)
 @unittest.skipUnless(sys.platform.startswith("linux"), "uses Bash, flock and fake Linux scheduler commands")
 class Launcher(unittest.TestCase):
     def test_stage_release_and_three_rounds(self):
+        self.exercise(staged=True)
+
+    def test_direct_admission_and_three_rounds(self):
+        self.exercise(staged=False)
+
+    def exercise(self, staged):
         fixture = fixtures.AuditTests()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
@@ -102,16 +108,24 @@ esac''')
             return proc.stdout
         submit='submit_round6_2gpu.sh'
         (w/'busy').touch()
-        call(submit,'--stage')
+        if staged:
+            call(submit,'--stage')
+        else:
+            call(submit,ok=False)
+            (w/'busy').unlink()
+            call(submit)
         jobs=(w/'submissions').read_text().splitlines()
         self.assertEqual(len(jobs),6)
-        self.assertIn('--hold',jobs[0])
+        self.assertEqual('--hold' in jobs[0],staged)
         self.assertIn('afternotok:1:2:3:4:5',jobs[-1])
-        call(submit,'--release',ok=False)
-        self.assertFalse((w/'released').exists())
-        (w/'busy').unlink()
-        call(submit,'--release')
-        self.assertTrue((w/'released').exists())
+        if staged:
+            call(submit,'--release',ok=False)
+            self.assertFalse((w/'released').exists())
+            (w/'busy').unlink()
+            call(submit,'--release')
+            self.assertTrue((w/'released').exists())
+        else:
+            self.assertFalse((w/'released').exists())
         log=call('train_round6_2gpu.sbatch','first')
         self.assertIn('Verified +25, +33 and +41',log)
         fixture.invoke('6 rollout')
