@@ -73,8 +73,12 @@ class Counts(unittest.TestCase):
                                   for m in (81559, 89999, 90000, 97887, 143771, 183359, 400000)],
                                  [1, 1, 2, 2, 3, 4, 4])
             self.assertEqual(gpu.workers_per_gpu(120000, "rollout"), 2)
+            self.assertEqual(gpu.workers_per_gpu(120000, "rollout", beam=False), 3)
+            self.assertEqual(gpu.workers_per_gpu(156000, "rollout", beam=False), 4)
+            self.assertEqual(gpu.workers_per_gpu(89999, "rollout", beam=False), 1)
             self.assertEqual(gpu.workers_per_gpu(120000, "evaluate"), 3)
             os.environ["GR_MAX_WORKERS_PER_GPU"] = "2"
+            self.assertEqual(gpu.workers_per_gpu(156000, "rollout", beam=False), 2)
             self.assertEqual(gpu.workers_per_gpu(183359, "evaluate"), 2)
             os.environ["GR_MAX_WORKERS_PER_GPU"] = "0"
             with self.assertRaises(ValueError):
@@ -113,8 +117,8 @@ class Isolation(unittest.TestCase):
         for key in ("FAIL", "HANG", "EXTRA", "FAKE_COUNT"):
             os.environ.pop(key, None)
 
-    def launch(self, allocation, phase):
-        gpu.run_phase(allocation, self.p/'frozen.json', 3, phase, self.p/'logs')
+    def launch(self, allocation, phase, **options):
+        gpu.run_phase(allocation, self.p/'frozen.json', 3, phase, self.p/'logs', **options)
 
     def reset_events(self):
         for f in self.p.glob("*.start*"):
@@ -135,22 +139,51 @@ class Isolation(unittest.TestCase):
         self.assertEqual(gpu.discover().uuids, (A,B))
 
     def test_round_robin_coverage_thread_counts_closure_and_logging(self):
-        for m, n, phase in ((81559,2,"rollout"),(97887,4,"evaluate"),(143771,6,"rollout"),(183359,8,"evaluate")):
+        for m, n, phase, options in ((81559,2,"rollout",{}),(97887,4,"evaluate",{}),
+                                     (143771,6,"rollout",{}),(183359,8,"evaluate",{}),
+                                     (120000,6,"rollout",dict(beam=False))):
             self.reset_events()
             a = gpu.Allocation(("5","7"),m,(B,A))
-            self.launch(a, phase)
+            self.launch(a, phase, **options)
             seen=[]
             for j in range(n):
                 record = json.loads((self.p/f"{j}.start").read_text())
                 self.assertEqual((record['token'],record['omp'],record['phase']), (a.devices[j%2],24//n,phase))
                 seen.extend(record['ids'])
                 log = self.p/'logs'/f"mock-round003-{phase}-{j}of{n}.log"
-                entry = json.loads(log.read_text().splitlines()[0])
+                # Repeated phase/shard combinations append to the same log.
+                entry = json.loads(log.read_text().splitlines()[-1])
                 self.assertEqual((entry['pid'],entry['uuid'],entry['device_count'],entry['shard']),
                                  (record['pid'],a.uuids[j%2],1,f"{j}/{n}"))
             self.assertEqual(sorted(seen),list(range(32 if phase=="rollout" else 300)))
             close=json.loads((self.p/'single.start').read_text())
             self.assertEqual((close['token'],close['omp']),('5',16))
+
+    def test_preflight_and_recheck_are_verified_singletons(self):
+        script = self.p / 'audit smoke.py'
+        script.write_text("""
+import os, sys, torch
+from pathlib import Path
+assert __name__ == '__main__'
+assert Path(sys.argv[0]).resolve() == Path(__file__).resolve()
+assert os.environ['CUDA_VISIBLE_DEVICES'] == '5' and torch.cuda.device_count() == 1
+assert os.environ['OMP_NUM_THREADS'] == os.environ['MKL_NUM_THREADS'] == '16'
+assert os.environ['PSSE_GR_PREFIX_CACHE'] == os.environ['PSSE_GR_CACHE_FROZEN'] == '0'
+Path('audit-started').write_text(sys.argv[1])
+if sys.argv[1] == 'recheck':
+    raise SystemExit(19)
+""")
+        a = gpu.Allocation(("5", "7"), 97887, (B, A))
+        gpu.run_preflight(a, script)
+        self.assertEqual((self.p / 'audit-started').read_text(), 'preflight')
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            gpu.run_preflight(a, script, 'recheck')
+        self.assertEqual(failure.exception.returncode, 19)
+        self.assertEqual((self.p / 'audit-started').read_text(), 'recheck')
+        (self.p / 'audit-started').unlink()
+        with self.assertRaises(subprocess.CalledProcessError):
+            gpu.run_preflight(gpu.Allocation(("5", "7"), 97887, (A, B)), script)
+        self.assertFalse((self.p / 'audit-started').exists())
 
     def test_singletons_and_wrong_mapping(self):
         a = gpu.Allocation((B,A),97887,(B,A))

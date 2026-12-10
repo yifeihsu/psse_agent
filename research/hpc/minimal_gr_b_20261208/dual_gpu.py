@@ -94,14 +94,20 @@ def _child(argv):
     expected, *args = argv
     if expected != "probe" and physical != expected:
         raise RuntimeError(f"CUDA device mapping changed from {expected} to {physical}")
-    phase = args[args.index("--phase") + 1] if args else "probe"
+    preflight = args[:1] == ["--audit-script"]
+    phase = args[2] if preflight else (args[args.index("--phase") + 1] if args else "probe")
     shard = args[args.index("--shard") + 1] if "--shard" in args else None
     _emit("gpu_process", pid=os.getpid(), visible=token, uuid=physical, name=props.name,
           memory_mib=props.total_memory // 2**20, device_count=count,
           omp=int(os.environ["OMP_NUM_THREADS"]), mkl=int(os.environ["MKL_NUM_THREADS"]),
           prefix_cache=os.environ["PSSE_GR_PREFIX_CACHE"], frozen_cache=os.environ["PSSE_GR_CACHE_FROZEN"],
           phase=phase, shard=shard)
-    if expected != "probe":
+    if preflight:
+        _, script, action = args
+        sys.path[0] = str(Path(script).parent)
+        sys.argv = [script, action]
+        runpy.run_path(script, run_name="__main__")
+    elif expected != "probe":
         # Same interpreter and CUDA visibility as the check above. Preserve
         # the normal module entry point, current working directory and argv.
         sys.path[0] = os.getcwd()
@@ -136,7 +142,7 @@ def discover():
     return Allocation(devices, memory, tuple(ids))
 
 
-def workers_per_gpu(memory_mib, phase):
+def workers_per_gpu(memory_mib, phase, *, beam=True):
     if phase not in ("rollout", "evaluate") or memory_mib <= 0:
         raise ValueError("expected a collection phase and positive memory")
     cap = int(os.environ.get("GR_MAX_WORKERS_PER_GPU", "4"))
@@ -144,7 +150,15 @@ def workers_per_gpu(memory_mib, phase):
         raise ValueError("GR_MAX_WORKERS_PER_GPU must be in 1..4")
     if memory_mib < 90_000:
         return 1
-    return min(cap, memory_mib // (45_000 if phase == "rollout" else 38_000))
+    return min(cap, memory_mib // (45_000 if phase == "rollout" and beam else 38_000))
+
+
+def run_preflight(allocation, script: Path, action="preflight"):
+    """Run the audit on GPU zero using the same device checks as a singleton update."""
+    if action not in ("preflight", "recheck"):
+        raise ValueError("expected preflight or recheck")
+    subprocess.run(_cmd(allocation.uuids[0], "--audit-script", str(Path(script).resolve()), action),
+                   env=_env(allocation.devices[0], 16), check=True)
 
 
 def _signal_group(pid, sig):
@@ -172,7 +186,7 @@ def _terminate(jobs):
         p.wait()
 
 
-def run_phase(allocation, config: Path, iteration: int, phase: str, logs: Path):
+def run_phase(allocation, config: Path, iteration: int, phase: str, logs: Path, *, beam=True):
     if phase not in ("baseline", "rollout", "update", "evaluate"):
         raise ValueError(f"unexpected phase {phase}")
     if (len(allocation.devices) != 2 or len(set(allocation.devices)) != 2 or
@@ -182,7 +196,7 @@ def run_phase(allocation, config: Path, iteration: int, phase: str, logs: Path):
     logs = Path(logs)
     logs.mkdir(exist_ok=True, parents=True)
     tag = os.environ.get("SLURM_JOB_ID", "local")
-    per_gpu = workers_per_gpu(allocation.memory_mib, phase) if phase in ("rollout", "evaluate") else 0
+    per_gpu = workers_per_gpu(allocation.memory_mib, phase, beam=beam) if phase in ("rollout", "evaluate") else 0
     n = 2 * per_gpu
     threads = max(1, int(os.environ.get("SLURM_CPUS_PER_TASK", "24")) // n) if n else 16
     _emit("phase_plan", iteration=iteration, phase=phase, per_gpu=per_gpu, shards=n,
