@@ -6606,13 +6606,36 @@ The lines of the record at each run's last evaluation, and at the highest count 
   comes up, that is after zero to seven steps on other cases. Over the 112 Improve groups of the second to eighth
   steps in the screened run the mass on calls that reach 0.55 has moved by +0.010 on average (by step from -0.019 to
   +0.064) where the targets ask for +0.40 (by step from +0.32 to +0.47); on the Preserve groups the mass on the old
-  first call has moved by -0.006 to +0.013. The student after a group's own step is not stored, and I found no later
-  scoring of it. The targets themselves would do more: the forked episode is the greedy one, of the 86 drawn cases
+  first call has moved by -0.006 to +0.013. The student after a group's own step is not stored in these reports
+  (corrected 2026-12-12: I first wrote here that I had found no later scoring of it; there is one, for the
+  full-suite run's first update, in the item after this one). The targets themselves would do more: the forked
+  episode is the greedy one, of the 86 drawn cases
   whose greedy episode stays under 0.55 in the six iterations 66 have a rescuing call, in 97 of their 176 Improve
   groups the target's first call reaches 0.55 (the other session's check before the run: 119 of 177), and 56 of the
   66 cases have such a group. In the full-suite run 12 of the 47 such cases have a rescuing call (26 Improve groups,
   14 with such a target, in 9 cases). So these runs show that the channels as weighed change nothing; they do not
   show what a student fitted to these targets would do (my reading).
+- **The other session's re-scoring after the full-suite run's first update (found 2026-12-12; it corrects the item
+  above).** `research/minimal_env/probe_gr.py` scores an adapter again on one iteration's frozen target groups and
+  decodes a free greedy call at each. Its outputs for the first update of the full-suite run, one optimizer step at
+  the designed weights (Improve 0.20 and Preserve 0.10 of the base gradient's norm), are `probe_1_A.json` and
+  `probe_1_G-R.json` under `/scratch/yx3882/minimal_gr_20261207/audit/seed_20261202`: the same 79 groups for both
+  students, 11 Improve groups of 6 cases and 68 Preserve groups of 16 cases. On the Improve groups the mass on calls
+  that reach 0.55 is 0.072 before the step and 0.455 in the target; after it, 0.103 in G-R's student and 0.112 in the
+  student of GRPO alone, that is 0.031 and 0.040 of the 0.383 the targets ask for. The first call reaches 0.55 in 0
+  groups before, in 5 by the target, in 2 for G-R's student and in 1 for GRPO's; the old first call's mass goes from
+  0.866 to 0.830 and 0.820. The freely decoded greedy call changed at 2 and at 1 groups, each time to a rescuing call
+  of the candidate set, and at no Preserve group; the candidate set holds 0.94 of the policy's probability at Improve
+  groups and 0.98 at Preserve groups. On the Preserve groups neither student moved (the first call the same in 68 of
+  68, its mass 0.973 before and 0.971 and 0.972 after). So one step at the designed weight moves G-R's student no
+  further toward the targets than GRPO alone moves its own. That agrees with the reading above and does not change it.
+- **A probe of the targets themselves is drafted, not deployed (2026-12-12).** The user asked for it ("Yes, draft
+  it"). It trains the control's adapter on the Improve targets alone, on 33 of the screened run's 66 Improve cases,
+  and reads the student at the other 33 and at 36 Preserve cases, on the run's stored fork states. Branch
+  `claude/fork-target-probe-20261212` (81b4ddc, on the other session's c7d78bb; committed and not pushed, because that
+  base is not on the remote), code `research/minimal_env/fork_target_probe.py`, cell
+  `research/hpc/fork_target_probe_20261212` with its README. About 11 to 13 card-hours a run by estimate. Nothing of
+  it is on the cluster.
 - **What the lost and the gained episodes look like.** On the cases solved by both the start and an evaluation, the
   episode is longer than the start's in 7, 17, 32, 41, 46 and 63 cases for the fork run, in 6, 11, 18, 18, 17 and 21
   for Screened A, in 7, 10, 23, 18, 14 and 16 for Screened G-R, and in 3 to 8 for the full-suite runs. The gained
