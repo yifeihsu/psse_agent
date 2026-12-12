@@ -289,6 +289,36 @@ the user's request to check the jobs and review the two-card change.
   steps take 36 to 58 minutes on two cards where the cluster may preempt after 30. Nine of the thirteen stints of
   link 26136068 kept no step. From 12-12 07:04 to 18:36 UTC the pass kept 192 steps on two cards; this pass kept
   416 on one card from 07:35 to 18:34. Over the whole pass about 650 of 4,950 computed steps were discarded (13%).
+- **The interval set to 16 in its `cell.env`, 2026-12-12 23:36:36 UTC, on the user's word ("Yes, set it to
+  16").** Line 43 of `/scratch/yx3882/minimal_v2_sft_fast_20261209/source/research/hpc/minimal_v2_sft_20261207/cell.env`:
+  `SFT_SAVE_STEPS=64` became `SFT_SAVE_STEPS=16`, one token, written to a copy and moved into place after the
+  copy's checksum matched the intended file (sha256 `3d800987eb52032f` before, `480264a0c7b0254f` after; 189
+  lines, the same mode, no other file touched, 17 changed files in that source as before). Every start sources
+  that file, so every start from then on passes `--save-steps 16`. The stint running at that moment (the link's
+  sixteenth start, gr103, 23:14 UTC, at step 4,322 at 23:43) keeps its 64. The three starts before it (18:45,
+  19:34 and 21:55 UTC) each resumed from `checkpoint-4288` and kept nothing: no step kept since 17:41 UTC.
+- **That change alone does not shorten the interval of this pass.** Found after the change, by reading the
+  trainer on the cluster and by a run here. The trainer (transformers 5.10.4: `trainer.py` lines 1537 to 1553,
+  `trainer_callback.py` lines 583 to 589) takes the intervals from the arguments, then replaces its state with
+  the resumed checkpoint's `trainer_state.json`, and saves when `global_step % state.save_steps == 0`; an
+  argument that differs only prints a warning. Every checkpoint of the pass holds `"save_steps": 64`. A real
+  trainer on a four-weight model on this machine (transformers 5.4.0, the same lines; a scratch probe, not
+  tracked), for a pass that saved every 8 steps, was cut after step 8 and resumed with `--save-steps 2`:
+
+  | Resumed with | New checkpoints | Warning |
+  | --- | --- | --- |
+  | the argument changed only (what the change above does) | 16, 24 | `save_steps: 2 (from args) != 8` |
+  | the argument and the field in the checkpoint's state | 10, 12, ... 24 | none |
+  | the field in the checkpoint's state only | 10, 12, ... 24 | `save_steps: 8 (from args) != 2` |
+  | the argument, and the intervals read from the arguments again in code | 10, 12, ... 24 | as in the first row |
+
+  So the pass saves every 16 steps only from a start that resumes from a checkpoint whose state holds 16. Two
+  ways, neither taken without the user's word: the field `"save_steps"` in the `trainer_state.json` of the
+  checkpoint the next start resumes from, 64 to 16 (two bytes; rehearsed on a copy of `checkpoint-4288`'s file:
+  every other field equal, the same size, the trainer's own loader reads it), repeated on any checkpoint the
+  stint running now still writes; or a callback in the cell's `research_cli.py` that calls
+  `state.compute_steps(args, state.max_steps)` when training begins. A pass started from step 0 with 16 in
+  `cell.env`, as this worktree's revision of the cell would be, needs neither.
 - **One stint hung.** 26136064's second start (gr105, 12-10 17:50 UTC) waited 30 minutes in the first collective
   call between the two processes and failed; `cell.env` there has set `NCCL_P2P_DISABLE` and `NCCL_IB_DISABLE`
   on RTX PRO 6000 nodes since. Whether that is the cure is not shown: stints ran 22 hours on gr106 before the
