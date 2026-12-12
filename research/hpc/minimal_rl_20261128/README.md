@@ -6589,11 +6589,30 @@ The lines of the record at each run's last evaluation, and at the highest count 
   to 91 target groups an iteration the old policy already puts 0.96 to 0.99 of the candidates' mass on calls that
   reach 0.55 (total variation to the target 0.007 to 0.038). The Improve channel, 20 to 43 target groups an
   iteration in the screened run and 4 to 11 in the full-suite run, has the mass on such calls at 0.03 to 0.10 in the
-  old policy and at 0.43 to 0.60 in the target, and is held at 0.30 of the base gradient's norm. The other session's
-  own ablation (`/scratch/yx3882/gr_ablate_20261212`) replays Screened G-R's update of steps 18 to 25 from its
+  old policy and at 0.43 to 0.60 in the target, and is set to 0.30 of the base gradient's norm on the first update
+  only (the weights the steps really had are in the next item). The other session's own ablation
+  (`/scratch/yx3882/gr_ablate_20261212`) replays Screened G-R's update of steps 18 to 25 from its
   adapter after 17 steps on the same rollouts with both channels off: 220, where the run reads 217 (4 cases only the
   ablation solves, 1 only the run). The channels cost a fork phase of 1.3 to 3.0 hours an iteration and updates of
   4.1 to 5.1 hours where Screened A's take 1.6 to 3.0.
+- **What G-R's channels weighed in the steps, and how far the policy moved at their states (read 2026-12-12, after
+  the review).** The two coefficients are frozen from the first update. In the screened run the Improve gradient's
+  norm is 385 on that update and 47 in the first step of the next one, so its share of the base gradient's norm, set
+  to 0.30 on the first step, has a median of 0.05 over the 41 steps: under 0.10 in 29 steps, 0.00 in 9 of them (7
+  with no Improve group in the step's four cases), at or over 0.30 in 6. In the full-suite run the Improve channel
+  has groups in 5 of the 16 steps after the first (shares 3.87, 1.10, 0.66, 0.30 and 0.00), and the Preserve channel
+  is over the base gradient's norm in 7 of the 16 (32.8 and 23.9 times it in the first steps of the second and third
+  update). The step reports hold the student's distribution over a group's candidates at the moment the group's step
+  comes up, that is after zero to seven steps on other cases. Over the 112 Improve groups of the second to eighth
+  steps in the screened run the mass on calls that reach 0.55 has moved by +0.010 on average (by step from -0.019 to
+  +0.064) where the targets ask for +0.40 (by step from +0.32 to +0.47); on the Preserve groups the mass on the old
+  first call has moved by -0.006 to +0.013. The student after a group's own step is not stored, and I found no later
+  scoring of it. The targets themselves would do more: the forked episode is the greedy one, of the 86 drawn cases
+  whose greedy episode stays under 0.55 in the six iterations 66 have a rescuing call, in 97 of their 176 Improve
+  groups the target's first call reaches 0.55 (the other session's check before the run: 119 of 177), and 56 of the
+  66 cases have such a group. In the full-suite run 12 of the 47 such cases have a rescuing call (26 Improve groups,
+  14 with such a target, in 9 cases). So these runs show that the channels as weighed change nothing; they do not
+  show what a student fitted to these targets would do (my reading).
 - **What the lost and the gained episodes look like.** On the cases solved by both the start and an evaluation, the
   episode is longer than the start's in 7, 17, 32, 41, 46 and 63 cases for the fork run, in 6, 11, 18, 18, 17 and 21
   for Screened A, in 7, 10, 23, 18, 14 and 16 for Screened G-R, and in 3 to 8 for the full-suite runs. The gained
