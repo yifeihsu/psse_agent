@@ -1411,6 +1411,25 @@ from the base model, and both completed on an RTX PRO 6000 without a traceback o
 `mv2-eval-dev-base` 25918182 to 25918184 and `mv2-eval-old300-base` 25918185 and 25918186, each chain starting if
 the pass's last link ends well. Results will be recorded here and in the cell's README.
 
+**The pass at step 5,424 of 5,630 (read 2026-12-12, 19:20 UTC; the numbers are in the cell's README).** Five
+links have run in 46 stints with 42 preemptions; two links ended at their 12-hour limit and two were cancelled by
+root on RTX PRO 6000 nodes for a reason not known (card utilization 89 to 97%). No evaluation has run.
+
+- *The training went wrong at step 193.* The loss was 0.12 over steps 65 to 192, jumped (1.81 at step 200, 2.08
+  at step 320) and has stayed between 0.16 and 0.28 a block of 512 steps since step 513, with gradient norms near
+  0.2 where they had been 39 to 57. Validation at step 5,376: loss 0.164, token accuracy 0.925; the first
+  supervised pass ended at 0.0445 and 0.9885. The adapter's weights have the ordinary size. I expect this adapter
+  to solve clearly fewer cases than a pass that trains as the first one did; the evaluation will say how many.
+- *A second cell trains the same rows on two cards* (`/scratch/yx3882/minimal_v2_sft_fast_20261209`, jobs
+  `mv2f-*`; not made by this session, reviewed on the user's request). It is at step 4,288 with validation loss
+  0.041 at step 4,096. It took the same four rows at every step as this pass (same seed, same sampler; checked on
+  the tokens a step) and differs in the base model's precision (bf16 against 4-bit), the optimizer's kernel and
+  TF32 as well as in the second card, so the difference between the two trainings cannot be put on one of them.
+  Its code is `79b29e6` with 17 files changed and not committed; a later revision of the change sits uncommitted
+  in this worktree.
+- *The pass was not read from 2026-12-08 04:42 UTC to this read*: the job watch ended with the app and was not
+  set again, so the loss was not looked at for four days.
+
 **Open before a submission** (as they stood before it; the submission settled 1 to 3).
 
 1. *The word for the pass and its evaluations.* Given on 2026-12-07.

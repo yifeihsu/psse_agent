@@ -6,6 +6,14 @@ the base model, with its row gate and its two evaluations, was then submitted at
 ("Yes, submit"): "Submission of the pass" below has the jobs. No result yet.** The commits after `79b29e6` change
 records only, so the source on the cluster is the one the pass runs.
 
+**Status, 2026-12-12 (read at 19:20 UTC): the pass is at step 5,424 of 5,630 and its training went wrong early.**
+Its loss was lowest over steps 95 to 158, jumped at steps 193 to 212 and again at 316 to 322, and has sat between
+0.16 and 0.28 since step 513 with gradient norms near 0.2; the validation loss is 0.164 and the token accuracy
+0.925 at step 5,376, where the first supervised pass ended at 0.0445 and 0.9885. No evaluation has run. "Progress"
+under "Submission of the pass" has the numbers, and "The same rows on two cards" below has a second cell that
+trains the same rows in bf16 on two cards, which this session did not make. The pass was not read between
+2026-12-08 04:42 UTC and this read: the job watch ended with the app on 2026-12-08 and was not set again.
+
 The cell is the first supervised pass's (`research/hpc/minimal_sft_20261115`: the same trainer and the same 24
 trainer options, one for one) with the rows, the suites and the prompt of the second contract: ten tools where the
 first has six, the views `phasors` and `spectra`, and the 32 classes of
@@ -188,6 +196,107 @@ links are a new submission (`submit_cell.sh pass base N`, then `eval base`).
   70 s a step of 50,700 tokens, which is 1.39 ms a token against the smoke's 1.28 on two steps; at that rate the
   pass is about 112 card-hours on this card type. Loss 2.63 at the first step and 0.16 to 0.46 over steps 21 to
   26; `checkpoint-16` is written; 25.4 GB of card at the most; no traceback.
+- *The pass at step 5,424 of 5,630* (read 2026-12-12 19:20 UTC, five days after the submission). `checkpoint-5424`
+  is the newest; the fifth link, 25918173, is back in the queue after its fifteenth preemption; eight links and
+  the two evaluation chains wait behind it. No traceback in any log.
+
+  | Link | Stints | Preemptions | Ended | Step at its end |
+  | --- | --- | --- | --- | --- |
+  | 25918168 | 17 | 16 | its 12-hour limit, 12-10 07:02 UTC | 2,802 |
+  | 25918169 | 11 | 10 | its 12-hour limit, 12-11 12:19 UTC | 4,391 |
+  | 25918170 | 2 | 1 | cancelled by root, 12-11 18:30 UTC | 4,514 |
+  | 25918171 | 1 | 0 | cancelled by root, 12-11 20:05 UTC | 4,590 |
+  | 25918173 | 15 so far | 15 | waiting to start again | 5,424 saved |
+
+  - Seconds a step of four rows, between the first step after a resume and the last of the stint: 70.9 on an RTX
+    PRO 6000 (4,171 steps), 57.7 on an H200 (339), 48.5 on a B200 (1,110), 99.7 on an A100 (68). 26.1 GB of card
+    at the most; 87 to 94% mean utilization a link.
+  - 46 stints computed about 5,780 steps for the 5,424 kept: 350 steps (6%) were run again after a restart, 15 at
+    the most a stint, because a checkpoint is written every 16 steps. On an A100 a stint that is preempted at its
+    thirtieth minute saves nothing: 16 steps take 25 minutes there and the start takes about 5.
+  - *Cancelled by root.* Six jobs of this account were cancelled by user 0 between 12-10 20:00 and 12-11 20:05
+    UTC, every one on an RTX PRO 6000 node: the two links above, two links of the second cell and two jobs of
+    another session (`grB25-GR`). The times fall on the half hour (20:00, 17:30, 18:30, 19:30, 20:05). The card
+    samples of these jobs give 89 to 97% mean utilization over the two hours before, so the low-utilization rule
+    does not explain them by our own numbers. The cause is not known; each cost 44 steps at the most.
+- *The training went wrong at step 193 and did not come back* (same read).
+
+  | Steps | Mean loss | Loss, 10% / 50% / 90% of steps | Token accuracy | Gradient norm, median |
+  | --- | --- | --- | --- | --- |
+  | 1 to 512 | 0.297 | 0.063 / 0.234 / 0.571 | 0.910 | 29.7 |
+  | 513 to 1,024 | 0.280 | 0.151 / 0.248 / 0.391 | 0.893 | 0.61 |
+  | 1,025 to 1,536 | 0.229 | 0.139 / 0.221 / 0.319 | 0.905 | 0.34 |
+  | 1,537 to 2,048 | 0.203 | 0.109 / 0.199 / 0.298 | 0.914 | 0.20 |
+  | 2,049 to 2,560 | 0.191 | 0.098 / 0.187 / 0.293 | 0.916 | 0.20 |
+  | 2,561 to 3,072 | 0.191 | 0.102 / 0.180 / 0.281 | 0.919 | 0.25 |
+  | 3,073 to 3,584 | 0.177 | 0.085 / 0.169 / 0.272 | 0.923 | 0.20 |
+  | 3,585 to 4,096 | 0.170 | 0.078 / 0.162 / 0.266 | 0.926 | 0.18 |
+  | 4,097 to 4,608 | 0.166 | 0.077 / 0.157 / 0.257 | 0.928 | 0.20 |
+  | 4,609 to 5,120 | 0.173 | 0.078 / 0.163 / 0.266 | 0.926 | 0.23 |
+  | 5,121 to 5,424 | 0.162 | 0.072 / 0.157 / 0.254 | 0.932 | 0.28 |
+
+  - By blocks of 64 steps the loss is 0.313, 0.121 and 0.120 over steps 1 to 192 (token accuracy 0.931, 0.957,
+    0.957), the lowest 64 steps are 95 to 158 (0.108), and then 0.434, 0.335, 0.512 over steps 193 to 384: step
+    200 reads 1.81 and step 320 reads 2.08. From step 705 the median gradient norm of a block is under 1 and from
+    step 769 it is 0.2 to 0.3, where it was 39 to 57 over the first 192 steps and 7 to 25 over steps 193 to 704.
+    Since step 513 no more than one step in a hundred has a loss under 0.02 and one to four in a hundred have
+    every token right.
+  - Validation loss, every 256 steps from 256 to 5,376: 0.261, 0.250, 0.268, 0.237, 0.225, 0.213, 0.209, 0.204,
+    0.187, 0.185, 0.180, 0.179, 0.186, 0.179, 0.176, 0.173, 0.174, 0.173, 0.169, 0.173, 0.164; token accuracy
+    0.916 at step 256, 0.890 at step 768 and 0.925 at step 5,376.
+  - Against the first supervised pass (`research/hpc/minimal_sft_20261115`, the same trainer and options, other
+    rows): validation loss 0.104 at step 128 and 0.0445 at its end, token accuracy 0.960 and 0.9885; gradient
+    norms of 84 to 146 a block throughout. That pass also rose once (steps 961 to 1,152) and came back.
+  - The adapter's weights have the ordinary size: the norm of all `lora_B` matrices is 25.0 at step 5,424 and of
+    all `lora_A` 47.8, against 28.4 and 49.0 in the second cell's adapter at step 4,288. So the weights did not
+    blow up; the small gradients have another cause, which I have not found.
+  - What this says and does not say: by its own log the pass has predicted its targets no better since step 513
+    than it did at step 100, so I expect its adapter to solve clearly fewer cases than a pass that trained as the
+    first one did. How many is not known before the evaluation, which is still queued behind the pass.
+
+## The same rows on two cards: a second cell, read 2026-12-12
+
+A second cell trains the same 22,518 rows on two cards. This session did not make it: I found it on 2026-12-12 on
+the user's request to check the jobs and review the two-card change.
+
+- **Where.** `/scratch/yx3882/minimal_v2_sft_fast_20261209`, jobs `mv2f-*`. Its source is a clone of this cell's
+  source at `79b29e6` with 17 files changed and not committed; its logs and its `submitted_jobs.txt` still print
+  `source 79b29e6`. `cell.env` there was last changed on 2026-12-10 14:09 cluster time, while the pass ran, and
+  every stint reads it when it starts. This worktree holds a later revision of the same change in 15 files, also
+  not committed and never run on the cluster; the two revisions differ in 11 files beyond the folder and the
+  job names.
+- **What it runs.** Two processes under `torchrun`, one card each, one row a process and two accumulation steps:
+  four rows a step and 5,630 steps as here. Beside the second card it changes the base model to bf16 (4-bit
+  here), the optimizer's kernel to fused AdamW, TF32 on, two data-loader workers, and a checkpoint every 64 steps
+  (16 here).
+- **The same rows in the same steps.** Both passes use seed 20261107 and the trainer's seeded sampler; rank 0
+  takes every second row of the same order. The tokens a step agree with that: rank 0's two rows correlate 0.704
+  with this pass's four rows at the same step over 4,257 steps (0.707 is expected, 0.016 with this pass shifted
+  by one step) and are fewer at every step. The learning rate is the same at steps 1, 1,000 and 4,000.
+- **Speed.** 41.6 s a step on two RTX PRO 6000 (70.9 on one here: 1.70 times), 33.4 on two H200 (57.7: 1.73),
+  54.3 on two A100 (99.7: 1.84). Both cards run at 90 to 98% once the model is loaded, with 43 GB each. A step costs 9 to 17% more
+  card-time than here; how much of that is the second card and how much bf16 is not separated, since no one-card
+  bf16 pass exists.
+- **State.** Step 4,288 of 5,630 at the read, its link 26136068 waiting after a thirteenth preemption; three links
+  and its evaluations are queued behind it. Its first chain (26114975 to 26114980, 12-09 15:40 UTC) failed
+  within 3 to 8 minutes a link and its logs are gone; the second chain started at 19:17 UTC the same day.
+- **Its training looks as the first supervised pass's did.** Validation loss every 256 steps from 256 to 4,096:
+  0.192, 0.130, 0.161, 0.210, 0.168, 0.221, 0.095, 0.109, 0.070, 0.062, 0.062, 0.069, 0.172, 0.083, 0.059, 0.041
+  (this pass at 4,096: 0.173). It rose twice (steps 833 to 960, where a 64-step block reads 2.52, and steps 3,137
+  to 3,264) and came back both times; its median gradient norm stays between 3 and 28. The token accuracy in its
+  log (0.982 at step 4,096) counts rank 0's half of the validation rows; the loss counts all 256.
+- **What the checkpoint interval costs it.** A stint that is preempted before its 64th step saves nothing, and 64
+  steps take 36 to 58 minutes on two cards where the cluster may preempt after 30. Nine of the thirteen stints of
+  link 26136068 kept no step. From 12-12 07:04 to 18:36 UTC the pass kept 192 steps on two cards; this pass kept
+  416 on one card from 07:35 to 18:34. Over the whole pass about 650 of 4,950 computed steps were discarded (13%).
+- **One stint hung.** 26136064's second start (gr105, 12-10 17:50 UTC) waited 30 minutes in the first collective
+  call between the two processes and failed; `cell.env` there has set `NCCL_P2P_DISABLE` and `NCCL_IB_DISABLE`
+  on RTX PRO 6000 nodes since. Whether that is the cure is not shown: stints ran 22 hours on gr106 before the
+  change without a hang, and none has run on gr105 since.
+- **Not the same experiment.** The two passes differ in the base model's precision, the optimizer's kernel and
+  TF32 as well as in the number of cards, so a difference between their adapters cannot be put on any one of
+  them. They took the same rows in the same order and this one went wrong at step 193, which points at the
+  arithmetic; that is a reading, not a test.
 
 ## What it runs
 
