@@ -5749,8 +5749,40 @@ written on the cluster.
   (`r0_1646218543f6`, `r0_220e9e133e72`, `r0_61ff59be19e0`, `r0_72c33dbda5f8`, `r0_8c4965543d5c`, `r0_da58f3ffd54e`
   and `r0_fec4957bd714`), and 126 are solved by every one (128 before: `r0_33cae026fe79` and `r0_74bf95d27ee5`,
   which the other 29 all solve, are lost here). Of the 29 solvable cases this adapter leaves, 22 are solved by at
-  least one other evaluation and 7 by none. With the 19 evaluations of the other sessions' runs (section 14) the
+  least one other evaluation and 7 by none. With the 18 evaluations of the other sessions' runs (section 14) the
   union of 48 is the same 240, and the same 7 are solved by none.
+- **How the hardest cases end in all 48 stored evaluations (read 2026-12-13 at 02:56 UTC; read-only).** The 48
+  are the 30 of the item above and the 18 of the other sessions' runs (that item said 19 until this read). By the
+  number of evaluations that solve a case: all 48 solve 126, 24 to 47 solve 93, 10 to 23 solve 10, 3 to 9 solve 4,
+  one or two solve 7, none solves 7. So 219 are solved by at least half of the evaluations and 209 by at least
+  three in four; the eight highest single evaluations read 224, 223, 222, 222, 220, 220, 220 and 220.
+  - The seven solved by none, 336 episodes. `r0_1646218543f6` and `r0_220e9e133e72` end resolved with the
+    estimator passing in 48 of 48. `r0_8c4965543d5c` ends so in 47 and unresolved with the estimator passing in 1.
+    `r0_da58f3ffd54e` ends resolved with the estimator passing in 34 and unresolved with it passing in 14.
+    `r0_72c33dbda5f8` ends resolved with the estimator passing in 41, unresolved with it failing in 6 and out of
+    actions in 1. `r0_61ff59be19e0` ends unresolved with the estimator failing in 45 and out of actions in 3.
+    `r0_fec4957bd714` ends unresolved in 33, resolved with the estimator failing in 12 and out of actions in 3.
+    So in four of the seven the estimator's test passes at the stop of every episode (192 of 192) with one error
+    left, and in 233 of the 336 together. No episode repairs every error: the most is 2 of 3, 1 of 2, 1 of 2,
+    1 of 2, 2 of 3, 1 of 2 and 0 of 2, in the order of the list in the item above.
+  - The seven solved by one or two evaluations, each time by an adapter trained with fork rows: `r0_1b950eb7a106`
+    (`c1_from_stageb/iteration_002` and `c2_from_control/iteration_005`), `r0_34bc891080a4` and `r0_d17f8671b359`
+    (`c1_from_sft/iteration_008`), `r0_4a9088b1e7b2` (`c1_deterrence/iteration_002`), `r0_da130a141d41` and
+    `r0_e4795a2919c4` (`c2_from_control/iteration_005`), `r0_ded57e1e226d` (`c1_from_stageb/iteration_002`). The
+    union's six additions since 2026-12-02 (234 to 240) each came from an adapter trained with fork rows. The 14
+    evaluations since then of runs without them (the control's five, the screened A's six, the full-suite A's
+    three) added none, and G-R's nine added none.
+  - The order of two line fits. In six of the 247 the truth-built sequence failed in its first order and repaired
+    in the other: `r0_220e9e133e72`, `r0_34bc891080a4`, `r0_9cc4b5971f05`, `r0_d17f8671b359`, `r0_da58f3ffd54e`
+    and `r0_e4795a2919c4`. The control's adapter and all 24 evaluations from it solve `r0_9cc4b5971f05`; three are
+    solved by one evaluation each and two by none.
+  - How this run's last adapter solves three of the seven, beside the control's adapter. `r0_e4795a2919c4`: it
+    fits line 17, takes it back, fits line 20 and then 17 (the control's fits 17, has the fit of 20 refused twice
+    and hands off). `r0_1b950eb7a106`: it opens `CB_2R2_2R3` at once (the control's opens `CB_2R3_2R4`).
+    `r0_da130a141d41`: it fits line 1, has the fit of line 5 refused, takes line 1's fit back, opens `CB_2R2_2R3`,
+    looks, and fits line 1 again (the control's opens the breaker last, with line 1 fitted before it).
+  - Resolved declared without a repair: the eight highest evaluations declare resolved on 37 to 41 of the 53
+    unsolvable cases and on 8 to 13 solvable cases they leave unsolved; the supervised model on 45 and on 27.
 - **What the six evaluations say.** The count: 217, 220, 222, 224, 216 and 218 against 218, none of them a reading
   of the count against the start in one pass (p 1.0, 0.77, 0.50, 0.24, 0.84 and 1.0); their mean is 219.5. The fifth
   record named this evaluation as the second look at the turn after the 224: a count near 216 would make the turn
