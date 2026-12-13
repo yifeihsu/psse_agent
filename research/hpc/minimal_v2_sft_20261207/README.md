@@ -37,10 +37,11 @@ steps it made six distinct calls: a look at the breakers, a look at the phasors,
 `locate_hif` on line 1, phase a, in 12. It never corrected a breaker, a line or a meter and never looked at the
 spectra, and it declared every case resolved, 748 of them wrongly. So this adapter is not a reading of the rows or
 of the environment, and it does not meet the gate of F3: the old-300 evaluation was cancelled at 0 of 88 and has no
-result. Every job of this cell that does work has ended. Two links of the development evaluation are still queued
-(26446505, 26446506), each to find `evaluation.json` and exit. The reading of the rows is left to the second
-cell's pass, at step 4,838 of 5,630 at 08:40 UTC with validation loss 0.0375 at its step 4,608. "The development
-evaluation's end" under "Progress" has the numbers.
+result. Every job of this cell that does work has ended. The two links left of the development evaluation
+(26446505, 26446506) found `evaluation.json` and exited at 09:03 and 09:24 UTC, so **no job of this cell is in
+the queue since 09:24 UTC**. The reading of the rows is left to the second cell's pass, at step 4,898 of 5,630 at
+09:30 UTC with validation loss 0.0354 at its step 4,864. "The development evaluation's end" under "Progress" has
+the numbers.
 
 The cell is the first supervised pass's (`research/hpc/minimal_sft_20261115`: the same trainer and the same 24
 trainer options, one for one) with the rows, the suites and the prompt of the second contract: ten tools where the
@@ -454,8 +455,13 @@ links are a new submission (`submit_cell.sh pass base N`, then `eval base`).
     result (0 of 88 when its evaluation was cancelled), and it cannot be the start of the fork RL. Why this pass
     went wrong at step 193 and did not come back, where the second cell's pass on the same rows rose twice and
     came back, is not found: "Not the same experiment" below has what is known.
-  - *What follows by itself.* 26446505 and 26446506 are still queued. Each finds `evaluation.json` and exits
-    within seconds, as `stage_eval.sbatch` has it. No other job of this cell is left.
+  - *The two links left* (read 09:30 UTC). 26446505 started at 09:03:23 UTC on gh131 and 26446506 at 09:23:56 UTC
+    on gh114, both H200 nodes, 6 h 02 min and 6 h 23 min after they were submitted. Each printed "evaluation.json
+    present; nothing to do" and ended as COMPLETED after 16 s, as `stage_eval.sbatch` has it; each wrote its own
+    five-line log and nothing else. The result file is as it was (234,542 bytes, written 08:28:56 UTC, sha256
+    `3325d1ec0339416a`; 767 cases, 19 solved, 767 episode files). **No job of this cell is in the queue, and none
+    is submitted: its work on the cluster is over.** This session's job watch ended with that and is not set
+    again; it never watched the second cell's jobs (`mv2f-*`), which are not this session's.
 
 ## The same rows on two cards: a second cell, read 2026-12-12
 
@@ -608,6 +614,11 @@ the user's request to check the jobs and review the two-card change.
   is not before about 15:45 UTC. Its three links and its evaluations (`mv2f-eval-dev-base` 26352448, 26352453 and
   26352455; `mv2f-eval-old300-base` 26352460 and 26352461) wait behind it. With this cell's adapter solving 19 of
   714, that pass's adapter is the one that can say what the rows teach.
+  - *At 09:30 UTC:* step 4,898 in the same stint, checkpoints to 4,896. **Validation at step 4,864: 0.0354**, the
+    lowest again. Loss over steps 4,833 to 4,896: mean 0.047, median 0.029, token accuracy 0.983, median gradient
+    norm 9.1. The 60 steps since the read above took 50 minutes, about 17 of them the validation reading, so with
+    three readings still to come (5,120, 5,376 and the last step) the pass's end is not before about 17:00 UTC;
+    the 15:45 above counted the steps alone.
 - **One stint hung.** 26136064's second start (gr105, 12-10 17:50 UTC) waited 30 minutes in the first collective
   call between the two processes and failed; `cell.env` there has set `NCCL_P2P_DISABLE` and `NCCL_IB_DISABLE`
   on RTX PRO 6000 nodes since. Whether that is the cure is not shown: stints ran 22 hours on gr106 before the
