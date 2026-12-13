@@ -27,7 +27,20 @@ done by this session). The old-300 evaluation started at 03:44 UTC and the devel
 episode is the same script** (a look at the breakers, a look at the phasors, then on the old cases the same
 refused look fourteen more times, and on the development cases a reduction and `finish` `resolved`). **The
 old-300 evaluation was cancelled at 05:02 UTC on the user's word, at 0 of 88; the development evaluation runs on
-(0 of 137 at 05:04 UTC).** "The pass's end" and the four bullets after it under "Progress" have the numbers.
+(0 of 137 at 05:04 UTC).** "The pass's end" and the bullets after it under "Progress" have the numbers.
+
+**Status, 2026-12-13 (read at 08:31 to 08:40 UTC): the development evaluation is complete, and the adapter solves
+19 of the 714 development cases the true diagnosis repairs (19 of 767 in all).** All 19 are `no_error` cases, where
+its script changes nothing in the model; in the other 31 classes it solves 0 of 743. Over 767 episodes and 3,179
+steps it made six distinct calls: a look at the breakers, a look at the phasors, a reduction from the phasors and
+`finish` `resolved` in every episode, and before the `finish` a `locate_unbalance` at bus 13 in 99 episodes or a
+`locate_hif` on line 1, phase a, in 12. It never corrected a breaker, a line or a meter and never looked at the
+spectra, and it declared every case resolved, 748 of them wrongly. So this adapter is not a reading of the rows or
+of the environment, and it does not meet the gate of F3: the old-300 evaluation was cancelled at 0 of 88 and has no
+result. Every job of this cell that does work has ended. Two links of the development evaluation are still queued
+(26446505, 26446506), each to find `evaluation.json` and exit. The reading of the rows is left to the second
+cell's pass, at step 4,838 of 5,630 at 08:40 UTC with validation loss 0.0375 at its step 4,608. "The development
+evaluation's end" under "Progress" has the numbers.
 
 The cell is the first supervised pass's (`research/hpc/minimal_sft_20261115`: the same trainer and the same 24
 trainer options, one for one) with the rows, the suites and the prompt of the second contract: ten tools where the
@@ -390,6 +403,59 @@ links are a new submission (`submit_cell.sh pass base N`, then `eval base`).
     `finish` in 114; a `locate_unbalance` before the `finish` in 20; a `locate_hif` there in 3. One call was
     refused. An episode takes 40 s and 4.2 actions, about 4.3 episodes a minute with three processes, so the
     other 630 cases take about two and a half hours.
+- *The development evaluation's end* (26446504 completed at 08:28:57 UTC; read 08:31 to 08:40 UTC). **Solved: 19
+  of the 714 cases the true diagnosis repairs, 19 of 767 in all, and 0 of the 53 that neither repairs** (strict
+  19). The result is in `out/eval_dev_base/evaluation.json`. Greedy, bf16, 16 actions and tables of two versions
+  are the first supervised pass's evaluation settings too, and that adapter was also trained in 4-bit, so the step
+  from a 4-bit pass to a bf16 evaluation is not what parts the two results.
+  - *The job.* Two starts: gh105 (an H200, three processes) from 04:30:17 UTC, preempted at 05:11:36 after 41
+    minutes; gr106 (an RTX PRO 6000, two processes) from 05:23:04 to the end, 3 h 06 min. 3.8 card-hours in all,
+    the card 96% busy over 228 sampled minutes with 103,526 MiB in use at the most. 767 episode files, 37.5 s an
+    episode on average (median 35.7, longest 56.0). No traceback, no unreadable call, no prompt refused for length
+    (median 12,532 tokens, longest 17,252), no episode at the 16-action limit (mean 4.14 actions).
+  - *Where the 19 are.* All in `no_error`, 19 of its 24 cases, by the four-call script: it changes nothing in the
+    model, and a reduction of the phasor readings is not counted as damage. The other five `no_error` episodes are
+    the ones with a location call (four `locate_unbalance`, one `locate_hif`): a false location, which is counted
+    as a damaged healthy object. Every other class reads 0: 0 of 743 cases. The demonstrated sequence of a
+    `no_error` case is the look at the breakers and `finish`, two calls; the adapter takes four or five.
+  - *What the adapter does.* Six distinct calls in 3,179 steps: `inspect` `breakers` 767 times, `inspect`
+    `phasors` 767, `reduce_readings` from the phasors 767, `finish` `resolved` 767, `locate_unbalance` at bus 13
+    in 99 episodes and `locate_hif` on line 1, phase a, in 12, each before the `finish`. That is three scripts:
+    the four calls alone in 656 episodes, with `locate_unbalance` in 99, with `locate_hif` in 12. They are the
+    demonstrated sequences of the `unbalance` and `hif` classes, with and without the location call, and no other
+    class's sequence appears. No episode holds a `correct_topology`, a `correct_parameters`, a
+    `correct_measurements`, a look at the spectra, a `locate_harmonic_source` or an `undo`: of the 1,415 injected
+    errors (408 lines, 335 breakers, 193 meters, 191 HIFs, 144 unbalances, 144 harmonic sources) no call repaired
+    or located one.
+  - *The location calls.* The same arguments every time, and none of the 111 located a disturbance. The rows'
+    targets are spread: bus 13 is the target of 110 of the 861 `locate_unbalance` rows (bus 3 of 171, twelve buses
+    in all), line 1, phase a, of 58 of the 1,079 `locate_hif` rows (21 line and phase pairs). Five of the twelve
+    `locate_hif` calls were refused by the tool (`hif_fit_failure`: no position inside the line with a positive
+    resistance), the evaluation's only refused calls; the other 106 went through and are the 106 episodes with a
+    damaged healthy object. The call comes in 104 of the 456 episodes of the 19 classes that hold no HIF and no
+    unbalance (23%) and in 7 of the 311 of the 13 classes that hold one (2%); none of the 24 `unbalance` episodes
+    has it. So something in the case does move the adapter between its scripts, away from the cases a location
+    belongs to.
+  - *Declared and tested.* All 767 episodes end in `finish` `resolved`: 748 false. The estimator's test passes at
+    the end of 54: 22 `no_error`, and 32 where the reduction alone makes it pass (`unbalance` 23 of 24,
+    `hif_unbalance` 5, `rx_unbalance` 3, `unbalance_harmonic` 1). None of those 32 is solved: the unbalance is
+    reduced, not located.
+  - *The repair read-out* (`minimal_repair_breakdown_v1`): 36 of the 1,415 injected errors count as repaired
+    (2.5%), none of them by a call. 24 are the lines of `rx_cb_same_line`, isolated by the wrong breaker that was
+    left in place and counted as not applicable. 12 are lines whose whole error is inside their root's tolerance
+    (`meter_rx2` 4, `rx2_adjacent` 3, `rx_cb_meter` 3, `rx2_distant` 2): a root declares one absolute tolerance
+    for its lines, in the two roots read a tenth of its largest true value, so a small line beside a large one is
+    inside it from the start (line 7 at 0.0050 + j0.0046 against the model's 0.0134 + j0.0421, in a root whose
+    tolerance is 0.077). By episode: no error repaired 707, some 36, every error repaired with a healthy object
+    damaged 5 (the five `no_error`), solved 19.
+  - *What this says.* The read of 04:38 UTC stands for the whole suite: the pass learned the calls' form and one
+    path, and this number is what that path solves, the cases with nothing to repair. It is not a reading of the
+    rows, of the environment or of F3's question. The gate of F3 is on the old cases, where this adapter has no
+    result (0 of 88 when its evaluation was cancelled), and it cannot be the start of the fork RL. Why this pass
+    went wrong at step 193 and did not come back, where the second cell's pass on the same rows rose twice and
+    came back, is not found: "Not the same experiment" below has what is known.
+  - *What follows by itself.* 26446505 and 26446506 are still queued. Each finds `evaluation.json` and exits
+    within seconds, as `stage_eval.sbatch` has it. No other job of this cell is left.
 
 ## The same rows on two cards: a second cell, read 2026-12-12
 
@@ -532,6 +598,16 @@ the user's request to check the jobs and review the two-card change.
     writes 16 into each one it saves. A preemption now costs at most 15 steps, where the last three cost 49, 42
     and 48. The start's own pruning removed checkpoints 4,224 and 4,288 (it keeps every 256th, the newest three
     and the one it resumes from); this session deleted nothing.
+- **State on 2026-12-13 at 08:40 UTC: step 4,838 of 5,630, and the first preemption under the 16-step interval
+  cost 8 steps.** The stint that wrote `checkpoint-4560` (restart 19) was preempted at 05:51:49 UTC at step 4,616;
+  the next (restart 20, gr105, 05:55:11 UTC) resumed from `checkpoint-4608` and runs at 32 s a step. Its newest
+  checkpoints are 16 steps apart (4,720 to 4,832 at the read). Loss over steps 4,577 to 4,832: mean 0.037, median
+  0.017, token accuracy 0.988, median gradient norm 4.9 (the last 64 steps: 0.044, 0.023, 0.987 and 4.3).
+  **Validation at step 4,608: 0.0375**, its lowest reading (0.0411 at 4,096, 0.0499 at 4,352), with token accuracy
+  0.985 on rank 0's half of the rows. 792 steps are left, about 7 hours of steps at this stint's rate, so its end
+  is not before about 15:45 UTC. Its three links and its evaluations (`mv2f-eval-dev-base` 26352448, 26352453 and
+  26352455; `mv2f-eval-old300-base` 26352460 and 26352461) wait behind it. With this cell's adapter solving 19 of
+  714, that pass's adapter is the one that can say what the rows teach.
 - **One stint hung.** 26136064's second start (gr105, 12-10 17:50 UTC) waited 30 minutes in the first collective
   call between the two processes and failed; `cell.env` there has set `NCCL_P2P_DISABLE` and `NCCL_IB_DISABLE`
   on RTX PRO 6000 nodes since. Whether that is the cure is not shown: stints ran 22 hours on gr106 before the
@@ -635,3 +711,7 @@ the two evaluations (three links for the 767 development cases, two for the old 
   reduce, which column names an unbalanced bus beside a fault, the fit before the location on a faulted stale line,
   and when to look again after a breaker correction. The rows show the outcome of each on the true path and no cue
   for it. These are the fork RL's.
+- **What this pass's result says** (2026-12-13): nothing about the three points above. Its adapter runs one path
+  whatever the case and solves 19 of the 714 solvable development cases, all of them cases with nothing to repair;
+  its old-case evaluation was cancelled at 0 of 88, so the gate has no reading from it. The gate and the three
+  points stay open, for an adapter whose training did not go wrong.
