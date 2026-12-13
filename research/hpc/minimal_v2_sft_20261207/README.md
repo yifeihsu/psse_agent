@@ -312,6 +312,12 @@ the user's request to check the jobs and review the two-card change.
   | the field in the checkpoint's state only | 10, 12, ... 24 | `save_steps: 8 (from args) != 2` |
   | the argument, and the intervals read from the arguments again in code | 10, 12, ... 24 | as in the first row |
 
+  Seen on the cluster at the pass's next start (26136068's seventeenth, gr102, 2026-12-13 00:30 UTC): the stage
+  printed `save every 16, validate every 256`, it resumed from `checkpoint-4352`, and each of the two processes
+  printed `save_steps: 16 (from args) != 64 (from trainer_state.json)`. The start before it (gr103, 23:14 to
+  00:18 UTC, 64 minutes) had kept 64 steps, validated at step 4,352 (loss 0.050, 0.041 at step 4,096) and lost
+  10 steps to its preemption; `checkpoint-4352`, written by it, holds 64 as well.
+
   So the pass saves every 16 steps only from a start that resumes from a checkpoint whose state holds 16. Two
   ways, neither taken without the user's word: the field `"save_steps"` in the `trainer_state.json` of the
   checkpoint the next start resumes from, 64 to 16 (two bytes; rehearsed on a copy of `checkpoint-4288`'s file:
