@@ -43,6 +43,18 @@ the queue since 09:24 UTC**. The reading of the rows is left to the second cell'
 09:30 UTC with validation loss 0.0354 at its step 4,864. "The development evaluation's end" under "Progress" has
 the numbers.
 
+**Status, 2026-12-13 (read at 20:29 to 21:35 UTC, on the user's request): the second cell's pass is complete, and
+its validation loss ends on an abrupt rise.** It wrote step 5,630 of 5,630 at 19:38:59 UTC (39 starts, 154.9
+card-hours over 4.0 days). Its validation loss read 0.0354 at step 4,864 and 0.0434 at 5,120, then **0.1506 at
+5,376 and 0.1338 at the last step**. It had risen abruptly twice before (steps 768 to 1,536, and step 3,328) and
+come back both times; the third rise is where it ends. The training loss turned at step 5,142, inside a stint,
+with a learning rate of 8.7e-6 left. Found beside it: **a start of that pass that resumes from a checkpoint does
+not always compute what the stint before it computed** (three loss levels over seven starts from
+`checkpoint-4096`), where this cell's pass repeats to three digits; the cause is not found. The first episodes of
+that cell's evaluations (read 21:25 UTC, not a result): `checkpoint-4864` solves 52 and the final adapter 18 of
+the 97 solvable old cases both have run, 20 and 3 of 36 development cases. "The pass's end" under "The same rows
+on two cards" has the numbers. Nothing on the cluster was changed for this read.
+
 The cell is the first supervised pass's (`research/hpc/minimal_sft_20261115`: the same trainer and the same 24
 trainer options, one for one) with the rows, the suites and the prompt of the second contract: ten tools where the
 first has six, the views `phasors` and `spectra`, and the 32 classes of
@@ -619,6 +631,137 @@ the user's request to check the jobs and review the two-card change.
     norm 9.1. The 60 steps since the read above took 50 minutes, about 17 of them the validation reading, so with
     three readings still to come (5,120, 5,376 and the last step) the pass's end is not before about 17:00 UTC;
     the 15:45 above counted the steps alone.
+- **The pass's end, read 2026-12-13 20:29 to 21:35 UTC on the user's request: complete at 19:38:59 UTC, and its
+  validation loss rose abruptly at the end.** Every call of this read only read files and the queue; nothing of
+  that cell was changed.
+  - *How it ended.* Restart 20 (gr105) was preempted at step 5,201 (12:58 UTC), restart 21 (gr101) at 5,297 and
+    restart 22 (gr103) at 5,337, with `checkpoint-5328` kept. At 15:51:19 UTC the account cancelled the waiting
+    link and submitted a short chain (not this session). Job 26489465 started at 15:55 UTC on gr106 (two RTX PRO
+    6000), resumed from `checkpoint-5328` and completed at 19:39:01 UTC. `out/pass_base/training.done` holds
+    `global_step` 5,630 of 5,630 and `research_run_passed: true`; the adapter is `out/pass_base/training/lora`
+    (262,373,216 bytes, tree sha256 `5ca89f66f6511362`). The receipt's counters are those of the last stint:
+    860 calls kept, none ignored, whole or refused, at most 38 supervised positions, longest sequence 19,092.
+    Its reload canary passed on a wrong call (it generated `finish` `resolved` where the row's target is
+    `correct_parameters` on line 20); that is one row and not a result. Checkpoints kept: every 256th from 256
+    to 5,376, and 5,600, 5,616 and 5,630.
+  - *What it cost.* 39 starts (24 preempted, 7 failed, 4 cancelled, 2 at the time limit, 1 requeued, 1
+    completed), 77.45 hours on two cards, so 154.9 card-hours over 4.0 days (57.6 of the hours on RTX PRO 6000
+    nodes, 17.7 on H200, 1.6 on A100). This cell's pass: 119.0 card-hours over 5.3 days.
+  - *Validation loss, the same 256 rows every 256 steps.* The token accuracy of the second cell counts rank 0's
+    half of the rows.
+
+    | Step | This pass: loss | accuracy | Second cell: loss | accuracy |
+    | ---: | ---: | ---: | ---: | ---: |
+    | 256 | 0.2613 | 0.9155 | 0.1915 | 0.9644 |
+    | 512 | 0.2504 | 0.9029 | 0.1303 | 0.9674 |
+    | 768 | 0.2675 | 0.8895 | 0.1614 | 0.9590 |
+    | 1,024 | 0.2372 | 0.9007 | 0.2101 | 0.9365 |
+    | 1,280 | 0.2251 | 0.9063 | 0.1680 | 0.9358 |
+    | 1,536 | 0.2133 | 0.9129 | 0.2211 | 0.9270 |
+    | 1,792 | 0.2085 | 0.9129 | 0.0945 | 0.9748 |
+    | 2,048 | 0.2042 | 0.9162 | 0.1094 | 0.9687 |
+    | 2,304 | 0.1866 | 0.9159 | 0.0703 | 0.9775 |
+    | 2,560 | 0.1849 | 0.9156 | 0.0620 | 0.9809 |
+    | 2,816 | 0.1799 | 0.9226 | 0.0620 | 0.9822 |
+    | 3,072 | 0.1788 | 0.9210 | 0.0685 | 0.9818 |
+    | 3,328 | 0.1863 | 0.9221 | 0.1719 | 0.9569 |
+    | 3,584 | 0.1785 | 0.9223 | 0.0830 | 0.9695 |
+    | 3,840 | 0.1761 | 0.9224 | 0.0586 | 0.9761 |
+    | 4,096 | 0.1733 | 0.9236 | 0.0411 | 0.9823 |
+    | 4,352 | 0.1742 | 0.9246 | 0.0499 | 0.9837 |
+    | 4,608 | 0.1727 | 0.9235 | 0.0375 | 0.9850 |
+    | 4,864 | 0.1692 | 0.9226 | 0.0354 | 0.9874 |
+    | 5,120 | 0.1730 | 0.9240 | 0.0434 | 0.9864 |
+    | 5,376 | 0.1637 | 0.9249 | 0.1506 | 0.9676 |
+    | 5,630 | 0.1623 | 0.9258 | 0.1338 | 0.9749 |
+
+    The second cell's series changes abruptly three times: up from 0.130 to 0.161, 0.210, 0.168 and 0.221 over
+    steps 768 to 1,536 and down to 0.095 at 1,792; up from 0.069 to 0.172 at 3,328 and down to 0.083 at 3,584; up
+    from 0.043 to 0.151 at 5,376 (3.5 times), where it stays (0.134 at the last step). Rank 0's accuracy falls
+    with the last rise (0.987 to 0.968 and 0.975), so the saved weights are worse and not only the logged mean.
+    Its lowest readings are 0.0354 (4,864), 0.0375 (4,608), 0.0411 (4,096) and 0.0434 (5,120). This pass's series
+    has no jump (0.162 to 0.268, the largest rise between two readings 1.07 times): its collapse at step 193
+    comes before its first reading.
+  - *Where the second cell's training loss turned (means of 64 steps before and after).* Step 881: 0.313 to
+    3.14 (7.14 at step 882), inside the first stint, back to 0.38 at step 962, at a learning rate of 8.4e-5.
+    Step 3,165: 0.066 to 1.63 (4.76 at step 3,175), 93 steps into a stint, at 4.4e-5. Step 3,201: the next start
+    read 3.365 with gradient norm 2,304 where the stint before it, continuing, read 0.157; 0.21 from step 3,239
+    and 0.04 from 3,602. Steps 4,097 to 4,224: 0.039 to 0.141 and back to 0.037, both at starts (below). **Step
+    5,142: 0.042 to 0.127, 534 steps into restart 20, after gradient norms of 248, 301 and 301 at steps 5,130,
+    5,133 and 5,134, at a learning rate of 8.7e-6; 0.13 to 0.16 from there to the end.** The earlier turns came
+    back with ten and five times that learning rate left; this one did not. Means of 256 steps from step 1:
+    0.216, 0.135, 0.139, 1.099, 0.217, 0.182, 0.144, 0.106, 0.103, 0.082, 0.066, 0.062, 0.546, 0.159, 0.053,
+    0.048, 0.091, 0.045, 0.038, 0.047, 0.115, 0.146.
+  - *What the second cell's log counts, corrected.* Its training `loss` is the mean over both processes
+    (transformers 5.10.4 `trainer.py` line 2074 gathers the two and averages). The data agree: a wrong token
+    costs at least ln 2, so rank 0's own loss is at least ln 2 times one minus its accuracy, and 68 of the 2,850
+    steps with a wrong token read less than that (step 2,107: 0.0150 at accuracy 0.9615, where rank 0 alone gives
+    0.0267 or more), none less than half of it; in this pass no step of 5,493 does. Its `mean_token_accuracy`
+    and `num_tokens` are rank 0's two rows. The validation loss covers all 256 rows and
+    the validation accuracy rank 0's half. The saved adapter is rank 0's. Where the bullets above give "loss"
+    and "token accuracy" of that pass side by side, they are these two different sets of rows.
+  - ***A start that resumes does not always compute what the stint before it computed.*** From
+    `checkpoint-4096`, eight starts computed steps 4,097 to 4,101 and read three levels:
+
+    | Starts | 4,097 | 4,098 | 4,099 | 4,100 | 4,101 |
+    | --- | ---: | ---: | ---: | ---: | ---: |
+    | the stint that wrote it, continuing (gr102), and restarts 1 (gr106), 4 (ga019), 6 (gh010) | 0.0087 to 0.0095 | 0.0044 to 0.0045 | 0.128 to 0.133 | 0.037 to 0.040 | 0.0003 to 0.0004 |
+    | restarts 3 (gh133) and 5 (gh116) | 0.0228 | 0.066 | 0.124 to 0.128 | 0.060 to 0.062 | 0.0071 to 0.0080 |
+    | restarts 2 (gh133) and 7 (gr102) | 0.0512 to 0.0521 | 0.134 to 0.136 | 0.251 to 0.254 | 0.147 to 0.150 | 0.075 to 0.078 |
+
+    Rank 0's token counts are the same to four digits in all eight and its accuracy the same at the first steps.
+    The level is not the card type or the node: gh133 gave two levels and gr102 two. The third group never reads
+    below 0.034 over 19 steps where the first reads down to 0.0003. Restart 7 was the one kept: it wrote
+    `checkpoint-4160`, and restarts 8 and 9 (from 4,160 and 4,224) repeat its values to two digits; restart 10,
+    from the same `checkpoint-4224` as restart 9, reads 0.0456 where 9 reads 0.0956 and was kept. That is the
+    turn at 4,097 and back at 4,225. From `checkpoint-4288`, restarts 11, 13, 14 and 15 repeat restart 10
+    (0.0238, 0.0221, 0.0220, 0.0221) and restart 12 (ga021) does not (0.0129; at step 4,293, 0.2357 against
+    0.058 to 0.091).
+    From `checkpoint-4352`, restarts 16 and 17 repeat restart 15 (0.0003, 0.0002, 0.062 to 0.065) and restart
+    18, on the same node and the same two cards, does not (0.0021, 0.0046, 0.0173, 0.1489) and was kept. From
+    `checkpoint-5328`, the last start reads 1.88 times the stint before it over the nine steps both computed
+    (0.0918 against 0.0436 at step 5,329): **the last 302 steps, both last validation readings and the final
+    adapter come from a start that began above the stint it continued.**
+    - *The rows are the same.* The progress bar's step durations of a repeating and a deviating start on equal
+      cards agree step for step: restarts 1 and 7 over 40 steps (correlation 0.998, largest difference 5%),
+      restarts 2 and 3 on gh133 over 44 steps (0.997, 6%), restarts 16 and 18 on the same two cards over 48
+      steps (0.998, 3%). A step waits for both processes and its duration follows the rows' lengths (17 to 58 s
+      in these steps), so the second process took rows of the same lengths at every step. It computed a
+      different loss on them.
+    - *This cell's pass repeats.* At steps 945 to 957 five starts (gr102 continuing, ga029, ga017, ga029, gr105)
+      read 0.2812 or 0.2813 with gradient norm 0.57, and agree to three digits step after step; the same at
+      steps 4,385 to 4,398, 5,425 to 5,438 and 5,569 to 5,582, across RTX PRO 6000, A100, B200, H100 and H200.
+      In the second cell the gradient norm does not repeat even where the loss does (step 4,099 in the first
+      group: 4.8, 5.3 and 30.3).
+    - *The cause is not found.* Read on the cluster (transformers 5.10.4, torch 2.10.0, accelerate 1.13.0, trl
+      0.24.0, peft 0.19.1) and in the deployed change: the stage picks one checkpoint for both processes; each
+      process loads the adapter from it before the two are joined, and joining copies rank 0's weights to the
+      other; each loads the optimizer's state; the sampler is seeded with the same seed in both and each skips
+      the same number of its own rows; batches hold one row, so nothing is padded; the dtype cast of
+      `--bf16-full-eval` runs only outside training; gradient checkpointing is on for all these cards; a
+      repeating and a deviating start print the same start-up lines. By that reading both processes hold the
+      same weights and rows at the first step, and the log says they do not compute the same loss. A test would
+      settle which of the three differs: resume twice from one checkpoint on two cards and print, for each
+      process at the first step, its own loss, a checksum of its rows' tokens and labels and a checksum of its
+      adapter. It needs a few minutes of two cards and the user's word, and was not run.
+    - *What this does to the readings above.* A validation reading of that pass belongs to the start that took
+      it (4,096: restart 0; 4,352: restart 15; 4,608: restart 19; 4,864 and 5,120: restart 20; 5,376 and 5,630:
+      the last job). The turn at step 5,142 is inside restart 20 and is not a start; the starts at 5,200, 5,296
+      and 5,328 come after it. My review of the two-card change on 2026-12-12 did not find this.
+  - *That cell's evaluations, not this session's, at 21:25 UTC, none ended.* The final adapter on the old 300
+    cases (26489470, since 19:59 UTC) and on the development cases (26489468, since 20:18 UTC); `checkpoint-4864`
+    on both (`mv2f-4864-old300` 26502471, `mv2f-4864-dev` 26502473, queued about 20:28 UTC), and two pairing jobs
+    behind them (`mv2f-pair-old300` 26502798, `mv2f-pair-dev` 26502799, `out/compare_4864_5630`). Episodes so
+    far, too few for a result and not a random draw of the cases:
+
+    | | Old 300 cases | Development cases |
+    | --- | --- | --- |
+    | Final adapter, episodes run | 153: 23 of 128 solvable solved, 38 at the 16-action limit | 49: 5 of 49 solvable solved, 20 at the limit |
+    | `checkpoint-4864`, episodes run | 108: 52 of 97 solvable solved, 6 at the limit | 36: 20 of 36 solvable solved, 5 at the limit |
+    | Solvable cases both have run | 97: 52 against 18 (only `checkpoint-4864` 39, only the final adapter 5, both 13) | 36: 20 against 3 (17, 0, 3) |
+    | Mean actions on the cases both have run | 6.8 against 11.1 | 7.8 against 12.7 |
+
+    This cell's adapter solved 19 of the 714 solvable development cases, all of them `no_error` cases.
 - **One stint hung.** 26136064's second start (gr105, 12-10 17:50 UTC) waited 30 minutes in the first collective
   call between the two processes and failed; `cell.env` there has set `NCCL_P2P_DISABLE` and `NCCL_IB_DISABLE`
   on RTX PRO 6000 nodes since. Whether that is the cure is not shown: stints ran 22 hours on gr106 before the
