@@ -1434,9 +1434,14 @@ root on RTX PRO 6000 nodes for a reason not known (card utilization 89 to 97%). 
 in its twenty-second stint; the receipt and the adapter are written and the reload check passed. The pass cost
 119.0 card-hours in 53 stints with 48 preemptions (estimate: about 104 before preemptions). The last validation,
 at step 5,630, reads loss 0.162 and token accuracy 0.926, as at step 5,376 (0.164 and 0.925): nothing came back
-in the last 250 steps, and this is the adapter expected to be weak. Six links wait to find the receipt and exit;
-the two evaluations start after the last of them. The second cell is at step 4,416 of 5,630, with validation loss
-0.050 at step 4,352.
+in the last 250 steps, and this is the adapter expected to be weak. Six links waited to find the receipt and exit
+before the two evaluations; at 03:00 UTC the account cancelled them and the queued evaluations and submitted the
+evaluations anew without the dependency (`mv2-eval-old300-base` 26446502 and 26446503, `mv2-eval-dev-base`
+26446504 to 26446506; not done by this session; the cell's own stage and source, unchanged). The second cell is
+at step 4,416 of 5,630, with validation loss 0.050 at step 4,352. On the user's word ("Yes, set it") the field
+`save_steps` in that checkpoint's `trainer_state.json` was set from 64 to 16 at 03:07 UTC, so that the pass's
+next start saves every 16 steps as its `cell.env` has asked since 12-12; a loop on this machine repeats the
+same edit on any newer checkpoint a running stint still writes with 64 (the cell's README has the checks).
 
 **Open before a submission** (as they stood before it; the submission settled 1 to 3).
 

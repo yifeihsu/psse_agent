@@ -19,8 +19,10 @@ trains the same rows in bf16 on two cards, which this session did not make. The 
 (`out/pass_base/training.done`) and the adapter (`out/pass_base/training/lora`) written; the reload check passed.
 The last validation, at step 5,630, reads loss 0.162 and token accuracy 0.926 (0.164 and 0.925 at step 5,376; the
 first supervised pass ended at 0.0445 and 0.9885), so this is the adapter I expected to be weak. The pass took
-119.0 card-hours in 53 stints. No evaluation has run: six links are still queued, each to find the receipt and
-exit, and the two evaluations start when the last of them has. "The pass's end" under "Progress" has the numbers.
+119.0 card-hours in 53 stints. No evaluation has run. At the read six links were still queued, each to find the
+receipt and exit, with the two evaluations behind the last of them; at 03:00 UTC the account cancelled those links
+and the queued evaluations and submitted the evaluations anew without the dependency (26446502 to 26446506; not
+done by this session). "The pass's end" and "The queue changed at 03:00 UTC" under "Progress" have the numbers.
 
 The cell is the first supervised pass's (`research/hpc/minimal_sft_20261115`: the same trainer and the same 24
 trainer options, one for one) with the rows, the suites and the prompt of the second contract: ten tools where the
@@ -304,6 +306,26 @@ links are a new submission (`submit_cell.sh pass base N`, then `eval base`).
     "Estimates" below the 767 development cases are about 11 hours of one process if the adapter takes about
     the true sequences' five actions a case and up to 35 if it runs to the 16-action limit, which a weak adapter
     may do more often; the old 300 are about 3.
+- *The queue changed at 03:00 UTC, not by this session* (found by the job watch, read 03:05 UTC). Link 25918175
+  had started at 02:53:41 on an H200 node, found the receipt and ended after 13 s. At 03:00:24 the six links left
+  (25918176 to 25918181) and the five queued evaluation jobs (25918182 to 25918186) were cancelled while waiting,
+  by the account itself (`CANCELLED by 4493930`, which is `yx3882`; not root). At 03:00:25 five evaluation jobs
+  were submitted without a dependency; `out/submissions.log`, a file this cell's scripts do not write, calls them
+  "direct after training.done".
+
+  | Job | Ids | Time limit | Starts |
+  | --- | --- | --- | --- |
+  | `mv2-eval-old300-base` | 26446502 | 3 h | when a card is free |
+  | | 26446503 | 12 h | after 26446502 ends |
+  | `mv2-eval-dev-base` | 26446504 | 6 h | when a card is free |
+  | | 26446505, 26446506 | 12 h each | each after the one before |
+
+  They run this cell's own `stage_eval.sbatch` from this cell's source, which is unchanged (`79b29e6`, no changed
+  file, every file dated 12-07), with the same card list, 16 CPUs, 96 GB and preemption settings, and they write
+  to this cell's `logs` and `out`. So the evaluations are the ones designed here, started without the wait for
+  six empty links; the first link of each chain has a shorter limit than the 12 hours `submit_cell.sh` gives. An
+  evaluation is resumable case by case, so a link that ends at its limit leaves the rest to the next. This
+  cell's `submitted_jobs.txt` does not list the new ids.
 
 ## The same rows on two cards: a second cell, read 2026-12-12
 
@@ -384,6 +406,39 @@ the user's request to check the jobs and review the two-card change.
   stint running now still writes; or a callback in the cell's `research_cli.py` that calls
   `state.compute_steps(args, state.max_steps)` when training begins. A pass started from step 0 with 16 in
   `cell.env`, as this worktree's revision of the cell would be, needs neither.
+- **The field set to 16 in the newest checkpoint's state, 2026-12-13 03:07:18 UTC, on the user's word ("Yes, set
+  it").** The question put to the user named the newest checkpoint's `trainer_state.json`, 64 to 16, and the same
+  again on any newer checkpoint a running stint still writes with 64, until a stint saves every 16 steps.
+  - *The change.* In
+    `/scratch/yx3882/minimal_v2_sft_fast_20261209/out/pass_base/training/checkpoint-4416/trainer_state.json`,
+    `"save_steps": 64` became `"save_steps": 16`: two bytes, at offsets 1,150,835 and 1,150,836 of 1,151,226
+    (sha256 `b7a9db39e9450dba` before, `07861310cd5a1a64` after). The edited text was written to a file in the
+    same folder and moved into place after the script had checked that the state's step is the folder's, that the
+    field stands in the file once, that the file was more than two minutes old, and that every other field of the
+    edited state equals the original's. The file's mode and its time (02:47:06 UTC) are kept; the folder holds
+    its 13 files as before. No other checkpoint and no other file was touched. To take it back: the same two
+    bytes, 16 to 64.
+  - *Read before it.* The cell's checkpoint picker (the deployed revision) takes one thing from this file, that
+    `global_step` equals the folder's step, and nothing in the cell holds a checksum of it. The pruning at each
+    start sorts by step, not by file time, and keeps the last three, every 256th and the one resumed from; the
+    trainer deletes none itself. Room: a checkpoint is 783 MB, at most 76 more are written before the pass's end,
+    and the account uses 1.51 of its 5 TB of scratch.
+  - *Read after it.* On the cluster: checksum, size, mode and time as said; the state has the keys of
+    `checkpoint-4352`'s, step 4,416, validation every 256, and 4,433 log entries of which the first 4,369 are
+    that checkpoint's. On a copy fetched to this machine (the same checksum): turning the two bytes back gives
+    the checksum recorded before the change; the cell's own picker function reads the file and finds step 4,416;
+    the trainer's loader (`TrainerState.load_from_json`, transformers 5.4.0) gives `save_steps` 16, and the
+    trainer's comparison with the argument `--save-steps 16` prints no warning (with 64 it prints the one seen
+    in the logs, so the comparison does speak). A start resumed from it saves next at steps 4,432 and 4,448.
+  - *What it does not change.* The stint running then (26136068's nineteenth start, gr102, since 01:57 UTC, at
+    step 4,446 at 03:08) holds 64 in memory and writes `checkpoint-4480` with 64 if it gets that far, about
+    03:30 UTC. The older checkpoints (4,352 and before) still hold 64; a start resumes from one of them only if
+    the newest is incomplete.
+  - *The repeat.* A loop on this machine (`save16_keeper.py`, a scratch file, not tracked; started 03:11 UTC)
+    reads the pass every 150 s and runs the same script, with the same checks, on a newest checkpoint that holds
+    64 once its state file is 130 s old. It writes nothing else and ends by itself when a checkpoint off the
+    64-step grid holds 16, which is a stint saving every 16 steps. Its rules were checked without the cluster on
+    made-up reads and on the script's saved output (19 cases).
 - **One stint hung.** 26136064's second start (gr105, 12-10 17:50 UTC) waited 30 minutes in the first collective
   call between the two processes and failed; `cell.env` there has set `NCCL_P2P_DISABLE` and `NCCL_IB_DISABLE`
   on RTX PRO 6000 nodes since. Whether that is the cure is not shown: stints ran 22 hours on gr106 before the
