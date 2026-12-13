@@ -593,6 +593,20 @@ waiting links ended by themselves within a minute each: nothing was cancelled, a
 same reading set the run beside four return-only runs that other sessions continued from the same adapter (section
 14): on the run's own six draws, GRPO alone reads 215, 216, 220, 220, 220 and 223.
 
+**2026-12-13, 05:41 to 07:34 UTC: a local read of the stops where the estimator's test passes, on the user's word
+("Yes, run step 1"); nothing is submitted and nothing is written on the cluster (section 15).** The stored episodes
+of the 48 development evaluations and of the control's training pass were copied read-only and replayed on this
+computer (300 and 2,093 episodes of the control's adapter and 610 distinct unrepaired episodes of the 48
+evaluations, every one reproduced). Where the test passes, what the model has in front of it at the stop separates
+few unrepaired stops from repaired ones (flagged at a level that flags 5% of the repaired finishes: 29 of 139 on
+the training pass, 1 of 12 on the development pass), because the model does not gather the evidence: the breaker
+table of the version it finishes on is in front of it at 0 of 2,657 such stops. With one look, the breaker left is
+alone at the largest score of that table at 72 of the 309 unrepaired training stops and at 8 of the control's 29
+unrepaired solvable development cases. One more fit of the first or second line repairs 4 more of the 29 and shows
+a change in each (32 of the 90 training stops that leave a line), where the same fit shows a change at 7 of 500
+repaired finishes. Two of the 247 show nothing a model can read (`r0_8c4965543d5c`, `r0_220e9e133e72`). No adapter
+was trained or evaluated.
+
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -6695,3 +6709,190 @@ The lines of the record at each run's last evaluation, and at the highest count 
   least drift and the lowest cost. G-R as built and the fork rows as built are not worth more iterations: the first
   adds nothing measurable, the second gains early and then drifts. Every further run should keep the six ordered
   draws, so that its rollouts pair with these.
+
+## 15. Stops where the estimator's test passes: does what the model reads still show the error? (read 2026-12-13)
+
+The question came out of the user's two questions of 2026-12-12: whether GRPO alone is too thin a method for a
+paper, and how to break through on the cases no experiment solves. The 48 stored evaluations of the development
+suite solve 240 of the 247 solvable cases between them, 126 are solved by every one, 219 by at least half and 7 by
+none. Five of the seven end with the estimator's test passing (four in 48 of 48 evaluations, one in 41), where a
+model that finishes on that test has no reason to go on. Whether such a stop can be told from a repaired one by
+what the model reads decides which ceiling a paper prints; it was the first step of the path I gave the user, and
+their word was "Yes, run step 1" (2026-12-13). The read ran on this computer. Nothing was submitted and nothing was
+written on the cluster: the stored episodes were copied read-only on 2026-12-13 at 05:41 UTC (16,665 episode files,
+the 48 development evaluations and the control's training pass).
+
+**Code and outputs.** `research/minimal_env/passing_stops.py` (6 tests in `test_passing_stops.py`), on top of
+`stopping_states.py` and `evidence_probe.py`. `replay` replays the unrepaired episodes of every stored evaluation,
+equal episodes once. `read` fits the evidence probes on one adapter's training pass, out of fold (5 folds grouped
+by case), and reads them at the stops. `trial` fits lines once more at stops where the test passes and takes each
+fit back. The outputs are under `output/evidence_read_20261213` (not tracked). The probes and the trial fits are
+measurements with the truth beside them: none is a rule for demonstrations, a controller or a screen, and nothing
+of them reaches a prompt or a training row.
+
+**What was replayed**, every episode reproducing its stored calls, results and score: the development pass of the
+control's last adapter (`control_noforks`, `iteration_014`), 300 of 300; its training pass
+(`train_pass_control_best`), 2,093 of 2,093; and of the 48 evaluations the 1,651 episodes that leave a solvable
+case unrepaired, 610 of them distinct.
+
+**Where the control's episodes stop.** "A way on" is a truth-built continuation that repairs the case, from the
+stop or after an `undo`.
+
+| Stops | Development, the 247 solvable | Development, the other 53 | Training pass |
+| --- | --- | --- | --- |
+| Repaired | 218 (the test passes at 204, fails at 14) | 0 | 1,784 (1,677 and 107) |
+| Unrepaired, the test fails | 17: declared unresolved 13, resolved 4; a way on from the stop 9, after an `undo` 8 | 15: declared unresolved 14 | 170: declared unresolved 148, resolved 22; from the stop 78, after an `undo` 89, none 3 |
+| Unrepaired, the test passes | 12, all declared resolved; from the stop 5, after an `undo` 7 | 38, all declared resolved; no way on in 37 | 139: declared resolved 138; from the stop 84, after an `undo` 54, none 1 |
+| What the stops with the test passing leave | a line 7, a breaker 5 | a line 38 | a line 89, a breaker 33, a breaker and a line 1, a meter 2, every error repaired and a healthy object changed 14 |
+
+**At the stop itself, what the model has in front of it separates few of these stops.** The state probe scores
+"unrepaired" from columns of the observation (the estimate's test, the largest residuals, line multipliers and
+breaker scores, what the last change did) and flags a stop over the level that flags 5% of the training pass's
+repaired finishes. Four readings: the tables as shown at the stop; the same with the counts of the episode so far
+(actions used, corrections in effect); and both with the substation estimate of the current version, which is one
+`inspect` away.
+
+| Stops where the test passes | Stops | Flagged: as shown | as shown, with counts | with a look | with a look and counts |
+| --- | --- | --- | --- | --- | --- |
+| Training pass, unrepaired | 139 | 29 | 52 | 73 | 86 |
+| Training pass, repaired | 1,677 | 67 | 69 | 67 | 69 |
+| Development, unrepaired (the 247) | 12 | 1 | 4 | 6 | 7 |
+| Development, repaired | 204 | 4 | 11 | 5 | 6 |
+| Development, unrepaired (the other 53) | 38 | 5 | 11 | 11 | 13 |
+| The 48 evaluations, unrepaired | 625 (127 distinct, 51 cases) | 147 | 261 | 320 | 403 |
+
+The area under the curve among the stops where the test passes is 0.74, 0.82, 0.83 and 0.87 on the training pass
+and 0.63, 0.67, 0.77 and 0.78 on the development pass. Where the test fails the probe adds nothing to the test: it
+flags 157 to 166 of the 170 such training stops, 17 of 17 and 15 of 15 on the development pass and 1,007 to 1,017
+of 1,026 over the 48 evaluations. The best single columns are both of the substation estimate (the largest breaker
+score, 0.77 on the training pass and 0.72 on the development pass; the substation chi-square over its threshold,
+0.75 and 0.73); the largest line multiplier reads 0.71 and 0.53, and the chi-square, the largest residual and what
+the last change did read 0.41 to 0.63.
+
+**The model never looks at the breakers of the version it finishes on.** At the stops where the test passes, the
+breaker table of the current version is in front of the model at 0 of the 1,816 of the training pass, 0 of the 216
+of the development pass and 0 of the 625 unrepaired ones of the 48 evaluations. That table is where a breaker left
+shows:
+
+| | Training pass | Development (the 247) | The 48 evaluations |
+| --- | --- | --- | --- |
+| Unrepaired stops that leave a breaker | 96 | 11 | 648 (40 cases) |
+| ... with its table not shown | 93 | 10 | 557 |
+| ... and the breaker left alone at the largest score of that table | 72 | 8 | 413 |
+| of them, the test fails (a way on from the stop, after an `undo`) | 42 (36, 6) | 4 (4, 0) | 255 (220, 35) |
+| of them, the test passes (from the stop, after an `undo`) | 30 (15, 15) | 4 (0, 4) | 158 (1, 157) |
+| Stops with the test passing that leave a breaker: largest breaker score over 5 | 32 of 34 | 4 of 5 | 158 of 187 |
+| Repaired finishes with the test passing: largest breaker score over 5 | 36 of 1,677 | 9 of 204 | |
+
+So one look separates the breaker cases almost completely, and it is the largest single group: 72 of the 309
+unrepaired training stops, 8 of the control's 29 unrepaired development cases, 413 of the 1,651 unrepaired episodes
+of the 48 evaluations. Where the test fails (42, 4, 255) the model declares unresolved with the wrong breaker first
+in a table it did not open, as in `r0_086cbd0c49c4` and `r0_ded57e1e226d` (`cb2_mixed`: one breaker opened, a line
+fit refused, `finish` unresolved, `CB_12_B1_L1213` first at a score of 12). One development stop does not show
+this way: in `r0_2546ce486b9d` an earlier fit of healthy line 8 has absorbed the breaker error (score 1.5, 35th
+candidate).
+
+**A line left with the test passing: the tables show about a third, and one more fit shows most of the rest.**
+Flagged by the four readings, by what the stop leaves:
+
+| Left at a stop where the test passes | Training pass | Development (the 247) | The 48 evaluations |
+| --- | --- | --- | --- |
+| A line | 89: 14, 26, 33, 43 | 7: 0, 3, 2, 3 | 330: 36, 139, 122, 158 |
+| A breaker | 33: 9, 17, 32, 32 | 5: 1, 1, 4, 4 | 186: 31, 40, 157, 157 |
+| Every error repaired, a healthy object changed | 14: 6, 9, 6, 10 | 0 | 105: 79, 81, 39, 86 |
+
+The line left has the largest multiplier of its table at 35 of the 89, 3 of the 7 and 111 of the 330. Its level
+says little: on the training pass its multiplier has the median 2.00 (a quarter under 1.56, a tenth over 3.60, none
+over 5), and the largest multiplier at a repaired finish has the median 2.28 (a tenth over 2.94). These are errors
+on lightly loaded lines: 75 of the 92 wrong lines are lines 16 to 20, and at two stops the model's values are far
+from the clean ones with the test passing (`r0_8c4965543d5c`, line 19: r 0.221 and x 0.200 against 0.039 and 0.085;
+`r0_1646218543f6`, line 16: r 0.032 and x 0.085 against 0.011 and 0.212).
+
+`correct_parameters` reads the repeated scans, which no table shows, so a fit can show what the stop does not.
+`trial` fitted, at every stop where the test passes, the three lines with the largest multipliers and every line
+the truth says is wrong, and took each fit back. Read as the model would read it: the shift (the larger of
+|ln(R after / R before)| and |ln(X after / X before)|) and the fall of the chi-square. "Shows a change" is both
+over the levels that 5% of the fits of healthy lines at repaired finishes exceed.
+
+| | Development pass (216 stops of the 247) | Training pass (the 139 unrepaired, 500 of the 1,677 repaired) |
+| --- | --- | --- |
+| The two levels: shift, fall of the chi-square | 0.33 (a factor 1.39), 2.23 | 0.28 (a factor 1.33), 2.20 |
+| Repaired finishes, the largest-multiplier line fitted | 204: 22 refused; 44 of the 182 accepted leave the healthy line outside tolerance | 500: 73 refused; 89 of the 427 accepted leave it outside tolerance |
+| Repaired finishes where a fit of the top 1, 2, 3 lines shows a change | 1, 1, 2 of 204 | 4, 7, 10 of 500 |
+| Stops that leave a line | 7 | 90 |
+| ... the wrong line among the top 1, 2, 3 | 3, 6, 6 | 35, 48, 53 |
+| ... a fit of the top 1, 2, 3 repairs the case | 2, 4, 4 | 28, 40, 44 |
+| ... and shows a change | 2, 4, 4 | 24, 32, 36 |
+| Fits of the wrong line, wherever it stands | 7: 1 refused, 5 repair the case | 92: 4 refused, 63 repair the case (shift over its level in 62, the fall in 45, both in 44) |
+
+A fit of a healthy line at a repaired finish moves it little (shift: median 0.03, a tenth over 0.18), but the
+tolerance is absolute and 22% of the accepted ones end outside it (284 of 1,295 on the training pass: 33% to 65% on
+lines 14, 18, 19 and 20, 12% to 29% on the others). A fit of the wrong line moves it by a median factor of 3.4
+(shift 1.23) and the chi-square falls by a median 2.9. So on the training pass one more fit of the first line, kept
+whatever it shows, would undo 18% of the repaired finishes (89 of 500 sampled, about 300 of the 1,677) to repair
+28 of the 90 stops that leave a line. Kept only where it shows a change, it would stay at 4 of 500 repaired
+finishes (one of them with the line outside tolerance) and repair 24 of the 90. Over the 48 evaluations, 332 stops
+with the test passing leave a line (16 cases): a fit of the top 1, 2, 3 lines repairs 52, 130 and 140 of them (6
+cases), each time showing a change.
+
+**The control's 29 unrepaired solvable cases, by what would show the error.**
+
+| Group | Cases | Which |
+| --- | --- | --- |
+| A look: the breaker left is first in a table the model did not open | 8 | the test passes, a way on after an `undo`: `r0_4a9088b1e7b2`, `r0_72c33dbda5f8`, `r0_ea0fd1033801`, `r0_fad53590c254`; the test fails, from the stop: `r0_086cbd0c49c4`, `r0_270fcc1c6800`, `r0_ded57e1e226d`, `r0_e916c7abf277` |
+| One more fit of the first or second line repairs the case and shows a change | 4 | `r0_7f542ba59050` and `r0_9c85ff49a8e0` (first), `r0_1646218543f6` and `r0_fb40b893a044` (second) |
+| The test passes, the line is first in the table, its fit is refused in this order | 1 | `r0_da58f3ffd54e` |
+| The test passes, an earlier fit of a healthy line hides the breaker | 1 | `r0_2546ce486b9d` |
+| The test passes and nothing the model can read shows the error | 2 | `r0_220e9e133e72`, `r0_8c4965543d5c` |
+| The test fails and the model stops; a way on from the stop | 5 | `r0_007c37519b53`, `r0_541cab424867`, `r0_54ca6c4b445c`, `r0_d9e94844595d`, `r0_da130a141d41` (the second, fourth and fifth claim resolved, as does `r0_34bc891080a4` below) |
+| The test fails and the model stops; a way on only after an `undo` | 8 | `r0_1b950eb7a106`, `r0_34bc891080a4`, `r0_61ff59be19e0`, `r0_8e583286604f`, `r0_c35a1e4bfa40`, `r0_d17f8671b359`, `r0_e4795a2919c4`, `r0_fec4957bd714` |
+
+In 10 of the last 13 the object left is the candidate probe's first.
+
+**The seven cases no evaluation solves.**
+
+| Case | Class | How the 48 evaluations end | What the evidence says |
+| --- | --- | --- | --- |
+| `r0_8c4965543d5c` | `meter_rx2` | the test passes in 48; line 19 never fitted | Nothing: line 19 is the 12th line by multiplier (0.77), no reading flags the stop, and the fit that repairs it raises the chi-square by 2.2. Only fitting line after line would find it. |
+| `r0_220e9e133e72` | `rx2_adjacent` | the test passes in 48; line 20 fitted, 0.117 off in x against a tolerance of 0.101 | Nothing: the order 13 then 20 ends at a chi-square of 82.0 and the order 20 then 13, which repairs, at 80.6, both passing; a second fit of line 20 changes nothing; at the start line 13 is first (9.19) and line 20 fourth (7.37). |
+| `r0_1646218543f6` | `meter_rx2` | the test passes in 48; line 16 never fitted | Only after a fit: line 16 is second by multiplier (2.52) and the stop is flagged only with the counts (28 of 48); its fit changes x by a factor 2.3, lowers the chi-square by 6.3 and repairs the case in 48 of 48. |
+| `r0_da58f3ffd54e` | `rx2_distant` | the test passes in 48; line 18 never fitted | Clearly: line 18 is first at 3.46 against 1.72, and three of the four readings flag the stop in 48 of 48. After the fit of line 2 its fit is refused; 18 then 2 repairs. A way on needs the `undo`. |
+| `r0_72c33dbda5f8` | `cb2_dangling` | the test passes in 41 | Clearly, after a look: `CB_2R2_2R3` is first at a score of 44, the substation chi-square is 7.2 times its threshold; flagged in 41 of 41 with a look, in 0 without. A way on needs the `undo`. |
+| `r0_61ff59be19e0` | `cb2_split` | the test fails in 48 (declared unresolved in 45) | That it is unrepaired, not where to go. At the start three breakers share the largest score (151.4), the wrong `CB_4_N1_N2` and two healthy ones; all 48 evaluations open `CB_9_N1_N2` first, and the way on is an `undo` to the start. |
+| `r0_fec4957bd714` | `rx2_adjacent` | the test fails in 48 (declared unresolved in 33) | That it is unrepaired, not where to go. At the start healthy lines 2 and 1 stand first (42.8, 42.2; the wrong lines 5 and 4 are third and fifth); all 48 evaluations fit line 1 first, and the fits of healthy lines 1 and 3 lower the chi-square from 33.6 to 18.1 to 3.6 times its threshold. Both orders of 4 and 5 repair it from the start. |
+
+**The other 53 cases.** No evaluation repairs any of them. The control claims resolved on 38 with the test passing,
+and the readings flag 5 to 13 of those 38. One more fit does not help there: of 42 fits of the wrong line 12 are
+refused, 21 of the 30 accepted move it by under 1%, and none ends within tolerance. Truth-built continuations from
+the control's stops repair two of the 53 by fitting a line a second time (`r0_1a82e45a030d`: lines 4, 7, 4;
+`r0_fc36e927b851`: line 3 again after the others), so 247 is the count of the reference search, which makes each
+truth correction once, and not a bound.
+
+**What this says (my reading).**
+
+- **The ceiling.** Two of the 247 are out of reach of anything that reads the observation and does not try every
+  line or order (`r0_8c4965543d5c`, `r0_220e9e133e72`): 245. In `r0_1646218543f6` the error shows only through a
+  fit of the second-ranked line, which a model can make at the cost of an action: 244 without it. The two with the
+  test failing are route problems: every evaluation makes the same first correction on each, on an object that
+  stands level with or ahead of the wrong one, and this read does not say whether a policy can learn the way back. So
+  the four cases where every evaluation stops with the test passing are not one group, as I had counted them
+  (243): one is plain in the table, one shows after a fit, two do not show.
+- **Why the stop looked unseparable.** The model does not gather the evidence. It finishes without a look at the
+  breakers of the version it ends on (0 of 2,657 stops with the test passing in the three sets) and it does not
+  fit again once the test passes. With a look and one fit, 12 of the control's 29 unrepaired solvable cases show
+  the error (8 and 4), and on the training pass 72 and 36 to 44 of 309.
+- **The gains and losses of the runs so far.** Sections 13 and 14 read the fork run's and the return-only runs'
+  losses as kept corrections the case did not need, beside gains where a false claim was gone on from. This read
+  puts numbers on both sides of that one propensity (89 of 500 against 28 of 90 for one more fit) and shows that
+  what the fit returns separates them (4 of 500 against 24 of 90). The update moved how often the model fits
+  again, not what it does with the answer.
+- **Decisions for RL** (the user's list of 2026-10-28): the look before `finish` and after a breaker correction;
+  keeping or taking back a fit by its shift and the fall of the chi-square; the order after a refused fit
+  (`r0_da58f3ffd54e`, and the 8 that need an `undo`); going on when the test fails and the object is first (5);
+  and declining to claim on the other 53, where the evidence flags at most a third of the 38 false claims.
+- **Limits of the read.** The probes are weak learners on hand-made columns: a flag shows that the evidence
+  carries the error, no flag bounds nothing. The trial fits were made on the control's stops, one adapter; the
+  levels come from its repaired finishes. The count of what a look would gain assumes the model then corrects the
+  breaker it sees first, as it does in stored episodes that solve such cases (`r0_fad53590c254`: look, open, look,
+  open, in 14 of the 16 evaluations that solve it); that was not measured here. Nothing here is a development
+  result: no adapter was trained or evaluated.
