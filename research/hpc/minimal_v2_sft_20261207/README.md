@@ -25,8 +25,9 @@ and the queued evaluations and submitted the evaluations anew without the depend
 done by this session). The old-300 evaluation started at 03:44 UTC and the development evaluation at 04:30 UTC.
 **Read at 04:38 UTC, with neither ended: 0 of 60 old cases and 0 of 18 development cases solved, and every
 episode is the same script** (a look at the breakers, a look at the phasors, then on the old cases the same
-refused look fourteen more times, and on the development cases a reduction and `finish` `resolved`). "The pass's
-end" and the three bullets after it under "Progress" have the numbers.
+refused look fourteen more times, and on the development cases a reduction and `finish` `resolved`). **The
+old-300 evaluation was cancelled at 05:02 UTC on the user's word, at 0 of 88; the development evaluation runs on
+(0 of 137 at 05:04 UTC).** "The pass's end" and the four bullets after it under "Progress" have the numbers.
 
 The cell is the first supervised pass's (`research/hpc/minimal_sft_20261115`: the same trainer and the same 24
 trainer options, one for one) with the rows, the suites and the prompt of the second contract: ten tools where the
@@ -367,6 +368,28 @@ links are a new submission (`submit_cell.sh pass base N`, then `eval base`).
     paths. The old-300 number is decided by the refused look and will read 0 or close to it; the development
     number will be what one fixed script solves. Neither is a reading of the rows or of the environment: the
     second cell's pass on the same rows has validation loss 0.041 to 0.050 and training token accuracy 0.99.
+- *The old-300 evaluation cancelled, 2026-12-13 05:02:04 UTC, on the user's word ("Yes, cancel them")*, after
+  the read above was reported with the question whether to cancel its two jobs and leave the development
+  evaluation running.
+  - *The cancel.* One `scancel 26446503 26446502`, the waiting job first so that it could not start in between,
+    after a read that each was still in the queue, this account's, named `mv2-eval-old300-base` and run from this
+    cell's folder. Both read `CANCELLED by 4493930`: 26446502 after 1 h 18 min on its card (1.3 card-hours),
+    26446503 while waiting. Nothing else was cancelled or changed: the development evaluation (26446504 running,
+    26446505 and 26446506 waiting) and the second cell's nine jobs read the same before and after.
+  - *What it had stored.* 88 episodes in `out/eval_old300_base/episodes` and no `evaluation.json`, so there is
+    no result of this evaluation, only this count: **0 of 88 solved (85 of them cases the true diagnosis repairs),
+    nothing declared, every episode at the 16-action limit and every one the same script**, `inspect` `breakers`
+    then the refused `inspect` `phasors` fifteen times (1,320 refused calls). The 88 are of seven classes
+    (`meter_on_rx` 17, `cb2_dangling` 14, `control_cb` 12, `control_meter` 12, `control_rx` 12, `cb2_mixed` 11,
+    `cb2_split` 10). The folder is left as it is; a later link of this evaluation would skip the 88 stored cases
+    and run the other 212.
+  - *The development evaluation at the same read* (05:04 UTC, 34 minutes after its start): 137 episodes, **0
+    solved, all 137 declared resolved, the estimator passes at the end of none**, over the first six classes in
+    the suite's order (`cb2_dangling` 24, `cb2_mixed` 24, `cb2_split` 24, `cb_harmonic` 24, `cb_hif` 23,
+    `cb_unbalance` 18). Three scripts: the look at the breakers, the look at the phasors, the reduction and
+    `finish` in 114; a `locate_unbalance` before the `finish` in 20; a `locate_hif` there in 3. One call was
+    refused. An episode takes 40 s and 4.2 actions, about 4.3 episodes a minute with three processes, so the
+    other 630 cases take about two and a half hours.
 
 ## The same rows on two cards: a second cell, read 2026-12-12
 
