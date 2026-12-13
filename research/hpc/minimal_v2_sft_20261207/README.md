@@ -22,8 +22,11 @@ first supervised pass ended at 0.0445 and 0.9885), so this is the adapter I expe
 119.0 card-hours in 53 stints. No evaluation has run. At the read six links were still queued, each to find the
 receipt and exit, with the two evaluations behind the last of them; at 03:00 UTC the account cancelled those links
 and the queued evaluations and submitted the evaluations anew without the dependency (26446502 to 26446506; not
-done by this session). The old-300 evaluation started at 03:44 UTC. "The pass's end" and the two bullets after
-it under "Progress" have the numbers.
+done by this session). The old-300 evaluation started at 03:44 UTC and the development evaluation at 04:30 UTC.
+**Read at 04:38 UTC, with neither ended: 0 of 60 old cases and 0 of 18 development cases solved, and every
+episode is the same script** (a look at the breakers, a look at the phasors, then on the old cases the same
+refused look fourteen more times, and on the development cases a reduction and `finish` `resolved`). "The pass's
+end" and the three bullets after it under "Progress" have the numbers.
 
 The cell is the first supervised pass's (`research/hpc/minimal_sft_20261115`: the same trainer and the same 24
 trainer options, one for one) with the rows, the suites and the prompt of the second contract: ten tools where the
@@ -334,6 +337,36 @@ links are a new submission (`submit_cell.sh pass base N`, then `eval base`).
   written in its first five minutes; the card is 100% busy with 59.6 GB in use; no traceback. Its limit is 3
   hours and what is not done by then is left to 26446503. The development evaluation (26446504) was still
   waiting for a card.
+- *The development evaluation's start, and an early read of both evaluations* (read 04:31 to 04:38 UTC; no
+  evaluation has ended, so these are counts over the episodes stored so far, not results). 26446504 started at
+  04:30:17 UTC on gh105, an H200 of 143,771 MiB, with three processes, 1 h 29 min after it was submitted: the same
+  source, contract, adapter and prompt limit, the development suite, output `out/eval_dev_base`. **The adapter
+  runs one script whatever the case, and has solved nothing yet.**
+  - **Old 300 cases: 60 episodes, 0 solved, nothing declared, every one at the 16-action limit.** All 60 are the
+    same: `inspect` `breakers`, then `inspect` `phasors` fifteen times. The old cases hold no phasors, so each of
+    those fifteen calls is refused (`auxiliary_data_missing: the case holds no phasors`) and the adapter asks
+    again. The 60 are of six classes (`cb2_dangling` 14, `control_cb` 12, `control_meter` 12, `cb2_mixed` 11,
+    `cb2_split` 10, `control_rx` 1); 54 of the first 54 are cases the true diagnosis repairs. An episode takes
+    103 s, so the 300 cases are about 4.4 card-hours: the first job ends at its 3-hour limit (06:44 UTC) with
+    about 200 done and 26446503 has the rest.
+  - **Development cases: 18 episodes, 0 solved, all 18 declared resolved, the estimator passes at the end of
+    none.** All 18 are `cb2_dangling` (the suite is in class order). 13 are `inspect` `breakers`, `inspect`
+    `phasors`, `reduce_readings` from the phasors, `finish` `resolved`; 5 have a `locate_unbalance` before the
+    `finish`. No call was refused and none was unreadable. At this rate (about four episodes a minute) the 767
+    cases take three to four hours, inside the first job's 6-hour limit.
+  - **What the rows teach at these steps** (`selection_train/train.jsonl`, counted on this machine): the first
+    target is `inspect` `breakers` in all 2,872 cases; the second is `inspect` `phasors` in 985 (35%),
+    `correct_topology` in 983 (35%), `correct_parameters` in 421, `inspect` `spectra` in 270,
+    `correct_measurements` in 90 and `finish` in 90. So the adapter takes one of the two most frequent second
+    steps on every case, including cases with two breaker errors, where the true second step is
+    `correct_topology`: it does not read the case. No training row holds a refused call in its history (0 of
+    22,518), which is why it has nothing to do but repeat on the old cases; "What a result here can and cannot
+    say" named that risk for the old cases.
+  - **What this says.** It agrees with the log (validation token accuracy 0.926; the training loss at 0.16 to
+    0.28 since step 513): the pass learned the calls' form and the most frequent path, not the choice between
+    paths. The old-300 number is decided by the refused look and will read 0 or close to it; the development
+    number will be what one fixed script solves. Neither is a reading of the rows or of the environment: the
+    second cell's pass on the same rows has validation loss 0.041 to 0.050 and training token accuracy 0.99.
 
 ## The same rows on two cards: a second cell, read 2026-12-12
 
@@ -457,6 +490,14 @@ the user's request to check the jobs and review the two-card change.
     its next checkpoint, 4,544, will hold 64 again. Loss over steps 4,417 to 4,480: mean 0.041, median 0.029,
     token accuracy on rank 0's half 0.988, median gradient norm 2.6. From 03:52 UTC the loop also keeps the
     script's whole answer for each change.
+  - *The loop's second change.* The same stint wrote `checkpoint-4544` at 04:13:59 UTC with 64. The loop read it
+    116 s later (too young), and at its next read the script changed it, at 04:19:13 UTC, 5 min 14 s after it
+    was written: two bytes at offsets 1,183,767 and 1,183,768 of 1,184,158, sha256 `8ab88197ace18a91` before
+    (the script's own read) and `2c0849c628cd66bb` after. Checked as the others, on the cluster and on a fetched
+    copy. The stint was at step 4,572 at 04:32 UTC, 2 h 34 min after its start, at about 43 s a step, so
+    `checkpoint-4608` (also a validation step) comes at about 04:58 UTC with 64 again. Loss over steps 4,481 to
+    4,544: mean 0.050, median 0.032, token accuracy 0.985, median gradient norm 5.5; the last validation is
+    still the one at step 4,352 (0.050).
 - **One stint hung.** 26136064's second start (gr105, 12-10 17:50 UTC) waited 30 minutes in the first collective
   call between the two processes and failed; `cell.env` there has set `NCCL_P2P_DISABLE` and `NCCL_IB_DISABLE`
   on RTX PRO 6000 nodes since. Whether that is the cure is not shown: stints ran 22 hours on gr106 before the
