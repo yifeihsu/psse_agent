@@ -14,6 +14,14 @@ under "Submission of the pass" has the numbers, and "The same rows on two cards"
 trains the same rows in bf16 on two cards, which this session did not make. The pass was not read between
 2026-12-08 04:42 UTC and this read: the job watch ended with the app on 2026-12-08 and was not set again.
 
+**Status, 2026-12-13 (read at 02:50 UTC): the pass is complete, and it ended as it stood at the last read.** Link
+25918173 took step 5,630 in its twenty-second stint and ended at 02:42 UTC with the receipt
+(`out/pass_base/training.done`) and the adapter (`out/pass_base/training/lora`) written; the reload check passed.
+The last validation, at step 5,630, reads loss 0.162 and token accuracy 0.926 (0.164 and 0.925 at step 5,376; the
+first supervised pass ended at 0.0445 and 0.9885), so this is the adapter I expected to be weak. The pass took
+119.0 card-hours in 53 stints. No evaluation has run: six links are still queued, each to find the receipt and
+exit, and the two evaluations start when the last of them has. "The pass's end" under "Progress" has the numbers.
+
 The cell is the first supervised pass's (`research/hpc/minimal_sft_20261115`: the same trainer and the same 24
 trainer options, one for one) with the rows, the suites and the prompt of the second contract: ten tools where the
 first has six, the views `phasors` and `spectra`, and the 32 classes of
@@ -253,6 +261,49 @@ links are a new submission (`submit_cell.sh pass base N`, then `eval base`).
   - What this says and does not say: by its own log the pass has predicted its targets no better since step 513
     than it did at step 100, so I expect its adapter to solve clearly fewer cases than a pass that trained as the
     first one did. How many is not known before the evaluation, which is still queued behind the pass.
+- *The pass's end* (read 2026-12-13 02:50 UTC). Step 5,630 of 5,630 was taken at about 02:27 UTC in link
+  25918173's twenty-second stint (gr103, an RTX PRO 6000, resumed from `checkpoint-5600` at 01:45). The last
+  validation ran 14 minutes; `checkpoint-5630` and the adapter were written at 02:41, the receipt at 02:42:03, and
+  the job ended COMPLETED at 02:42:05. Link 25918174 started 85 s later on the same node, found the receipt and
+  ended after 13 s. No traceback in any log.
+
+  | Link | Stints | Preemptions | Ended | Step at its end | Card-hours |
+  | --- | --- | --- | --- | --- | --- |
+  | 25918168 | 17 | 16 | its 12-hour limit, 12-10 07:02 UTC | 2,802 | 58.9 |
+  | 25918169 | 11 | 10 | its 12-hour limit, 12-11 12:19 UTC | 4,391 | 28.5 |
+  | 25918170 | 2 | 1 | cancelled by root, 12-11 18:30 UTC | 4,514 | 3.2 |
+  | 25918171 | 1 | 0 | cancelled by root, 12-11 20:05 UTC | 4,590 | 1.6 |
+  | 25918173 | 22 | 21 | completed, 12-13 02:42 UTC | 5,630 | 26.9 |
+  | 25918174 | 1 | 0 | completed after 13 s: the receipt was there | | 0.0 |
+
+  - **Cost: 119.0 card-hours** in 53 stints with 48 preemptions, 5 days 8 hours after the first start. My
+    estimate was about 104 on RTX PRO 6000s before preemptions. About 410 of 6,040 computed steps (7%) were run
+    again after a restart. Both A100 stints of the last day (ga032 at 20:24 UTC, ga002 at 00:15 UTC) were
+    preempted at their thirtieth minute with 14 steps computed and none kept, as the note on that card above says.
+  - **The last steps read as the ones before them.** Steps 5,121 to 5,630: mean loss 0.163, 10% / 50% / 90% of
+    steps 0.078 / 0.151 / 0.258, token accuracy 0.930, median gradient norm 0.30 (the table's last row, to step
+    5,424: 0.162, 0.072 / 0.157 / 0.254, 0.932, 0.28). The last 62 steps: 0.167, 0.926 and 0.44. The learning
+    rate ended at 1.8e-8, as the linear schedule has it. The log holds all 5,630 steps, none missing.
+  - **Validation at step 5,630: loss 0.1623, token accuracy 0.9258** (0.1637 and 0.9249 at step 5,376): the
+    twenty-second reading, the trainer's own at the end of a pass. The first supervised pass ended at 0.0445 and
+    0.9885; the second cell below reads 0.050 at its step 4,352.
+  - **The receipt and the adapter.** `research_run.json` passed; the receipt names 22,518 rows, 5,630 steps, the
+    start `base`, the rate 1e-4 and the adapter's tree checksum `967c7d8fc934c259`; the adapter file is 262.4 MB.
+    The loss on the supervised span alone held to the end: 375 calls kept in the last stint, none ignored,
+    refused or run in full.
+  - **The reload check passes, on the wrong call.** The adapter was loaded again on a newly built base model and
+    generated one call that parses, which is all the check asks for: `finish` with `resolved`, where that row's
+    target is `correct_parameters` on line 20. One row says little; it does not speak against the reading above.
+  - **A number not to read.** `training_metrics.train_loss` in `research_run.json` is 0.00085. That is not the
+    pass's loss: the trainer divides the summed loss of the last stint's 30 steps by all 5,630. The loss of
+    every step is in `trainer_state.json`.
+  - **Checkpoints kept**: every 256th step and the last three (5,600, 5,616, 5,630), 24 in all.
+  - **What follows by itself.** 25918175 waits for a card with no dependency left; 25918176 to 25918181 each
+    wait for the one before. Each should find the receipt and exit within seconds, as 25918174 did.
+    `mv2-eval-dev-base` (25918182) and `mv2-eval-old300-base` (25918185) start when 25918181 has ended well. By
+    "Estimates" below the 767 development cases are about 11 hours of one process if the adapter takes about
+    the true sequences' five actions a case and up to 35 if it runs to the 16-action limit, which a weak adapter
+    may do more often; the old 300 are about 3.
 
 ## The same rows on two cards: a second cell, read 2026-12-12
 
@@ -317,6 +368,14 @@ the user's request to check the jobs and review the two-card change.
   printed `save_steps: 16 (from args) != 64 (from trainer_state.json)`. The start before it (gr103, 23:14 to
   00:18 UTC, 64 minutes) had kept 64 steps, validated at step 4,352 (loss 0.050, 0.041 at step 4,096) and lost
   10 steps to its preemption; `checkpoint-4352`, written by it, holds 64 as well.
+
+  The starts after it show the cost again (read 2026-12-13 02:53 UTC). The start of 00:30 UTC was preempted at
+  01:10:00 at step 4,401 and the next one (01:13 UTC) at 01:47:47 at step 4,394: 49 and 42 steps computed from
+  `checkpoint-4352`, none kept, each after printing `save every 16` and the same warning. With a checkpoint every
+  16 steps and the same preemptions the first would have kept 48 of its steps and the second, starting from
+  4,400, 32. The third (01:57 UTC, gr102) wrote `checkpoint-4416` at 02:47:06 UTC, whose state holds 64 again,
+  and was at step 4,423 at 02:53. The training itself is healthy: over steps 4,353 to 4,416 the mean loss is
+  0.056, the median 0.028, the token accuracy on rank 0's half 0.990 and the median gradient norm 3.4.
 
   So the pass saves every 16 steps only from a start that resumes from a checkpoint whose state holds 16. Two
   ways, neither taken without the user's word: the field `"save_steps"` in the `trainer_state.json` of the

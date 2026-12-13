@@ -1430,6 +1430,14 @@ root on RTX PRO 6000 nodes for a reason not known (card utilization 89 to 97%). 
 - *The pass was not read from 2026-12-08 04:42 UTC to this read*: the job watch ended with the app and was not
   set again, so the loss was not looked at for four days.
 
+**The pass's end (2026-12-13, 02:42 UTC; the numbers are in the cell's README).** Link 25918173 took step 5,630
+in its twenty-second stint; the receipt and the adapter are written and the reload check passed. The pass cost
+119.0 card-hours in 53 stints with 48 preemptions (estimate: about 104 before preemptions). The last validation,
+at step 5,630, reads loss 0.162 and token accuracy 0.926, as at step 5,376 (0.164 and 0.925): nothing came back
+in the last 250 steps, and this is the adapter expected to be weak. Six links wait to find the receipt and exit;
+the two evaluations start after the last of them. The second cell is at step 4,416 of 5,630, with validation loss
+0.050 at step 4,352.
+
 **Open before a submission** (as they stood before it; the submission settled 1 to 3).
 
 1. *The word for the pass and its evaluations.* Given on 2026-12-07.
