@@ -521,6 +521,17 @@ the user's request to check the jobs and review the two-card change.
     `checkpoint-4608` (also a validation step) comes at about 04:58 UTC with 64 again. Loss over steps 4,481 to
     4,544: mean 0.050, median 0.032, token accuracy 0.985, median gradient norm 5.5; the last validation is
     still the one at step 4,352 (0.050).
+  - *The end: a stint saves every 16 steps (05:05:52 UTC), and the loop has stopped.* The long stint (restart 18)
+    was preempted at 04:45:17 UTC at step 4,592, 2 h 41 min after its start, so the 48 steps after
+    `checkpoint-4544` were not kept. The next start (restart 19, gr103, 04:49:32 UTC) printed "save every 16",
+    resumed from the edited `checkpoint-4544` and printed no mismatch warning, where the three starts before it
+    each printed it. It wrote `checkpoint-4560` at 05:05:52 UTC, the first checkpoint off the 64-step grid, with
+    `save_steps` 16 by itself: 13 files, 4,577 log entries of which the first 4,561 are `checkpoint-4544`'s.
+    The loop read it at 05:08:30 UTC and ended. So the edit was made three times (4,416 by hand, 4,480 and
+    4,544 by the loop) and is not needed again: a stint now reads 16 from the checkpoint it resumes from and
+    writes 16 into each one it saves. A preemption now costs at most 15 steps, where the last three cost 49, 42
+    and 48. The start's own pruning removed checkpoints 4,224 and 4,288 (it keeps every 256th, the newest three
+    and the one it resumes from); this session deleted nothing.
 - **One stint hung.** 26136064's second start (gr105, 12-10 17:50 UTC) waited 30 minutes in the first collective
   call between the two processes and failed; `cell.env` there has set `NCCL_P2P_DISABLE` and `NCCL_IB_DISABLE`
   on RTX PRO 6000 nodes since. Whether that is the cure is not shown: stints ran 22 hours on gr106 before the
