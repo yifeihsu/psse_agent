@@ -22,7 +22,8 @@ first supervised pass ended at 0.0445 and 0.9885), so this is the adapter I expe
 119.0 card-hours in 53 stints. No evaluation has run. At the read six links were still queued, each to find the
 receipt and exit, with the two evaluations behind the last of them; at 03:00 UTC the account cancelled those links
 and the queued evaluations and submitted the evaluations anew without the dependency (26446502 to 26446506; not
-done by this session). "The pass's end" and "The queue changed at 03:00 UTC" under "Progress" have the numbers.
+done by this session). The old-300 evaluation started at 03:44 UTC. "The pass's end" and the two bullets after
+it under "Progress" have the numbers.
 
 The cell is the first supervised pass's (`research/hpc/minimal_sft_20261115`: the same trainer and the same 24
 trainer options, one for one) with the rows, the suites and the prompt of the second contract: ten tools where the
@@ -326,6 +327,13 @@ links are a new submission (`submit_cell.sh pass base N`, then `eval base`).
   six empty links; the first link of each chain has a shorter limit than the 12 hours `submit_cell.sh` gives. An
   evaluation is resumable case by case, so a link that ends at its limit leaves the rest to the next. This
   cell's `submitted_jobs.txt` does not list the new ids.
+- *The old-300 evaluation's start* (26446502, read 03:50 UTC). It started at 03:43:59 UTC on gr104, an RTX PRO
+  6000 of 97,887 MiB, 43 minutes after it was submitted. Its first lines name what was designed: source
+  `79b29e6`, contract `minimal_env_v2`, prompt limit 32,768, the pass's adapter (`out/pass_base/training/lora`),
+  the old 300 cases read in place, output `out/eval_old300_base`, two processes on the card. Four episodes were
+  written in its first five minutes; the card is 100% busy with 59.6 GB in use; no traceback. Its limit is 3
+  hours and what is not done by then is left to 26446503. The development evaluation (26446504) was still
+  waiting for a card.
 
 ## The same rows on two cards: a second cell, read 2026-12-12
 
@@ -439,6 +447,16 @@ the user's request to check the jobs and review the two-card change.
     64 once its state file is 130 s old. It writes nothing else and ends by itself when a checkpoint off the
     64-step grid holds 16, which is a stint saving every 16 steps. Its rules were checked without the cluster on
     made-up reads and on the script's saved output (19 cases).
+  - *What the loop has done.* The stint reached step 4,480 and wrote `checkpoint-4480` at 03:31:17 UTC with 64.
+    The loop saw it 8 s later, waited for its age, and the script changed it at 03:34:32 UTC, 3 min 15 s after
+    it was written: two bytes at offsets 1,167,288 and 1,167,289 of 1,167,679 (sha256 `ddc560c2f9d475e5`
+    after; `aea300fda5aa6932` as it was, found by turning the two bytes back on a fetched copy). Read afterwards
+    as the first one: 13 files, the file's time kept, the keys of `checkpoint-4416`'s state, 4,497 log entries
+    of which the first 4,433 are that checkpoint's, and the picker's and the trainer's loaders read step 4,480
+    and `save_steps` 16. The stint was still running at step 4,508 at 03:51 UTC, 1 h 53 min after its start;
+    its next checkpoint, 4,544, will hold 64 again. Loss over steps 4,417 to 4,480: mean 0.041, median 0.029,
+    token accuracy on rank 0's half 0.988, median gradient norm 2.6. From 03:52 UTC the loop also keeps the
+    script's whole answer for each change.
 - **One stint hung.** 26136064's second start (gr105, 12-10 17:50 UTC) waited 30 minutes in the first collective
   call between the two processes and failed; `cell.env` there has set `NCCL_P2P_DISABLE` and `NCCL_IB_DISABLE`
   on RTX PRO 6000 nodes since. Whether that is the cure is not shown: stints ran 22 hours on gr106 before the
