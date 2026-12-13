@@ -600,8 +600,9 @@ computer (300 and 2,093 episodes of the control's adapter and 610 distinct unrep
 evaluations, every one reproduced). Where the test passes, what the model has in front of it at the stop separates
 few unrepaired stops from repaired ones (flagged at a level that flags 5% of the repaired finishes: 29 of 139 on
 the training pass, 1 of 12 on the development pass), because the model does not gather the evidence: the breaker
-table of the version it finishes on is in front of it at 0 of 2,657 such stops. With one look, the breaker left is
-alone at the largest score of that table at 72 of the 309 unrepaired training stops and at 8 of the control's 29
+table of the version it finishes on is in front of it at none of such stops (0 of 1,816 on the training pass, 0 of
+216 on the development pass, 0 of the 625 unrepaired ones of the 48 evaluations). With one look, the breaker left
+is alone at the largest score of that table at 72 of the 309 unrepaired training stops and at 8 of the control's 29
 unrepaired solvable development cases. One more fit of the first or second line repairs 4 more of the 29 and shows
 a change in each (32 of the 90 training stops that leave a line), where the same fit shows a change at 7 of 500
 repaired finishes. Two of the 247 show nothing a model can read (`r0_8c4965543d5c`, `r0_220e9e133e72`). No adapter
@@ -6878,7 +6879,7 @@ truth correction once, and not a bound.
   the four cases where every evaluation stops with the test passing are not one group, as I had counted them
   (243): one is plain in the table, one shows after a fit, two do not show.
 - **Why the stop looked unseparable.** The model does not gather the evidence. It finishes without a look at the
-  breakers of the version it ends on (0 of 2,657 stops with the test passing in the three sets) and it does not
+  breakers of the version it ends on (at none of the stops with the test passing in the three sets) and it does not
   fit again once the test passes. With a look and one fit, 12 of the control's 29 unrepaired solvable cases show
   the error (8 and 4), and on the training pass 72 and 36 to 44 of 309.
 - **The gains and losses of the runs so far.** Sections 13 and 14 read the fork run's and the return-only runs'
