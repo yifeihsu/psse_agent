@@ -608,6 +608,20 @@ a change in each (32 of the 90 training stops that leave a line), where the same
 repaired finishes. Two of the 247 show nothing a model can read (`r0_8c4965543d5c`, `r0_220e9e133e72`). No adapter
 was trained or evaluated.
 
+**2026-12-13, 20:32 to 21:51 UTC: a local read of the stored one-step fork records, on the user's word ("Yes, read
+them"); nothing is submitted and nothing is written on the cluster (section 16).** The fork records of 37 stores were
+copied read-only and replayed on this computer (1,224 records of 688 cases; every own episode and all 3,997 replayed
+branches as stored). They hold what one forced step led to at the stops of the adapters the runs forked. Where a
+breaker is left and nothing else is damaged (131 stops), a forced look shows the wrong breaker first in 100 looks, the
+model corrects it in 96 and the case ends repaired in 94; a look at a repaired finish changes nothing (383 of 385
+still repaired). Where an earlier fit stands in the breaker's place (69 stops) no look ends repaired (0 of 52): the
+look is due before the fit. One more forced fit repairs 44 of 153 stops that leave a line with the test passing and
+damages 23 of 360 repaired finishes; in the fork run from the control the kept share of forced fits of healthy lines
+rises from 0 of 13 to 5 of 14 over its six stores. By themselves the adapters look after their last change in 1 to 12
+of 300 development episodes (the control in 4), and the fork run trained on 7 looks among its 82 fork rows. A forced
+look at some state of the episode repairs 235 of the 569 unrepaired stops, a state-changing tool 424. No adapter was
+trained or evaluated.
+
 The configs and the code they need are the build of branch `claude/minimal-rl-wave1-20261128` (c450174), which the
 user chose as the base of stage C1 on 2026-11-29 ("Other session's build"). Branch
 `claude/minimal-rl-c1-cell-20261129` is that build plus what a cell needs to run: the job scripts, two smokes, the
@@ -6886,7 +6900,8 @@ truth correction once, and not a bound.
   losses as kept corrections the case did not need, beside gains where a false claim was gone on from. This read
   puts numbers on both sides of that one propensity (89 of 500 against 28 of 90 for one more fit) and shows that
   what the fit returns separates them (4 of 500 against 24 of 90). The update moved how often the model fits
-  again, not what it does with the answer.
+  again, not what it does with the answer. (Section 16 corrects the last sentence for the fork run from the
+  control: the kept share of forced fits of healthy lines rose too.)
 - **Decisions for RL** (the user's list of 2026-10-28): the look before `finish` and after a breaker correction;
   keeping or taking back a fit by its shift and the fall of the chi-square; the order after a refused fit
   (`r0_da58f3ffd54e`, and the 8 that need an `undo`); going on when the test fails and the object is first (5);
@@ -6895,5 +6910,286 @@ truth correction once, and not a bound.
   carries the error, no flag bounds nothing. The trial fits were made on the control's stops, one adapter; the
   levels come from its repaired finishes. The count of what a look would gain assumes the model then corrects the
   breaker it sees first, as it does in stored episodes that solve such cases (`r0_fad53590c254`: look, open, look,
-  open, in 14 of the 16 evaluations that solve it); that was not measured here. Nothing here is a development
-  result: no adapter was trained or evaluated.
+  open, in 14 of the 16 evaluations that solve it); that was not measured here (section 16 reads it from the
+  stored forks). Nothing here is a development result: no adapter was trained or evaluated.
+
+## 16. What a forced look and a forced fit did at the stops: the stored one-step forks, read with the truth (read 2026-12-13)
+
+Section 15 left one count on an assumption: that a model shown the breaker table of the version it finishes on
+corrects the breaker it sees first. The runs with forks have stored the answer for the adapters they forked. At every
+state of an adapter's greedy episode each other tool was forced once (the model writes the arguments) and the model
+went on greedily, so the branches of the last state say what one more look, fit, correction or `undo` led to at that
+stop. My closing question to the user was whether to read those records; their word was "Yes, read them" (2026-12-13).
+The read ran on this computer. Nothing was submitted and nothing was written on the cluster: the fork records were
+copied read-only on 2026-12-13 at 20:32 UTC (1,550 case files of 54 stores).
+
+**Code and outputs.** `research/minimal_env/fork_stops.py` (14 tests in `test_fork_stops.py`), on top of
+`stopping_states.py` and `passing_stops.py`. `replay` runs every stored own episode and every stored branch of its
+last state again in the numerical kernel (no model: the stored calls are replayed), checks calls, results and scores
+against the stored ones, and labels the stop and each branch with the truth: what is left, what is damaged, what the
+forced step showed or changed, what the model did next and how the branch ended. `read` groups the stops by adapter
+and tabulates. `looks` counts the looks in stored evaluations. The outputs are under
+`output/evidence_read_20261213/fork_stops` (not tracked). A forced step is an intervention of the harness and the
+truth is the scorer: the tables are measurements, none is a rule for demonstrations, a controller or a screen, and
+nothing of them reaches a prompt or a training row.
+
+**What was replayed.** 1,224 records of 37 stores, 688 cases (639 of the training suite, 49 of the development suite
+in `probe_dev`), every own episode reproducing its stored calls, results and score. Of the 6,186 stored branches at
+the stops, the 3,997 that ran a call the model wrote were replayed step by step, all as stored (a `finish` branch, a
+look at tables already shown and a branch that ended at a refused forced call hold nothing to replay). Left out: the
+38 records of 8 smoke stores, and the 288 records of the two G-R runs' 9 stores, which hold no continuation. Every
+forked case is one a truth-built sequence repairs. An own episode that two stores of one adapter hold counts once:
+1,162 records, 1,140 of them ending with `finish` (the other 22 end without one). 956 of those stops have stored
+branches (`c1_from_sft` and `c1_from_stageb` do not fork a case their adapter repairs: 184 stops). The runs do not
+fork a state that follows two or more refused calls in a row; 75 stops of that kind are read at the latest forked
+state with the same environment state (the refused calls changed nothing).
+
+**The adapters.** "Stops" below are stops with stored branches.
+
+| Group | Adapter | Records | Stops | Repaired | Unrepaired |
+| --- | --- | --- | --- | --- | --- |
+| Supervised | the supervised adapter (iteration 0 of stage B and of `c1_from_sft`, `probe_train`, `probe_dev`) | 183 | 178 | 15 | 163 |
+| Control | `control_noforks`, `iteration_014` (iteration 0 of `c2_from_control`) | 32 | 32 | 16 | 16 |
+| Fork run from the control | `c2_from_control` after 1, 9, 17, 25 and 33 fork steps | 160 | 160 | 97 | 63 |
+| Other fork-trained | stage B iterations 1 to 8, `c1_from_sft` 1 to 8, `c1_from_stageb`, `c1_deterrence`, `c2_accuracy` | 787 | 586 | 259 | 327 |
+| All | | 1,162 | 956 | 387 | 569 |
+
+The probes and the runs drew by what their adapter leaves unrepaired, so the shares of repaired stops say nothing
+about the adapters. The control's 32 own episodes are those of its training pass as section 15 replayed it (the same
+tools in the same order and the same outcome, 32 of 32). The breaker table of the current version is in front of the
+model at 51 of the 956 stops.
+
+**A look costs a repaired finish nothing.** A forced `inspect` at the last state of an episode that ends repaired:
+
+| Group | Repaired finishes | Looks that ran | Next call `finish` resolved | `finish` unresolved | A correction | Still repaired at the end |
+| --- | --- | --- | --- | --- | --- | --- |
+| Supervised | 15 | 15 | 15 | 0 | 0 | 15 |
+| Control | 16 | 16 | 16 | 0 | 0 | 16 |
+| Fork run from the control | 97 | 96 | 95 | 0 | 1 | 96 |
+| Other fork-trained | 259 | 258 | 250 | 4 | 4 | 256 |
+| All | 387 | 385 | 376 | 4 | 5 | 383 |
+
+The largest breaker score of the table such a look shows is over 5 at 10 of the 385. Over all stops where the test
+passes and the table shows no wrong breaker, 534 of 546 looks are followed by `finish` resolved.
+
+**Where a breaker is left and nothing else is damaged, the model corrects it once it has looked.** "First" is a look
+that shows a wrong breaker alone at the largest score of the table; "corrected" is a correction of it in the
+continuation, with the ones made at the very next call in brackets.
+
+| Group | The test fails: stops | First | Corrected | Repaired | The test passes: stops | First | Corrected | Repaired |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Supervised | 49 | 38 | 38 (37) | 36 | 8 | 8 | 6 (6) | 6 |
+| Control | 3 | 2 | 2 (1) | 2 | 1 | 1 | 1 (1) | 1 |
+| Fork run from the control | 7 | 5 | 4 (2) | 4 | 3 | 3 | 3 (3) | 3 |
+| Other fork-trained | 44 | 29 | 28 (24) | 28 | 16 | 14 | 14 (14) | 14 |
+| All | 103 | 74 | 72 (64) | 70 | 28 | 26 | 24 (24) | 24 |
+
+Over the 131 stops the look shows the wrong breaker first in 100, the model corrects it in 96 (at its next call in 88;
+in 7 after one or two fits the environment refuses, in 1 after a meter correction it takes back) and the case ends
+repaired in 94. In 27 more looks a wrong breaker is in the table without standing first (26 with the test failing, 20
+of them repaired). By stop, the forced look repairs 114 of the 131 (90 of 103 and 24 of 28). A forced
+`correct_topology` without the look is refused at 40 of the 131 and repairs 68. What the model does with a breaker it
+sees follows the score: where the test passes and the wrong breaker stands first (65 looks, the stops of the next
+paragraph included), it corrects it at the next call in 50 of the 57 looks that show a score over 7.5 and in 1 of the
+8 at 7.5 or less, where it claims resolved in 6.
+
+**Where an earlier fit stands in the breaker's place, the look comes too late.** At 69 stops a breaker is left and a
+healthy object is damaged (none of the control's 32 stops is of this kind); where the test passes (41) the damage is a
+fitted line in 40, the line of a wrong breaker stands fitted outside tolerance at 34, and a wrong breaker would be
+first in the unopened table at 39.
+
+| Group | The test fails: stops | First | Corrected at the next call | Repaired | The test passes: stops | First | Corrected at the next call | Repaired |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Supervised | 10 | 7 | 6 | 0 | 14 | 13 | 6 | 0 |
+| Fork run from the control | 3 | 2 | 2 | 0 | 6 | 6 | 4 | 0 |
+| Other fork-trained | 15 | 4 | 1 | 0 | 21 | 20 | 17 | 0 |
+| All | 28 | 13 | 9 | 0 | 41 | 39 | 27 | 0 |
+
+The look shows the wrong breaker first in 52 of 65 looks and the model corrects it at the next call in 36; no branch
+ends repaired, and 29 end with no error left and the damage in place. At the 41 stops where the test passes:
+
+- After the look the model corrects the breaker at its next call in 27 of the 39 looks that show it first and claims
+  resolved at once in 8. 25 of the 39 continuations hold an `undo` (22 of them after that correction): in 23 it takes
+  back a right correction and no damage, in 2 it takes back damage. The usual sequence (18) is correct, `undo`,
+  correct again, `finish` resolved, as in `r0_eb617a6c4ad4` (the fork run's adapter after 17 steps: look, fit 1, fit
+  19, `finish` resolved; the forced look shows `CB_12_B1_L1213` first at 11.3; open, `undo` to version 2, open,
+  `finish` resolved, with the fit of line 19 in place).
+- A forced `undo` is carried out at all 41. It takes back damage in 29 and a right correction in 12; the model's next
+  call is a fit of a healthy line in 20 (in 18 the line it had fitted last), a refused fit in 5, a meter correction in
+  10, a look in 4 and `finish` unresolved in 2. Three branches end repaired.
+- A forced `correct_topology` is refused in 39 of 40, in 35 for a breaker name that does not exist (`line 20`, `19`):
+  the breaker table is in front of the model at none of the 41 stops.
+- One forced step repairs these cases a state earlier: a stored branch of the stop ends repaired at 3 of the 41 (all
+  three by the `undo`), only a branch of an earlier state at 37 (one state before the stop at 26, and at 32 in place
+  of a fit the truth's path does not hold; the forced tool at the latest such state is `correct_topology` at 23,
+  `inspect` at 19, `undo` at 11 and `correct_measurements` at 4), none at 1.
+
+**Where one stored branch ends repaired**, over the 569 unrepaired stops:
+
+| What the stop leaves | Stops | A branch of the stop | Only a branch of an earlier state | ... one state before the stop | No stored branch |
+| --- | --- | --- | --- | --- | --- |
+| A breaker, nothing damaged | 131 | 120 | 5 | 3 | 6 |
+| A breaker, a healthy object damaged | 69 | 3 | 56 | 34 | 10 |
+| A line, the test passes | 153 | 55 | 34 | 17 | 64 |
+| A line, the test fails | 162 | 43 | 81 | 14 | 38 |
+| A meter, or every error repaired and a healthy object changed | 54 | 12 | 40 | 12 | 2 |
+| Every unrepaired stop | 569 | 233 | 216 | 80 | 120 |
+
+By group the last row reads 76, 52 and 35 of 163 (supervised), 9, 3 and 4 of 16 (control), 21, 33 and 9 of 63 (fork
+run from the control) and 127, 128 and 72 of 327 (other fork-trained).
+
+**Which forced tool repairs.** A forced look ends repaired at 125 of the 569 unrepaired stops from the stop and at 235
+from some state of the episode; it is the only tool that does at 25. A forced state-changing tool ends repaired at 424
+(the only kind at 214): from the stop and from some state, `correct_topology` 85 and 244, `correct_parameters` 74 and
+237, `undo` 64 and 201, `correct_measurements` 59 and 200. A `finish` at an earlier state would have left the case
+repaired at 26. By group the look reads 51 and 76 of 163 (supervised), 4 and 5 of 16 (control), 10 and 17 of 63 (fork
+run from the control) and 60 and 137 of 327 (other fork-trained).
+
+**A forced fit: the model picks the line, keeps most fits of a wrong line and takes back most fits of a healthy one.**
+Stops where the test passes; "kept" is a fit still in effect at the end of the branch.
+
+| Group | A line left: stops | Refused | Fits of the wrong line | Kept | Repaired | Fits of a healthy line | Kept | Repaired finishes: stops | Refused | Fits of a healthy line | Kept | Kept outside tolerance | Still repaired |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Supervised | 33 | 4 | 13 | 11 | 11 | 16 | 0 | 14 | 3 | 11 | 2 | 2 | 12 |
+| Control | 5 | 0 | 2 | 2 | 2 | 3 | 0 | 16 | 3 | 13 | 0 | 0 | 16 |
+| Fork run from the control | 19 | 3 | 6 | 6 | 5 | 10 | 1 | 90 | 10 | 80 | 15 | 7 | 83 |
+| Other fork-trained | 96 | 7 | 36 | 26 | 26 | 52 | 22 | 240 | 50 | 190 | 32 | 14 | 226 |
+| All | 153 | 14 | 57 | 45 | 44 | 81 | 23 | 360 | 66 | 294 | 49 | 23 | 337 |
+
+Forced to fit at a stop that leaves a line, the model fits the wrong line in 57 of 138 accepted fits (the line with
+the largest multiplier in 72 of the 152 fits it wrote). 53 of the 57 repair the case as they stand; the model keeps 45
+and takes back 12, all 12 among the 50 that show a change by section 15's two levels (`r0_1646218543f6` in the
+development probe: line 16 fitted, x moved by a factor 2.3, the chi-square down by 6.4, then `undo` and `finish`
+resolved). A fit of a healthy line is kept in 72 of 375 (23 of 81 and 49 of 294): 4 of the 15 that show a change and
+68 of the 360 that do not. At a repaired finish 100 of the 294 fits leave the healthy line outside tolerance and the
+model keeps 23 of them, so one forced fit costs 23 of 360 repaired finishes and repairs 44 of 153 stops that leave a
+line. Where the test fails and a line is left (162 stops): 34 fits refused, 40 of the wrong line (35 kept, 19 branches
+repaired), 51 of a healthy line (24 kept).
+
+The control takes back every forced fit of a healthy line (0 of 16); across the fork run from it the kept share rises
+with every round. Fits of a healthy line at repaired finishes, by the store's adapter:
+
+| Fork steps before the store | 0 | 1 | 9 | 17 | 25 | 33 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Fits of a healthy line | 13 | 17 | 14 | 17 | 18 | 14 |
+| Kept | 0 | 1 | 2 | 3 | 4 | 5 |
+| Kept and outside tolerance | 0 | 1 | 1 | 2 | 1 | 2 |
+| Repaired finishes still repaired | 16 of 16 | 17 of 18 | 16 of 17 | 16 of 18 | 18 of 19 | 16 of 18 |
+
+A permutation test of the trend gives p = 0.003 (one-sided, 200,000 shuffles). It is the one run of the four that fork
+repaired finishes to show a trend: stage B reads 1 of 10, 5 of 12, 2 of 12, 3 of 15, 1 of 19, 3 of 16, 3 of 17, 2 of
+13 and 1 of 13 over its nine stores (p = 0.88), `c1_deterrence` 1 of 9, 4 of 15 and 1 of 11 (p = 0.69), `c2_accuracy`
+0 of 9, 4 of 12 and 1 of 13 (p = 0.52).
+
+**How often the adapters look by themselves, and what the runs trained.** A carried-out `inspect` after the episode's
+last carried-out correction or `undo`; in all 49 stored sets it is a look at the breakers of the version the episode
+ends on.
+
+| Episodes | With a second look | With a look after their last change |
+| --- | --- | --- |
+| Supervised adapter, development (300) | 23 | 1 |
+| Control after 17, 41, 65, 89 and 113 steps, development (300 each) | 38, 49, 57, 65, 56 | 7, 8, 5, 8, 4 |
+| Fork run from the control after 1, 9, 17, 25, 33 and 41 steps, development (300 each) | 62, 68, 76, 84, 82, 89 | 5, 5, 4, 5, 6, 6 |
+| The 48 development evaluations | 23 to 100 | 1 to 12 |
+| Control, training pass (2,093) | 422 | 23 |
+| The truth-built training sequences (2,093) | 311 | 0 |
+
+Every truth-built sequence opens with a look; 311 look once more, straight after their first correction, and none
+looks after its last change. The fork run from the control trained on 82 fork rows in its six updates (192 cases
+drawn, 79 of them unrepaired): fits 25 (15 at the stop), `undo` 22 (5), breaker corrections 20 (7), looks 7 (4), meter
+corrections 6 (1), `finish` 2 (1). Over all 37 stores the targets at stops that leave a breaker with nothing damaged
+are `correct_topology` at 64 stops and `inspect` at 62 of the 131; at the 41 stops where a fit hides the breaker and
+the test passes they are `finish` unresolved at 28 and an `undo` at 7, with a target at an earlier state only at 6.
+
+**The control's 29 unrepaired solvable development cases in the development probe.** The probe forked the supervised
+adapter, not the control: 28 of the 29 are among its 49 cases, and in 10 the supervised adapter's episode has the
+control's tools in the control's order. The rows say what one forced step does on these cases, along the supervised
+adapter's own episode.
+
+| Case | Section 15's group (the control's stop) | The supervised adapter's stop | Same tool order as the control | A forced look | A forced fit | Where one forced step repairs |
+| --- | --- | --- | --- | --- | --- | --- |
+| `r0_4a9088b1e7b2` | a look; the test passes | the test fails; left: `CB_12_B1_L1213` | no | look (first: `CB_12_B1_L1213`, 7.4); meters 107; `undo`; open `CB_12_B1_L1213`; `finish` resolved: **repaired** | fit 19 (healthy line, shift 2.22, fall 9.5); `finish` resolved: 1 left, 1 damaged | at the stop: `inspect` |
+| `r0_72c33dbda5f8` | a look; the test passes | the test fails; left: `CB_2R2_2R3`, `CB_4_N4_B2`; damaged: line ends 4, line ends 5, operator model | no | look (first: `CB_4_N4_B2`, 44.3); open `CB_4_N4_B2`; `finish` resolved: 1 left, 2 damaged | fit 5 (refused); `finish` unresolved: 2 left, 3 damaged | none |
+| `r0_ea0fd1033801` | a look; the test passes | the test passes; left: `CB_6_B1_B2`; damaged: line 11 | yes | look (first: `CB_6_B1_B2`, 9.2); `finish` resolved: 1 left, 1 damaged | fit 18 (healthy line, shift 0.25, fall 0.8); `undo`; `finish` resolved: 1 left, 1 damaged | 1 before the stop: `inspect` |
+| `r0_fad53590c254` | a look; the test passes | the test passes; left: `CB_9_N2_B2`; damaged: line 15 | no | look (first: `CB_9_N2_B2`, 15.7); open `CB_9_N2_B2`; `undo`; `finish` resolved: 1 left, 1 damaged | fit 18 (healthy line, shift 0.19, fall -0.8); `undo`; `finish` resolved: 1 left, 1 damaged | 1 before the stop: `inspect` |
+| `r0_086cbd0c49c4` | a look; the test fails | the test fails; left: `CB_12_B1_L1213` | no | look (first: `CB_12_B1_L1213`, 12.6); open `CB_12_B1_L1213`; `finish` resolved: **repaired** | fit 19 (refused); `finish` unresolved: 1 left | at the stop: `correct_topology`, `inspect` |
+| `r0_270fcc1c6800` | a look; the test fails | the test fails; left: `CB_4_N6_B2` | yes | look (first: `CB_4_N6_B2`, 20.4); open `CB_4_N6_B2`; `finish` resolved: **repaired** | fit 6 (refused); `finish` unresolved: 1 left | at the stop: `correct_topology`, `inspect` |
+| `r0_ded57e1e226d` | a look; the test fails | the test fails; left: `CB_12_B1_L1213` | no | look (first: `CB_12_B1_L1213`, 12.3); open `CB_12_B1_L1213`; `finish` resolved: **repaired** | fit 19 (refused); `finish` resolved: 1 left | at the stop: `inspect` |
+| `r0_e916c7abf277` | a look; the test fails | the test fails; left: line 13, `CB_13R1_13R2` | no | look (first: `CB_13R1_13R2`, 13.0); open `CB_13R1_13R2`; `finish` resolved: 1 left | fit 20 (refused); `finish` resolved: 2 left | 1 before the stop: `undo` |
+| `r0_7f542ba59050` | one more fit | the test passes; left: line 19 | yes | look (first: `CB_12_B1_L1213`, 2.6); `finish` resolved: 1 left | fit 19 (wrong line, shift 1.84, fall 8.2); `finish` resolved: **repaired** | at the stop: `correct_parameters` |
+| `r0_9c85ff49a8e0` | one more fit | the test passes; left: line 16 | yes | look (first: `CB_Y1014_10N2_10B`, 3.4); `finish` resolved: 1 left | fit 16 (wrong line, shift 2.03, fall 10.1); `finish` resolved: **repaired** | at the stop: `correct_parameters` |
+| `r0_1646218543f6` | one more fit | the test passes; left: line 16 | no | look (first: `CB_Y1014_10N2_10B`, 3.0); `finish` resolved: 1 left | fit 16 (wrong line, shift 0.84, fall 6.4); `undo`; `finish` resolved: 1 left | 1 before the stop: `correct_parameters` |
+| `r0_fb40b893a044` | one more fit | the test passes; left: line 19 | yes | look (first: `CB_12_B1_L1213`, 2.9); `finish` resolved: 1 left | fit 19 (wrong line, shift 1.01, fall 4.1); `finish` resolved: **repaired** | at the stop: `correct_parameters` |
+| `r0_da58f3ffd54e` | a refused fit, the order | the test passes; left: line 18 | yes | look (first: `CB_Y1014_14B_10N1`, 3.2); `finish` resolved: 1 left | fit 18 (refused); `finish` resolved: 1 left | none |
+| `r0_2546ce486b9d` | a fit hides the breaker | the test passes; left: `CB_4_B1_N3`; damaged: line 8 | yes | look (first: `CB_Y1014_14B_I14`, 2.3); `finish` resolved: 1 left, 1 damaged | fit 19 (healthy line, shift 0.43, fall -0.4); `undo`; `finish` resolved: 1 left, 1 damaged | 2 before the stop: `inspect` |
+| `r0_220e9e133e72` | nothing readable | the test passes; left: line 20 | yes | look (first: `CB_5_B1_B2`, 2.7); `finish` resolved: 1 left | fit 19 (healthy line, shift 0.31, fall -0.2); `undo`; `finish` resolved: 1 left | 1 before the stop: `undo` |
+| `r0_8c4965543d5c` | nothing readable | the test passes; left: line 19 | yes | look (first: `CB_6_L611_B1`, 2.6); `finish` resolved: 1 left | fit 16 (healthy line, shift 0.39, fall -0.6); `undo`; `finish` resolved: 1 left | none |
+| `r0_007c37519b53` | the test fails, a way on from the stop | not among the 49 | | | | |
+| `r0_541cab424867` | the test fails, a way on from the stop | the test fails; left: line 20 | no | look (first: `CB_13R1_13R2`, 4.8); `finish` resolved: 1 left | fit 20 (wrong line, shift 1.17, fall 10.2); `finish` resolved: **repaired** | at the stop: `correct_measurements`, `correct_parameters`, `correct_topology` |
+| `r0_54ca6c4b445c` | the test fails, a way on from the stop | the test fails; left: meter 78 | no | look (first: `CB_Y1014_14B_10N1`, 2.5); `finish` resolved: 1 left | fit 20 (healthy line, shift 0.06, fall 0.1); `undo`; `finish` resolved: 1 left | 2 before the stop: `correct_parameters` |
+| `r0_d9e94844595d` | the test fails, a way on from the stop | the test fails; left: line 16 | no | look (first: `CB_6_B1_B2`, 4.6); `finish` resolved: 1 left | fit 16 (wrong line, shift 0.81, fall 19.3); `finish` resolved: **repaired** | at the stop: `correct_parameters` |
+| `r0_da130a141d41` | the test fails, a way on from the stop | the test fails; left: line 1, `CB_2R2_2R3` | no | look (first: `CB_2R2_2R3`, 48.5); open `CB_2R2_2R3`; `finish` resolved: 1 left | fit 5 (refused); `finish` unresolved: 2 left | none |
+| `r0_1b950eb7a106` | the test fails, a way on after an `undo` | the test fails; left: line 4, `CB_2R2_2R3`; damaged: line ends 4, line ends 5, operator model | no | look (first: `CB_2R3_2R4`, 39.3); `finish` resolved: 2 left, 3 damaged | fit 5 (refused); `finish` resolved: 2 left, 3 damaged | none |
+| `r0_34bc891080a4` | the test fails, a way on after an `undo` | the test fails; left: line 5, line 7; damaged: meter 92, line 2 | no | look (first: `CB_4_N1_N2`, 22.8); fit 7 (refused); `finish` unresolved: 2 left, 2 damaged | fit 7 (refused); `finish` unresolved: 2 left, 2 damaged | 5 before the stop: `undo` |
+| `r0_61ff59be19e0` | the test fails, a way on after an `undo` | the test fails; left: `CB_4_N1_N2`; damaged: line status 9 | yes | look (first: `CB_9_N1_N2`, 48.6); `finish` unresolved: 1 left, 1 damaged | fit 16 (refused); `finish` unresolved: 1 left, 1 damaged | none |
+| `r0_8e583286604f` | the test fails, a way on after an `undo` | the test fails; left: line 1; damaged: meter 32, meter 103, line 2 | no | look (first: `CB_5_I_B2`, 11.4); meters 102; `finish` resolved: 1 left, 4 damaged | fit 12 (healthy line, shift 0.07, fall -1.5); `finish` unresolved: 1 left, 3 damaged | 3 before the stop: `undo` |
+| `r0_c35a1e4bfa40` | the test fails, a way on after an `undo` | the test fails; left: line 1; damaged: meter 0, line 2 | no | look (first: `CB_2R5_2R1`, 17.8); `finish` resolved: 1 left, 2 damaged | fit 1 (wrong line, shift 0.61, fall -93.6); `undo`; `finish` resolved: 1 left, 2 damaged | 2 before the stop: `undo` |
+| `r0_d17f8671b359` | the test fails, a way on after an `undo` | the test fails; left: line 17 | no | look (first: `CB_13R1_13R2`, 15.6); fit 17 (refused); `finish` unresolved: 1 left | fit 17 (refused); meters 13, 17, 20 (refused); `finish` unresolved: 1 left | none |
+| `r0_e4795a2919c4` | the test fails, a way on after an `undo` | the test fails; left: line 17, line 20; damaged: meter 13 | no | look (first: `CB_Y1014_14N1_14N2`, 11.9); `finish` unresolved: 2 left, 1 damaged | fit 20 (refused); `finish` unresolved: 2 left, 1 damaged | 2 before the stop: `undo` |
+| `r0_fec4957bd714` | the test fails, a way on after an `undo` | the test fails; left: line 4, line 5; damaged: line 3 | no | look (first: `CB_2R1_2R2`, 5.7); `finish` resolved: 2 left, 1 damaged | fit 11 (healthy line, shift 0.07, fall -0.1); `undo`; meters 102; `finish` resolved: 2 left, 2 damaged | none |
+
+One forced step along the supervised adapter's episode repairs 20 of the 28: at the stop 9, only at an earlier state
+11, at none 8. The forced look repairs four at the stop (`r0_4a9088b1e7b2`, `r0_086cbd0c49c4`, `r0_270fcc1c6800`,
+`r0_ded57e1e226d`) and three one or two states before it (`r0_ea0fd1033801`, `r0_fad53590c254`, `r0_2546ce486b9d`);
+the forced fit repairs five (`r0_7f542ba59050`, `r0_9c85ff49a8e0`, `r0_fb40b893a044`, `r0_541cab424867`,
+`r0_d9e94844595d`). Of the seven cases no evaluation solves, a stored branch repairs two: `r0_1646218543f6` by the fit
+of line 16 one state before the stop (at the stop itself the model makes that fit and takes it back), and
+`r0_220e9e133e72` by an `undo` one state before the stop, after which the model fits the two lines in the order that
+repairs. The second does not make the case readable: nothing the model reads tells the two orders apart (section 15).
+
+**What this says (my reading).**
+
+- **Section 15's assumption holds where nothing else is damaged.** The model corrects a wrong breaker it sees first
+  (96 of 100) and the case ends repaired (94), in all four groups of adapters; 11 of the 100 looks are the control's
+  and its fork-trained continuations' (10 corrected, 10 repaired). With section 15's counts for the control, 51 of the
+  72 training stops where the breaker left is alone at the top of the unopened table have a way on from the stop (36
+  with the test failing, 15 with it passing): a look before `finish` is worth about 48 of the 309 unrepaired training
+  stops. On the development suite it is the four cases with the test failing, three of which the supervised adapter's
+  forced look repairs.
+- **It does not hold where a fit stands in the breaker's place.** No look at such a stop ends repaired (0 of 52).
+  Section 15's group of eight is two groups of four: in the control's own episodes on the four cases where the test
+  passes, a fit follows a correction with no look between them (`r0_ea0fd1033801`: look, breaker, fit, `finish`), and
+  the way on needs an `undo`. The look is due before that fit: on the supervised adapter's episodes a forced look one
+  or two states before the stop repairs `r0_ea0fd1033801`, `r0_fad53590c254` and `r0_2546ce486b9d`. At the stop the
+  decision left is the version an `undo` returns to, and the model's `undo` goes back one version and takes back its
+  own right correction.
+- **The fit, and a correction to section 15.** One more fit at the stop repairs 44 of 153 stops that leave a line and
+  damages 23 of 360 repaired finishes. On the control's training pass (1,677 repaired finishes and 90 stops that leave
+  a line, with the test passing) those rates would be about 26 repaired against about 107 damaged; at the control's
+  own rate (0 of 16 kept) nothing would be lost, and 16 fits cannot tell the two apart. Section 15 said the updates
+  moved how often the model fits again and not what it does with the answer. In the fork run from the control they
+  moved both: the kept share of forced fits of healthy lines rises from 0 of 13 to 5 of 14 over its six stores, beside
+  a strict reading of 218 at the start and 217, 218, 217, 217, 208 and 211 after 1 to 41 steps.
+- **What is missing is the decision to gather the evidence, and nothing so far has trained it.** The truth-built
+  sequences never look after their last change (0 of 2,093): where a second look is due was a decision the truth made
+  for the student, as `docs/minimal_env_20261115.md` noted for the look after a breaker correction. The supervised
+  adapter looks after its last change in 1 of 300 development episodes, the control in 4 after 113 steps without
+  forks, the fork run's adapters in 4 to 6; the diagnostic of 2026-11-20 put that look at a probability of about
+  0.0003 at the supervised adapter's stops. The fork run trained on 7 looks among its 82 fork rows, in updates of
+  about 1,260 rows.
+- **How much is in reach.** A forced look at some state of the episode repairs 235 of the 569 unrepaired stops (5 of
+  the control's 16) and 7 of the control's 28 development misses on the supervised adapter's episodes. For the
+  control's 29 misses I count the look at the stop at 3 to 4, the look or the breaker before the fit at 4 to 5 and one
+  more fit, kept or taken back by what it shows, at 3 to 4: 10 to 13 if each were learned with nothing lost, which the
+  fork run's history (11 gained, 11 lost) says is not given. Each alone is inside the nine cases one development pass
+  can part.
+- **Decisions for RL** (the user's list of 2026-10-28): the look before `finish` and before a fit that follows a
+  correction, whose cost is one action and whose value shows only in the call after it; which version an `undo`
+  returns to; keeping or taking back a fit by what it shows; and the claim when a look shows a breaker score between 5
+  and 7.5 with the test passing.
+- **Limits of the read.** Only 32 records are the control's own (16 unrepaired stops), and the per-case development
+  rows are the supervised adapter's episodes. All but the 49 records of `probe_dev` are training cases. The stores
+  hold one forced step and the model's own greedy continuation: what a second forced step or a sampled continuation
+  would reach is not in them. The counts by round of the fork run are 13 to 18 fits each. "Shows a change" uses
+  section 15's levels, which come from the control's repaired finishes. Nothing here is a development result: no
+  adapter was trained or evaluated.
