@@ -1458,6 +1458,28 @@ same edit on any newer checkpoint a running stint still writes with 64 (the cell
    worse than 215) is the phase's, with the fork RL. The 336 development cases of the old classes inside the new
    suite (295 solvable) are the comparison without the difference in what a case holds.
 
-**Not built.** The fork RL arm of F3: `research/minimal_env/rl_train.py` builds its environment in the first
-contract and has no option for the second; its cell, the supervised adapter's pass over the train suite, and
-decisions 9 and 10 remain. The rule expert's translation (section 9.3).
+**The fork RL arm of F3: the trainer takes the contract (2026-12-18, commit `d0882af`); its cell is not built.**
+`research/minimal_env/rl_train.py` made every environment in the first contract. A config now names the contract
+(`contract`, default the first, so the earlier runs read as they did) and, optionally, the folder the numerical
+tools keep their derived network files in (`derived_case_dir`). Rollouts, forks, truth-built replays and
+evaluations are made in that environment; a run's records name the contract only when it is not the first, as
+`research/minimal_env/evaluate.py` does; and a stored evaluation made in another contract is refused as a run's
+baseline and as the pass a focused run draws by. Nothing else in the driver depended on the contract: the prompt,
+the tool list and the rendered targets come from the observation, the reward from `psse_env/minimal/scoring.py`,
+and the forks have read the contract since F1 (`psse_env/minimal/forks.py`). Four tests; the module's 38 pass on
+an export of the staged tree.
+
+What the arm would start from was read on 2026-12-18 (the supervised cell's README has the table): the second
+supervised cell's `checkpoint-4864` solves 330 of the 714 solvable development cases and 117 of the 247 solvable
+old cases, so the gate of item 4 above (not worse than 215 on the old cases) stands 98 cases away and is RL's to
+close. Two costs were also read there and change the cell's design: that adapter's greedy pass over the 767
+development cases wrote its episodes over 14.7 hours, so a run cannot read all of them every few iterations, and
+the pass over the 2,843 training cases a truth-built sequence repairs, which the earlier cells draw by, would
+take about four times that at the same rate (my arithmetic; the number of processes behind the 14.7 hours was
+not read).
+
+**Not built.** The arm's cell (`research/hpc/`): the draw, the reading set, the configs and the scripts.
+Decisions 9 and 10. The rule expert's translation (section 9.3). Open with the user since 2026-12-18: other
+sessions run small matched probes from the same adapter (two on-policy rounds on 64 fixed training cases, read
+on 128 development cases: alone, with supervised rows from forced looks, and with matched pairs of decisions
+after a look), and whether this arm is built at full scale or as one more arm matched to those is theirs to say.

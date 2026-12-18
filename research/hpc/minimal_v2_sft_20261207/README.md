@@ -55,6 +55,38 @@ that cell's evaluations (read 21:25 UTC, not a result): `checkpoint-4864` solves
 the 97 solvable old cases both have run, 20 and 3 of 36 development cases. "The pass's end" under "The same rows
 on two cards" has the numbers. Nothing on the cluster was changed for this read.
 
+**Status, 2026-12-18 (read at 06:06 UTC): the second cell's evaluations have ended; `checkpoint-4864` solves 330
+of the 714 solvable development cases and 117 of the 247 solvable old cases.** Read in that cell's folder, which
+is not this cell's; nothing on the cluster was changed.
+
+| Adapter of the second cell | Suite | Solved, of the cases the true diagnosis repairs | Declared resolved without a repair | At the 16-action limit | Mean actions |
+|---|---|---|---|---|---|
+| `checkpoint-4864` | development, 767 cases | **330 of 714** (329 with the declaration) | 248 | 45 | 7.66 |
+| `checkpoint-4864` | old 300 | **117 of 247** (103 of the 184 the rule expert solves, 14 of the other 63) | 91 | 24 | 7.29 |
+| final adapter, step 5,630 | old 300 | 43 of 247 (38 and 5; 40 with the declaration) | 117 | 81 | 11.31 |
+| final adapter, step 5,630 | development, stopped by request at 673 episodes | 100 on those 673 cases, where `checkpoint-4864` solves 283 | 347, against 221 | 103, against 41 | not read |
+
+No case the true diagnosis does not repair was solved (0 of 53 in either suite). On the development cases
+`checkpoint-4864` repairs 879 of the 1,415 true errors and damages 552 healthy objects, in 331 episodes. What
+follows for the phase:
+
+- *The supervised adapter of the second contract is `checkpoint-4864` of the second cell.* This cell's pass reads
+  19 of 714 and the second cell's last step 100 of the 673 development cases it ran.
+- *The gate on the old cases is far from met by the supervised adapter.* The gate is "not worse than 215 of 247"
+  (workplan, section 9.4, item 4); the first contract's supervised adapter read 198 of the same 247 cases in its
+  own contract, and this one reads 117. The cases are the same; the prompt, the ten tools and the rows are not
+  (1,257 training cases of the 14 old classes here, 2,398 there). The gate is the phase's with RL: RL would have
+  to bring 98 cases.
+- *The RL trainer takes the contract* (`research/minimal_env/rl_train.py`, `contract`, commit `d0882af`): a run
+  of the fork RL names `minimal_env_v2` in its config. The arm's cell is not built.
+- *Other sessions have run probes from a copy of `checkpoint-4864` since 2026-12-14*, in folders of their own:
+  `/scratch/yx3882/v2_probe_20261214` (jobs `v20-*`), `/scratch/yx3882/v2_g2_20261216` (jobs `v2g2-*`) and a
+  recovery harness in `/scratch/yx3882/rl_recovery_20261217` (jobs `rc17-*`). By their scripts' own headers:
+  two on-policy rounds on 64 fixed training cases (G0), the same with supervised rows from forced looks at the
+  phasors or the spectra (G1), and that with matched pairs of decisions after a look (G2), each read on 128
+  development cases. They are not this cell's, nothing here reads their output, and no job of this cell is
+  in the queue.
+
 The cell is the first supervised pass's (`research/hpc/minimal_sft_20261115`: the same trainer and the same 24
 trainer options, one for one) with the rows, the suites and the prompt of the second contract: ten tools where the
 first has six, the views `phasors` and `spectra`, and the 32 classes of
