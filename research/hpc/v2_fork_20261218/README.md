@@ -190,8 +190,11 @@ Checked (2026-12-19):
   deployment, `submit.sh preflight`, check, share, smoke, `submit.sh launch`, both fork stages as four parallel
   array tasks with a second link that finds nothing left, both updates, the evaluation, the comparison. The
   scheduler lines it recorded are the ones in section 6.
+- `deploy_from_windows.sh` at commit `14bedb6` against a stand-in for `wsl` that records its calls and contacts
+  nothing: the pack it would send holds the commit's six files byte for byte, without carriage returns, and the
+  remote script goes as committed.
 - `bash -n` on the four scripts.
 
 Not checked: anything with the real model (the toy model stands in for it everywhere), the real `sbatch`, the
-probe's `env.sh` on a node as this arm sources it, the upload half of `deploy_from_windows.sh`, and the cost of a
-branch. The preflight is what checks them.
+probe's `env.sh` on a node as this arm sources it, the upload itself, and the cost of a branch. The preflight is
+what checks them.
