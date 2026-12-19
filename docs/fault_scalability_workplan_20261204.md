@@ -1478,8 +1478,23 @@ the pass over the 2,843 training cases a truth-built sequence repairs, which the
 take about four times that at the same rate (my arithmetic; the number of processes behind the 14.7 hours was
 not read).
 
-**Not built.** The arm's cell (`research/hpc/`): the draw, the reading set, the configs and the scripts.
-Decisions 9 and 10. The rule expert's translation (section 9.3). Open with the user since 2026-12-18: other
-sessions run small matched probes from the same adapter (two on-policy rounds on 64 fixed training cases, read
-on 128 development cases: alone, with supervised rows from forced looks, and with matched pairs of decisions
-after a look), and whether this arm is built at full scale or as one more arm matched to those is theirs to say.
+**The fork RL arm, matched to the probes: built locally (2026-12-19), not deployed.** Other sessions run small
+matched probes from a frozen copy of that adapter (cell `v2_probe_20261214`: two on-policy rounds on 64 fixed
+training cases, one optimizer step and then eight, read on 128 development cases; G0 alone, G1 with supervised
+rows from forced looks, G2 with matched pairs of decisions after a look). Asked on 2026-12-18 whether the fork
+arm is built at full scale or as one more arm matched to those, the user chose the matched arm. It is
+`research/hpc/v2_fork_20261218` (arm GF; its README has the design, the checks and the cost): G0 with the
+one-step forks of the first contract's fork arm switched on, G0's first-round samples copied and its first
+update's sampled batch required row for row, the fork records kept scalar-only as G0's sampler keeps its
+episodes, and every finished branch kept so that a preempted case goes on where it was. Checked locally by its
+tests (a dry run of both rounds on the real 64 + 128 cases with a toy model, against the probe's runtime commit
+`79b29e6`) and by the whole job chain against a stand-in of the cluster folders. Nothing of it is on the cluster.
+
+What the probes read so far (2026-12-19, of the 118 of the 128 panel cases a truth-built sequence repairs): the
+starting adapter 55, G0 52, G1 58; G1 against G0 gained 15 and lost 9 (exact p 0.31), so one pass does not part
+arms closer than about ten cases. What GF would cost, from the starting adapter's stored episodes: 60% of the
+cases forked, about 1.8 process-hours a forked case, about 35 process-hours of forks a round and about 95 in all
+against about 30 for G0 (my arithmetic; a one-hour smoke on one card measures a branch's real cost first).
+
+**Not built.** The full-scale cell of the fork RL (the draw over the training suite, the reading set, the
+configs). Decisions 9 and 10. The rule expert's translation (section 9.3).

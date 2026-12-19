@@ -78,14 +78,18 @@ follows for the phase:
   (1,257 training cases of the 14 old classes here, 2,398 there). The gate is the phase's with RL: RL would have
   to bring 98 cases.
 - *The RL trainer takes the contract* (`research/minimal_env/rl_train.py`, `contract`, commit `d0882af`): a run
-  of the fork RL names `minimal_env_v2` in its config. The arm's cell is not built.
+  of the fork RL names `minimal_env_v2` in its config. The arm is built as one more arm matched to the probes
+  of the next item (`research/hpc/v2_fork_20261218`, 2026-12-19, the user's choice over a full-scale cell): local,
+  checked with a toy model, not deployed.
 - *Other sessions have run probes from a copy of `checkpoint-4864` since 2026-12-14*, in folders of their own:
   `/scratch/yx3882/v2_probe_20261214` (jobs `v20-*`), `/scratch/yx3882/v2_g2_20261216` (jobs `v2g2-*`) and a
   recovery harness in `/scratch/yx3882/rl_recovery_20261217` (jobs `rc17-*`). By their scripts' own headers:
   two on-policy rounds on 64 fixed training cases (G0), the same with supervised rows from forced looks at the
   phasors or the spectra (G1), and that with matched pairs of decisions after a look (G2), each read on 128
   development cases. They are not this cell's, nothing here reads their output, and no job of this cell is
-  in the queue.
+  in the queue. Read on 2026-12-19, of the 118 of those 128 cases a truth-built sequence repairs: the copy of
+  `checkpoint-4864` solves 55, G0 52 and G1 58 after nine optimizer steps (G1 against G0: gained 15, lost 9,
+  exact p 0.31); G2's evaluation was running.
 
 The cell is the first supervised pass's (`research/hpc/minimal_sft_20261115`: the same trainer and the same 24
 trainer options, one for one) with the rows, the suites and the prompt of the second contract: ten tools where the
