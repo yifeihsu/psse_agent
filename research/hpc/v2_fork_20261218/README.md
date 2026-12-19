@@ -1,7 +1,9 @@
 # GF: the fork arm matched to the V2 probes
 
-**State (2026-12-19): built and checked locally. Not deployed. Nothing of it is on the cluster, and no job of it
-has been submitted.** Every cluster step below needs the user's word.
+**State (2026-12-19): built and checked locally. Not deployed, and set aside. Nothing of it is on the cluster,
+and no job of it has been submitted.** After G2's result I do not expect the arm to raise accuracy by an amount
+one pass over the panel can show (section 7, "Why the arm is set aside"), and the user's word was "If the
+prospects are limited, we can skip it". Every cluster step below needs the user's word.
 
 ## 1. What the arm is
 
@@ -128,7 +130,7 @@ cancels them). They are submitted again by removing `jobs/<name>.id` of the fail
 it and running the same `submit.sh` line; every stage resumes from the files it wrote. That is also what a fork
 stage unfinished after its three links needs, and an update that runs out of its 11 h 45 min.
 
-## 7. The probes' results so far (read 2026-12-19 17:02 UTC, read only)
+## 7. The probes' results (read 2026-12-19 21:29 UTC, read only)
 
 Of the 128 development cases a truth-built sequence repairs 118. No arm solves any of the other 10.
 
@@ -137,11 +139,46 @@ Of the 128 development cases a truth-built sequence repairs 118. No arm solves a
 | SFT (the starting adapter) | 55 | 39 | 7.88 |
 | G0, after 9 steps | 52 | 33 | 7.38 |
 | G1, after 9 steps | 58 | 29 | 7.19 |
-| G2 | evaluation running (24 of 128 episodes) | | |
+| G2, after 9 steps | 65 | 37 | 7.98 |
 
-Pairs: G0 against SFT gained 9 and lost 12; G1 against SFT gained 12 and lost 9; G1 against G0 gained 15 and lost
-9 (exact two-sided p 0.31). **One pass over 128 cases does not tell arms apart that differ by fewer than about
-ten cases.** GF will be read by the same measures on the same files; a gain of that size is what it would take.
+G2's row is my reading of its 128 stored episodes; its cell's own comparison job had not run yet.
+
+Pairs (gained, lost, exact two-sided p, not corrected for the six comparisons): G0 against SFT 9 and 12 (0.66);
+G1 against SFT 12 and 9 (0.66); G1 against G0 15 and 9 (0.31); G2 against SFT 16 and 6 (0.052); G2 against G0 19
+and 6 (0.015); G2 against G1 14 and 7 (0.19). **One pass over 128 cases does not tell arms apart that differ by
+fewer than about ten cases.** G2 is the first arm that parts from G0.
+
+By fault family, of the 118 solvable:
+
+| Cases with | Solvable | SFT | G0 | G1 | G2 | Solved by none of the four |
+| --- | --- | --- | --- | --- | --- | --- |
+| the first contract's errors only | 53 | 25 | 22 | 26 | 27 | 18 |
+| a high-impedance fault | 24 | 16 | 17 | 19 | 21 | 2 |
+| an unbalance | 15 | 12 | 12 | 11 | 12 | 1 |
+| a harmonic source | 14 | 2 | 1 | 2 | 2 | 9 |
+| two of the new families | 12 | 0 | 0 | 0 | 3 | 9 |
+| all | 118 | 55 | 52 | 58 | 65 | 39 |
+
+### Why the arm is set aside
+
+GF would have to reach about 75 of the 118 to part from G2 in one pass. I do not expect that, for four reasons.
+
+- **Its rows are of G2's kind, from fewer cases.** A fork row and a G2 row both say "at this state, this call
+  did better than that one". G1 and G2 take theirs from the probe's 256 extra cases; GF would take its own from
+  about 19 forked cases a round.
+- **A forced look seldom helps this policy.** In the probe's 256 cases, forcing a look at the phasors after the
+  breaker look repaired 11 cases the free episode did not and lost 46 it did; by return, a forced look at the
+  spectra gained at 21 and lost at 101. A fork learns only from the branches that gain, so its two look branches
+  would give few rows. G1 trained on those gains (and on the losses as decisions to keep) and moved 55 to 58.
+- **A one-step fork teaches what the policy can finish alone after one forced call.** Of the 22 solvable cases
+  with a harmonic source the four arms solve 2, 1, 2 and 5, and of the 4 with a fault and an unbalance none.
+  Those need several right calls in a row after the look.
+- **The first contract's fork runs moved little.** From the supervised start of 198 of 247: 208, 213 and 208
+  after 17, 41 and 65 steps (205, 198 and 187 without forks). From the 218 adapter: 216 to 224 over 41 steps,
+  never parted from 218. Nine steps on 64 cases are a smaller dose than either.
+
+The cost is about three times G0's (section 8). The part of GF that no stored result speaks to is the forced
+edits, rollbacks and finishes at every state; that is where it could still surprise.
 
 ## 8. What it costs
 
