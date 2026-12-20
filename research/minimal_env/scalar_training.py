@@ -56,8 +56,8 @@ def settings(config) -> Settings:
         s = Settings(**config.scalar_training)
     except TypeError as exc:
         raise ValueError(f"invalid scalar_training configuration: {exc}") from exc
-    if s.arm not in ("A", "G-R"):
-        raise ValueError("scalar_training.arm must be A or G-R")
+    if s.arm not in ("A", "G-R", "R1-B"):
+        raise ValueError("scalar_training.arm must be A, G-R or R1-B")
     if config.counterfactual or config.focus or config.root_sampling or config.roots_per_iteration is not None:
         raise ValueError("scalar updates cannot mix in legacy supervision, demonstrations or alternate sampling")
     if not finite(s.improve_ratio) or s.improve_ratio <= 0:
@@ -78,12 +78,12 @@ def settings(config) -> Settings:
     if any(type(v) is not int or v < 1 for v in (s.low_per_iteration, s.high_per_iteration)):
         raise ValueError("positive scalar stratum sizes required")
     if s.first_batch_from is not None and (
-        s.arm != "G-R"
+        s.arm not in ("G-R", "R1-B")
         or not isinstance(s.first_batch_from, str)
         or not s.first_batch_from.strip()
         or Path(s.first_batch_from).resolve() == Path(config.output_dir).resolve()
     ):
-        raise ValueError("only G-R can import the first samples from a separate A run")
+        raise ValueError("only G-R or R1-B can import the first samples from a separate A run")
     if s.weights is not None and (
         s.arm != "G-R"
         or not isinstance(s.weights, dict)
@@ -92,8 +92,12 @@ def settings(config) -> Settings:
     ):
         raise ValueError("explicit G-R weights need finite nonnegative lambda_I and lambda_P")
     f = config.fork_settings()
-    if (f.enabled, f.scalar_only) != ((s.arm == "G-R"), (s.arm == "G-R")):
-        raise ValueError("G-R requires scalar_only forks, A has no forks")
+    if (f.enabled, f.scalar_only) != ((s.arm != "A"), (s.arm != "A")):
+        raise ValueError("G-R and R1-B require scalar_only forks, A has no forks")
+    if s.arm == "R1-B" and (not s.first_batch_from or s.threshold != .55 or s.eta != .25
+                            or f.state_beam_size != 2 or f.tool_beam_size != 1 or f.argument_samples
+                            or f.own_tool_samples or not f.stop_on_refused_call):
+        raise ValueError("R1-B requires the matched first draw and bounded scalar intervention settings")
     if config.temperature != 1 or config.advantage_method != "grpo" or config.advantage_scale != "none":
         raise ValueError("use temperature-one unscaled GRPO")
     if config.update_settings(0).chunk_by != "group":
@@ -261,6 +265,11 @@ def prepare_update(config, manifest, model, *, render_prompt, prompt_token_ids, 
     batch = paired._read(out / "paired_batch.json")
     roots = batch["context"]["roots"]
     identity = paired.digest(batch)
+    if s.arm == "R1-B":
+        from research.minimal_env.r1_training import prepare_margin
+        return prepare_margin(config, manifest, model, roots, identity, render_prompt=render_prompt,
+                              prompt_token_ids=prompt_token_ids, render_target=render_target,
+                              required_side_inputs=side_inputs, resuming=resuming)
     groups = []
     selection = {}
     if s.arm == "G-R":

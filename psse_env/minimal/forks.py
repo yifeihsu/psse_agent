@@ -619,6 +619,7 @@ def states_above_the_own_return(record: Mapping[str, Any], *, min_target_return:
 
 def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagnosisEnv], policy: Any,
               weights: RewardWeights | None = None, settings: ForkSettings | None = None, argument_policy: Any | None = None,
+              planner: Any | None = None,
               canonical: Callable[[Mapping[str, Any], Mapping[str, Any], Sequence[int]], bool] | None = None) -> dict[str, Any]:
     """The policy's own episode on ``root`` and its one-step forks.
 
@@ -656,6 +657,10 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
         and (ceiling - own_return) <= float(settings.min_gain) + _GAIN_TOLERANCE
     )
     for index, state in enumerate(() if skipped_unbeatable else states):
+        # Optional experimental intervention policy. It receives only visible
+        # history and the model's call, never the root, audit or return.
+        if planner is not None and not planner.visit(state["observation"], state["action"]):
+            continue
         if state["raised"]:
             continue  # the policy could not answer here: neither can a forced call
         if settings.max_consecutive_refused_states is not None:
@@ -746,6 +751,8 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
             offset = int(settings.argument_samples)
             plan += [(str(own_tool), ARGUMENTS_SAMPLED, offset + sample, None, None, None)
                      for sample in range(int(settings.own_tool_samples))]
+        if planner is not None:
+            plan = planner.select(state["observation"], own_action, plan)
         for tool, arguments, sample, beam_rank, given, gen_info in plan:
             if given is not None and signature(given) in seen:
                 continue
@@ -908,6 +915,7 @@ class ForkStore:
 
 def fork_roots(scenarios: Sequence[Mapping[str, Any]], *, store: ForkStore, env_factory: Callable[[], MinimalDiagnosisEnv],
                policy_factory: Callable[[], Any], weights: RewardWeights | None = None, settings: ForkSettings | None = None,
+               planner_factory: Callable[[], Any] | None = None,
                argument_policy_factory: Callable[[int], Any] | None = None, base_seed: int = 0,
                canonical_factory: Callable[[Any], Any] | None = None,
                progress: Callable[[Mapping[str, Any]], None] | None = None) -> int:
@@ -933,8 +941,9 @@ def fork_roots(scenarios: Sequence[Mapping[str, Any]], *, store: ForkStore, env_
         argument_policy = None
         if (settings.argument_samples or settings.own_tool_samples) and argument_policy_factory is not None:
             argument_policy = argument_policy_factory(sample_seed(base_seed, case, FORK_SAMPLE))
+        extra = {"planner": planner_factory()} if planner_factory is not None else {}
         payload = fork_case(scenario, env_factory=env_factory, policy=policy, weights=weights, settings=settings,
-                            argument_policy=argument_policy, canonical=canonical)
+                            argument_policy=argument_policy, canonical=canonical, **extra)
         store.write(case, payload)
         if progress is not None:
             record = payload["record"]

@@ -800,8 +800,13 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
                               progress=progress)
             if unforked:
                 # The same model, decoding greedily: the episode an evaluation would run, and its one-step forks.
+                probe_options = {}
+                if config.scalar_training and scalar_training.settings(config).arm == "R1-B":
+                    from research.minimal_env.r1_training import RecoveryPlanner
+                    probe_options["planner_factory"] = RecoveryPlanner
                 forked = fork_roots(
                     unforked, store=fork_store, env_factory=lambda: env,
+                    **probe_options,
                     policy_factory=greedy_policy_factory(config, manifest.current_adapter), weights=weights, settings=forks,
                     argument_policy_factory=(sampling_policy_factory(config, manifest.current_adapter)
                                              if (forks.argument_samples or forks.own_tool_samples) else None),
