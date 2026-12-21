@@ -51,6 +51,18 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 SELECTION_CONTRACT = "minimal_row_selection_v1"
+#: Multi-fault balanced classes of ``minimal_env_v1`` (whose case share halved in ``minimal_env_v2``), and all 14 ``v1`` classes.
+V1_COMPOUND_CLASSES: tuple[str, ...] = (
+    "rx2_adjacent", "rx2_distant",
+    "rx_cb_same_line", "rx_cb_shared_bus", "rx_cb_distant",
+    "meter_rx2", "meter_on_rx", "rx_cb_meter",
+    "cb2_dangling", "cb2_mixed", "cb2_split",
+)
+V1_ALL_CLASSES: tuple[str, ...] = (*V1_COMPOUND_CLASSES, "control_rx", "control_cb", "control_meter")
+CLASS_REPEAT_PRESETS: dict[str, tuple[str, ...]] = {
+    "v1_compound": V1_COMPOUND_CLASSES,
+    "v1_all": V1_ALL_CLASSES,
+}
 
 
 def _jsonl(path: Path):
@@ -100,18 +112,31 @@ def target_breaker(row: Mapping[str, Any]) -> str | None:
     return None
 
 
-def parse_repeats(values: Sequence[str] | None) -> dict[str, int]:
+def parse_repeats(values: Sequence[str] | None, *, flag: str = "--repeat-breaker") -> dict[str, int]:
     out: dict[str, int] = {}
     for value in values or []:
         name, _, count = str(value).partition("=")
         if not name or not count.isdigit() or int(count) < 1:
-            raise ValueError(f"--repeat-breaker wants NAME=K with K >= 1, got {value!r}")
+            raise ValueError(f"{flag} wants NAME=K with K >= 1, got {value!r}")
         out[name] = int(count)
     return out
 
 
+def parse_class_repeats(values: Sequence[str] | None) -> dict[str, int]:
+    """Expand ``CLASS=K`` entries (supporting presets ``v1_compound=K`` and ``v1_all=K``)."""
+    raw = parse_repeats(values, flag="--repeat-class")
+    out: dict[str, int] = {}
+    for name, count in raw.items():
+        if name in CLASS_REPEAT_PRESETS:
+            for member in CLASS_REPEAT_PRESETS[name]:
+                out[member] = count
+        else:
+            out[name] = count
+    return out
+
+
 def split_cases(cases: Mapping[str, Mapping[str, Any]], *, share: float, seed: int) -> set[str]:
-    """The held-out cases: the same seeded share of every class, at least one of a class that has four or more."""
+    """The held-out cases: the same seeded share of every class, at least one of a class that has two or more."""
     by_class: dict[str, list[str]] = defaultdict(list)
     for scenario, entry in cases.items():
         by_class[str(entry["class"])].append(scenario)
@@ -120,7 +145,7 @@ def split_cases(cases: Mapping[str, Mapping[str, Any]], *, share: float, seed: i
         members = sorted(members)
         random.Random(f"{int(seed)}:{name}").shuffle(members)
         count = round(float(share) * len(members))
-        if share > 0 and count == 0 and len(members) >= 4:
+        if share > 0 and count == 0 and len(members) >= 2:
             count = 1
         held.update(members[:count])
     return held
@@ -138,11 +163,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--skip-demonstrations", default="", help="comma-separated demonstration kinds to leave out")
     parser.add_argument("--repeat-breaker", action="append", default=[], metavar="NAME=K",
                         help="write the training rows whose target corrects breaker NAME K times in all")
+    parser.add_argument("--repeat-class", action="append", default=[], metavar="CLASS=K",
+                        help="write the training rows of class CLASS (or preset v1_compound / v1_all) K times in all")
     args = parser.parse_args(argv)
     skip = {item.strip() for item in str(args.skip_demonstrations).split(",") if item.strip()}
     if "success" in skip:
         raise SystemExit("the success paths cannot be left out")
     repeats = parse_repeats(args.repeat_breaker)
+    class_repeats = parse_class_repeats(args.repeat_class)
 
     excluded: set[str] = set()
     if args.exclude_roots is not None:
@@ -153,7 +181,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     held = split_cases(cases, share=args.validation_share, seed=args.seed)
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    counts: dict[str, Counter] = {"train": Counter(), "validation_pool": Counter(), "dropped": Counter(), "repeated": Counter()}
+    counts: dict[str, Counter] = {"train": Counter(), "validation_pool": Counter(), "dropped": Counter(),
+                                  "repeated": Counter(), "repeated_classes": Counter()}
     chars: list[int] = []
     pool: dict[str, list[dict[str, Any]]] = defaultdict(list)
     train_path = args.output_dir / "train.jsonl"
@@ -177,15 +206,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 pool[key].append(row)
                 counts["validation_pool"][key] += 1
             else:
-                copies = repeats.get(target_breaker(row) or "", 1)
+                breaker_name = target_breaker(row)
+                breaker_copies = repeats.get(breaker_name or "", 1)
+                class_name = str(entry["class"] or "")
+                class_copies = class_repeats.get(class_name, 1)
+                copies = max(breaker_copies, class_copies)
                 for copy_index in range(copies):
                     written = row if copy_index == 0 else {**row, "example_id": f"{row['example_id']}:repeat{copy_index}"}
                     train.write(json.dumps(written, sort_keys=True, allow_nan=False) + "\n")
                     counts["train"][key] += 1
                     counts["train"][f"tool:{labels['tool']}"] += 1
                     chars.append(sum(len(str(message.get("content") or "")) for message in row["messages"][:2]))
-                if copies > 1:
-                    counts["repeated"][str(target_breaker(row))] += copies - 1
+                if breaker_copies > 1:
+                    counts["repeated"][str(breaker_name)] += breaker_copies - 1
+                if copies > breaker_copies and class_copies > 1:
+                    counts["repeated_classes"][class_name] += copies - breaker_copies
     # The validation view: the kinds in turn, so a rare kind is not crowded out by the common ones.
     rng = random.Random(int(args.seed))
     for rows in pool.values():
@@ -196,6 +231,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         for kind in kinds:
             if pool[kind] and len(validation) < int(args.validation_rows):
                 validation.append(pool[kind].pop())
+    if float(args.validation_share) > 0 and not validation:
+        raise SystemExit("validation view is empty; provide >=2 cases in at least one class or increase --validation-share")
     validation_path = args.output_dir / "validation.jsonl"
     with validation_path.open("w", encoding="utf-8", newline="\n") as stream:
         for row in validation:
@@ -210,7 +247,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "settings": {"validation_share": args.validation_share, "validation_rows": args.validation_rows,
                      "solved_only": bool(args.solved_only), "seed": args.seed, "excluded_roots": len(excluded),
                      **({"skip_demonstrations": sorted(skip)} if skip else {}),
-                     **({"repeat_breaker": repeats} if repeats else {})},
+                     **({"repeat_breaker": repeats} if repeats else {}),
+                     **({"repeat_class": class_repeats} if class_repeats else {})},
         "rows_read": rows_seen,
         "rows_dropped": dict(sorted(counts["dropped"].items())),
         "cases": {"taken": len(cases), "train": len(cases) - len(held), "validation": len(held),
@@ -220,6 +258,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                   "paths_by_kind": dict(sorted(Counter(
                       tag.rstrip("0123456789") for entry in cases.values() for tag in entry["tags"]).items()))},
         **({"repeated_rows": dict(sorted(counts["repeated"].items()))} if counts["repeated"] else {}),
+        **({"repeated_class_rows": dict(sorted(counts["repeated_classes"].items()))} if counts["repeated_classes"] else {}),
         "train_rows": sum(value for key, value in counts["train"].items() if not key.startswith("tool:")),
         "train_rows_by_kind": {key: value for key, value in sorted(counts["train"].items()) if not key.startswith("tool:")},
         "train_rows_by_tool": {key[5:]: value for key, value in sorted(counts["train"].items()) if key.startswith("tool:")},

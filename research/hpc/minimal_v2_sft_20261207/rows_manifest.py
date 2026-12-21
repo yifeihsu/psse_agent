@@ -69,6 +69,8 @@ def _view(path: Path) -> dict[str, Any]:
             cases[case] = str((row.get("minimal") or {}).get("class") or "")
             actions[row["messages"][-1]["tool_calls"][0]["function"]["name"]] += 1
             rows += 1
+    if rows == 0:
+        raise ManifestError(f"{path.name} holds no rows")
     return {"file": path.name, "rows": rows, "bytes": path.stat().st_size, "sha256": digest.hexdigest(), "cases": cases,
             "actions": dict(sorted(actions.items()))}
 

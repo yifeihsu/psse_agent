@@ -13,6 +13,7 @@ import inspect
 import json
 import math
 import os
+import shutil
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -32,6 +33,9 @@ from .gates import GateError, PreparedExample, audit_dataset, load_exact_process
 from .research_rows import normalize_research_rows
 from .smoke import generate_single_tool_call, run_training_smoke
 from .training import (
+    ATTENTION_IMPLEMENTATIONS,
+    GRADIENT_CHECKPOINTING_MODES,
+    RESEARCH_OPTIMIZERS,
     LoraSettings,
     _records_dataset,
     _restore_trainable_parameters,
@@ -39,8 +43,12 @@ from .training import (
     _snapshot_trainable_parameters,
     build_lora_config,
     build_trl_config,
+    configure_cuda_runtime,
+    detected_cuda_total_mib,
+    distributed_context,
     ensure_required_side_inputs,
     infer_required_side_input_names,
+    resolve_gradient_checkpointing,
     resolve_language_lora_targets,
     validate_training_seed,
 )
@@ -85,6 +93,17 @@ class ResearchTrainerSettings:
     #: Compute the loss from the logits of the supervised span alone (``psse_env.sft.supervised_logits``): the same
     #: loss, without a vocabulary row for every prompt position.  Off by default: every earlier pass ran without it.
     supervised_logits_only: bool = False
+    #: Activation checkpointing strategy: ``'on'`` (default, safe on 80-141 GB cards), ``'off'``, or ``'auto'``
+    #: (disables checkpointing on cards >= 170,000 MiB such as B200 and enables it on smaller cards).
+    gradient_checkpointing: str = "on"
+    #: Hardware throughput knobs (off/unset by default to preserve legacy receipts).
+    tf32: bool = False
+    bf16_full_eval: bool = False
+    dataloader_num_workers: int = 0
+    attn_implementation: str | None = None
+    #: Publish the saved ``checkpoint-<step>`` with lowest ``eval_loss`` (allows ``save_steps < eval_steps`` when
+    #: ``eval_steps % save_steps == 0``, decoupling frequent preemption checkpoints from rarer validation sweeps).
+    publish_best_eval_checkpoint: bool = False
 
     def resolved_model_spec(self) -> ResearchModelSpec:
         try:
@@ -108,8 +127,10 @@ class ResearchTrainerSettings:
             raise GateError("learning_rate must be finite and positive")
         if not math.isfinite(self.epochs) or self.epochs <= 0:
             raise GateError("epochs must be finite and positive")
-        if self.optimizer != "adamw_torch" or self.lr_scheduler_type != "linear":
-            raise GateError("Research training currently supports adamw_torch with a linear scheduler")
+        if self.optimizer not in RESEARCH_OPTIMIZERS or self.lr_scheduler_type != "linear":
+            raise GateError(
+                f"Research training supports optimizer in {RESEARCH_OPTIMIZERS} with a linear scheduler"
+            )
         if self.eval_strategy not in {"epoch", "steps"} or self.save_strategy not in {"epoch", "steps"}:
             raise GateError("eval_strategy and save_strategy must be epoch or steps")
         if self.eval_strategy == "steps" and self.eval_steps <= 0:
@@ -135,10 +156,35 @@ class ResearchTrainerSettings:
                 raise GateError(
                     "research eval-loss selection requires greater_is_better=False"
                 )
+        if self.publish_best_eval_checkpoint:
+            if self.eval_strategy != self.save_strategy:
+                raise GateError(
+                    "publish_best_eval_checkpoint requires matching eval/save strategies"
+                )
+            if (
+                self.eval_strategy == "steps"
+                and self.eval_steps % self.save_steps != 0
+            ):
+                raise GateError(
+                    "publish_best_eval_checkpoint requires eval_steps to be a multiple of save_steps"
+                )
         if self.bf16 and self.fp16:
             raise GateError("bf16 and fp16 cannot both be enabled")
         if self.report_to not in {"none", "wandb"}:
             raise GateError("report_to must be none or wandb")
+        if self.gradient_checkpointing not in GRADIENT_CHECKPOINTING_MODES:
+            raise GateError(
+                f"gradient_checkpointing must be one of {GRADIENT_CHECKPOINTING_MODES}"
+            )
+        if self.dataloader_num_workers < 0:
+            raise GateError("dataloader_num_workers must be non-negative")
+        if (
+            self.attn_implementation is not None
+            and self.attn_implementation not in ATTENTION_IMPLEMENTATIONS
+        ):
+            raise GateError(
+                f"attn_implementation must be None or one of {ATTENTION_IMPLEMENTATIONS}"
+            )
         validate_training_seed(self.seed)
         if self.initial_adapter_path:
             adapter = Path(self.initial_adapter_path).expanduser().resolve(strict=True)
@@ -260,7 +306,11 @@ def prepare_research_examples(
     )
 
 
-def _load_research_base(settings: ResearchTrainerSettings) -> Any:
+def _load_research_base(
+    settings: ResearchTrainerSettings,
+    *,
+    device_map: Any = "auto",
+) -> Any:
     spec = settings.resolved_model_spec()
     try:
         import torch
@@ -275,8 +325,10 @@ def _load_research_base(settings: ResearchTrainerSettings) -> Any:
         "revision": settings.revision,
         "local_files_only": settings.local_files_only,
         "trust_remote_code": settings.trust_remote_code,
-        "device_map": "auto",
+        "device_map": device_map,
     }
+    if settings.attn_implementation is not None:
+        kwargs["attn_implementation"] = settings.attn_implementation
     if settings.load_in_4bit:
         try:
             from transformers import BitsAndBytesConfig
@@ -339,13 +391,33 @@ def attach_research_adapter(
     *,
     settings: ResearchTrainerSettings,
     lora: LoraSettings,
+    use_gradient_checkpointing: bool = True,
+    gpu_total_mib: int | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     try:
         from peft import PeftModel, get_peft_model, prepare_model_for_kbit_training
     except Exception as exc:  # pragma: no cover
         raise GateError(f"PEFT training dependencies are unavailable: {exc}") from exc
     if settings.load_in_4bit:
-        model = prepare_model_for_kbit_training(model)
+        kbit_params = inspect.signature(prepare_model_for_kbit_training).parameters
+        kbit_kwargs: dict[str, Any] = {}
+        if "use_gradient_checkpointing" in kbit_params:
+            kbit_kwargs["use_gradient_checkpointing"] = use_gradient_checkpointing
+        if use_gradient_checkpointing and "gradient_checkpointing_kwargs" in kbit_params:
+            kbit_kwargs["gradient_checkpointing_kwargs"] = {"use_reentrant": False}
+        model = prepare_model_for_kbit_training(model, **kbit_kwargs)
+    if not use_gradient_checkpointing:
+        if callable(getattr(model, "gradient_checkpointing_disable", None)):
+            model.gradient_checkpointing_disable()
+    elif not settings.load_in_4bit:
+        gc_enable = getattr(model, "gradient_checkpointing_enable", None)
+        if callable(gc_enable):
+            if "gradient_checkpointing_kwargs" in inspect.signature(gc_enable).parameters:
+                gc_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+            else:
+                gc_enable()
+        if callable(getattr(model, "enable_input_require_grads", None)):
+            model.enable_input_require_grads()
     config = getattr(model, "config", None)
     if config is not None and hasattr(config, "use_cache"):
         config.use_cache = False
@@ -383,6 +455,9 @@ def attach_research_adapter(
     if not trainable:
         raise GateError("Research adapter has no trainable parameters")
     attachment["trainable_parameter_tensors"] = len(trainable)
+    attachment["gradient_checkpointing"] = bool(use_gradient_checkpointing)
+    if gpu_total_mib is not None:
+        attachment["gpu_total_mib"] = int(gpu_total_mib)
     return model, attachment
 
 
@@ -426,6 +501,7 @@ def _reload_saved_adapter(
     canary_examples: Sequence[PreparedExample],
     *,
     canary_count: int,
+    device_map: Any = "auto",
 ) -> dict[str, Any]:
     """Reconstruct the saved adapter on a fresh base-model instance."""
 
@@ -443,7 +519,7 @@ def _reload_saved_adapter(
     try:
         from peft import PeftModel
 
-        base = _load_research_base(settings)
+        base = _load_research_base(settings, device_map=device_map)
         report["fresh_base_reconstructed"] = True
         model = PeftModel.from_pretrained(
             base,
@@ -537,6 +613,16 @@ def _completed_adapter_settings(value: Mapping[str, Any]) -> dict[str, Any]:
     # exists, and can legitimately differ on a Slurm requeue that only finalizes
     # reload/report artifacts.
     comparable.pop("resume_from_checkpoint", None)
+    # Activation checkpointing and runtime throughput flags do not alter saved-adapter
+    # validity across preemption requeues or legacy stage files.
+    comparable.pop("gradient_checkpointing", None)
+    for runtime_key in (
+        "tf32",
+        "bf16_full_eval",
+        "dataloader_num_workers",
+        "attn_implementation",
+    ):
+        comparable.pop(runtime_key, None)
     # These fields were added after the first mini-BC0 artifact. Missing fields
     # and their disabled defaults are equivalent for saved-adapter finalization.
     if comparable.get("load_best_model_at_end") is False:
@@ -545,6 +631,62 @@ def _completed_adapter_settings(value: Mapping[str, Any]) -> dict[str, Any]:
         comparable.pop("metric_for_best_model", None)
     if comparable.get("greater_is_better") is None:
         comparable.pop("greater_is_better", None)
+    if comparable.get("publish_best_eval_checkpoint") is False:
+        comparable.pop("publish_best_eval_checkpoint", None)
+    return _jsonable(comparable)
+
+
+def _find_best_eval_checkpoint(
+    output_dir: Path, log_history: Sequence[Mapping[str, Any]] | None
+) -> tuple[Path, int, float] | None:
+    """Return ``(checkpoint_dir, step, eval_loss)`` for the lowest-``eval_loss`` saved checkpoint on disk."""
+    entries: list[tuple[float, int, Path]] = []
+    history = list(log_history or [])
+    if not history and (output_dir / "trainer_state.json").is_file():
+        try:
+            history = list(
+                json.loads((output_dir / "trainer_state.json").read_text(encoding="utf-8")).get("log_history") or []
+            )
+        except Exception:
+            history = []
+    for item in history:
+        if not isinstance(item, Mapping) or "eval_loss" not in item:
+            continue
+        loss = item.get("eval_loss")
+        step = item.get("step")
+        if (
+            isinstance(loss, bool)
+            or not isinstance(loss, (int, float))
+            or not math.isfinite(float(loss))
+            or isinstance(step, bool)
+            or not isinstance(step, int)
+            or step <= 0
+        ):
+            continue
+        ckpt = output_dir / f"checkpoint-{step}"
+        if not ckpt.is_dir():
+            continue
+        try:
+            _validate_adapter_files(ckpt)
+        except GateError:
+            continue
+        entries.append((float(loss), int(step), ckpt))
+    if not entries:
+        return None
+    # Lowest eval_loss wins; break ties in favor of the later step.
+    best_loss, neg_step, best_ckpt = min((loss, -step, ckpt) for loss, step, ckpt in entries)
+    return best_ckpt, -neg_step, best_loss
+
+
+def _comparable_data_report(payload: Mapping[str, Any]) -> Any:
+    """Strip transient row-gate cache hit/timing fields while keeping cache keys and dataset digests intact."""
+    comparable = dict(payload)
+    gate_cache = comparable.get("row_gate_cache")
+    if isinstance(gate_cache, Mapping):
+        cleaned = dict(gate_cache)
+        cleaned.pop("hit", None)
+        cleaned.pop("seconds", None)
+        comparable["row_gate_cache"] = cleaned
     return _jsonable(comparable)
 
 
@@ -557,6 +699,17 @@ def _write_report(path: Path, payload: Mapping[str, Any]) -> None:
     os.replace(temporary, path)
 
 
+def _teardown_distributed_if_needed() -> None:
+    try:
+        import torch.distributed as dist
+
+        if dist.is_available() and dist.is_initialized():
+            dist.barrier()
+            dist.destroy_process_group()
+    except Exception:
+        pass
+
+
 def run_research_training(
     *,
     train_file: str | Path,
@@ -567,11 +720,19 @@ def run_research_training(
     reload_canaries: int = 1,
 ) -> dict[str, Any]:
     settings.validate()
+    rank, local_rank, world_size = distributed_context()
+    cuda_runtime = configure_cuda_runtime(
+        local_rank=local_rank,
+        world_size=world_size,
+        tf32=settings.tf32,
+    )
+    reload_device_map: Any = {"": f"cuda:{local_rank}"} if world_size > 1 else "auto"
     model_selection = asdict(settings.resolved_model_spec())
     if smoke_steps <= 0 or reload_canaries <= 0:
         raise ValueError("smoke_steps and reload_canaries must be positive")
     output_dir = Path(settings.output_dir).expanduser().resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
+    if rank == 0:
+        output_dir.mkdir(parents=True, exist_ok=True)
     adapter_output = output_dir / "lora"
     inputs = {
         "train": str(Path(train_file).expanduser().resolve()),
@@ -585,6 +746,14 @@ def run_research_training(
     )
     training_stage_path = output_dir / "training_stage.json"
     if adapter_output.exists():
+        if rank != 0:
+            _teardown_distributed_if_needed()
+            return {
+                "passed": True,
+                "resumed_saved_adapter_finalization": True,
+                "distributed_worker_rank": rank,
+                "world_size": world_size,
+            }
         completion_errors: list[str] = []
         try:
             saved_adapter_config = _validate_adapter_files(adapter_output)
@@ -637,14 +806,17 @@ def run_research_training(
             completion_errors.append("training_stage_inputs_mismatch")
         stage_data = training_stage.get("data")
         stage_data = stage_data if isinstance(stage_data, Mapping) else {}
-        if _jsonable(stage_data) != _jsonable(data_report):
+        if _comparable_data_report(stage_data) != _comparable_data_report(data_report):
             completion_errors.append("training_stage_data_mismatch")
+        reload_kwargs: dict[str, Any] = {"canary_count": reload_canaries}
+        if world_size > 1:
+            reload_kwargs["device_map"] = reload_device_map
         reload_report = _reload_saved_adapter(
             settings,
             processor,
             adapter_output,
             [*validation_examples, *train_examples],
-            canary_count=reload_canaries,
+            **reload_kwargs,
         )
         report = {
             "passed": not completion_errors
@@ -665,7 +837,10 @@ def run_research_training(
         return report
 
     _seed_training_rngs(settings.seed)
-    model = _load_research_base(settings)
+    base_kwargs: dict[str, Any] = {}
+    if world_size > 1:
+        base_kwargs["device_map"] = {"": f"cuda:{local_rank}"}
+    model = _load_research_base(settings, **base_kwargs)
     required_side_inputs = infer_required_side_input_names(
         model, processor, settings.model_name
     )
@@ -673,15 +848,30 @@ def run_research_training(
     validation_examples = ensure_required_side_inputs(
         validation_examples, required_side_inputs
     )
-    model, attachment = attach_research_adapter(
-        model, settings=settings, lora=lora
+    use_gc, detected_mib = resolve_gradient_checkpointing(
+        settings.gradient_checkpointing,
+        gpu_total_mib=(
+            detected_cuda_total_mib(local_rank)
+            if settings.gradient_checkpointing == "auto"
+            else None
+        ),
     )
+    model, attachment = attach_research_adapter(
+        model,
+        settings=settings,
+        lora=lora,
+        use_gradient_checkpointing=use_gc,
+        gpu_total_mib=detected_mib,
+    )
+    batched_span = bool(settings.supervised_logits_only and settings.batch_size > 1)
+    padding_side = "left" if batched_span else "right"
+    loss_reduction = "row" if batched_span else "token"
     supervised_logits: dict[str, Any] | None = None
     if settings.supervised_logits_only:
         from .supervised_logits import keep_supervised_logits
 
         # Before the optimizer smoke: its first row is where a whole-sequence loss runs out of memory.
-        supervised_logits = keep_supervised_logits(model)
+        supervised_logits = keep_supervised_logits(model, reduction=loss_reduction)
     pristine = _snapshot_trainable_parameters(model)
     smoke = run_training_smoke(
         model,
@@ -691,6 +881,7 @@ def run_research_training(
         learning_rate=settings.learning_rate,
         batch_size=settings.batch_size,
         require_loss_decrease=smoke_steps > 1,
+        padding_side=padding_side,
     )
     smoke_restore = _restore_trainable_parameters(model, pristine)
 
@@ -698,13 +889,19 @@ def run_research_training(
         from trl import SFTTrainer
     except Exception as exc:  # pragma: no cover
         raise GateError(f"TRL training dependencies are unavailable: {exc}") from exc
-    config = build_trl_config(settings, has_validation=True)
+    config = build_trl_config(
+        settings,
+        has_validation=True,
+        gradient_checkpointing=use_gc,
+        world_size=world_size,
+    )
+    collator = AssistantOnlyCollator(processor, padding_side=padding_side)
     trainer_kwargs: dict[str, Any] = {
         "model": model,
         "args": config,
         "train_dataset": _records_dataset(train_examples),
         "eval_dataset": _records_dataset(validation_examples),
-        "data_collator": AssistantOnlyCollator(processor),
+        "data_collator": collator,
     }
     signature = inspect.signature(SFTTrainer.__init__).parameters
     if "processing_class" in signature:
@@ -718,19 +915,34 @@ def run_research_training(
         # The stock trainer reads whole-sequence logits for its own log; the span has none to give.
         trainer_class = supervised_span_trainer(SFTTrainer)
     trainer = trainer_class(**trainer_kwargs)
-    trainer.data_collator = AssistantOnlyCollator(processor)
+    trainer.data_collator = collator
     train_kwargs = {}
     if settings.resume_from_checkpoint is not None:
         train_kwargs["resume_from_checkpoint"] = settings.resume_from_checkpoint
     result = trainer.train(**train_kwargs)
+    if hasattr(trainer, "save_state"):
+        trainer.save_state()
+    _teardown_distributed_if_needed()
+    if rank != 0:
+        del result, trainer, trainer_kwargs, model
+        gc.collect()
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
+        return {
+            "passed": True,
+            "distributed_worker_rank": rank,
+            "world_size": world_size,
+        }
     metrics = dict(getattr(result, "metrics", {}) or {})
     train_loss = metrics.get("train_loss")
     if isinstance(train_loss, bool) or not isinstance(train_loss, (int, float)) or not math.isfinite(float(train_loss)):
         raise GateError(f"TRL did not report a finite train_loss: {train_loss!r}")
     delta = _changed_trainable_parameters(model, pristine)
-
-    if hasattr(trainer, "save_state"):
-        trainer.save_state()
     training_stage = {
         "contract": RESEARCH_TRAINING_CONTRACT,
         "model_selection": model_selection,
@@ -745,18 +957,41 @@ def run_research_training(
         "training_metrics": _jsonable(metrics),
         "adapter_delta": delta,
     }
+    if world_size > 1 or settings.tf32:
+        training_stage["cuda_runtime"] = cuda_runtime
     if supervised_logits is not None:
         # How the forward was called over the whole run: a refused or ignored span means the saving was not real.
         training_stage["supervised_logits"] = dict(supervised_logits)
-    _write_report(training_stage_path, training_stage)
 
     staging_output = output_dir / f".lora.tmp-{os.getpid()}"
     if staging_output.exists():
         raise GateError(
             f"Preserving an existing interrupted adapter staging directory: {staging_output}"
         )
-    model.save_pretrained(str(staging_output), safe_serialization=True)
+    best_eval_selected = (
+        _find_best_eval_checkpoint(
+            output_dir,
+            getattr(getattr(trainer, "state", None), "log_history", None),
+        )
+        if settings.publish_best_eval_checkpoint
+        else None
+    )
+    if best_eval_selected is not None:
+        best_ckpt, best_step, best_loss = best_eval_selected
+        staging_output.mkdir(parents=True, exist_ok=False)
+        for name in ("adapter_config.json", "adapter_model.safetensors", "adapter_model.bin", "README.md"):
+            src = best_ckpt / name
+            if src.is_file():
+                shutil.copy2(src, staging_output / name)
+        training_stage["published_best_checkpoint"] = {
+            "checkpoint": best_ckpt.name,
+            "step": best_step,
+            "eval_loss": best_loss,
+        }
+    else:
+        model.save_pretrained(str(staging_output), safe_serialization=True)
     _validate_adapter_files(staging_output)
+    _write_report(training_stage_path, training_stage)
     os.replace(staging_output, adapter_output)
 
     del result, trainer, trainer_kwargs, model
@@ -768,12 +1003,15 @@ def run_research_training(
             torch.cuda.empty_cache()
     except Exception:
         pass
+    reload_kwargs = {"canary_count": reload_canaries}
+    if world_size > 1:
+        reload_kwargs["device_map"] = reload_device_map
     reload_report = _reload_saved_adapter(
         settings,
         processor,
         adapter_output,
         [*validation_examples, *train_examples],
-        canary_count=reload_canaries,
+        **reload_kwargs,
     )
     passed = reload_report.get("generation_canary_pass") is True
     report = {
@@ -829,8 +1067,29 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--strict-prompt-length", action="store_true")
     result.add_argument("--supervised-logits-only", action="store_true",
                         help="compute the loss from the logits of the supervised span alone (the same loss, far less memory)")
+    result.add_argument(
+        "--gradient-checkpointing",
+        choices=GRADIENT_CHECKPOINTING_MODES,
+        default="on",
+        help="activation checkpointing: 'on' (default), 'off', or 'auto' (off on >=170,000 MiB B200 cards)",
+    )
     result.add_argument("--batch-size", type=int, default=1)
     result.add_argument("--gradient-accumulation-steps", type=int, default=4)
+    result.add_argument(
+        "--optimizer",
+        choices=RESEARCH_OPTIMIZERS,
+        default="adamw_torch",
+        help="AdamW backend ('adamw_torch' default, 'adamw_torch_fused' for single-kernel CUDA update)",
+    )
+    result.add_argument("--tf32", action="store_true", help="enable TensorFloat-32 CUDA matmuls")
+    result.add_argument("--bf16-full-eval", action="store_true", help="run validation loop in native bf16")
+    result.add_argument("--dataloader-num-workers", type=int, default=0)
+    result.add_argument(
+        "--attn-implementation",
+        choices=ATTENTION_IMPLEMENTATIONS,
+        default=None,
+        help="explicit Transformers attention backend override",
+    )
     result.add_argument("--learning-rate", type=float, default=3e-5)
     result.add_argument("--epochs", type=float, default=1.0)
     result.add_argument("--max-steps", type=int, default=-1)
@@ -854,6 +1113,11 @@ def parser() -> argparse.ArgumentParser:
         "--select-best-eval-loss",
         action="store_true",
         help="Reload the lowest-eval-loss checkpoint before publishing the adapter",
+    )
+    result.add_argument(
+        "--publish-best-eval-checkpoint",
+        action="store_true",
+        help="Publish the saved checkpoint-<step> with lowest eval_loss (allows save_steps < eval_steps)",
     )
     result.add_argument(
         "--resume-from-checkpoint",
@@ -888,6 +1152,7 @@ def main(argv: list[str] | None = None) -> int:
             max_length=args.max_length,
             batch_size=args.batch_size,
             gradient_accumulation_steps=args.gradient_accumulation_steps,
+            optimizer=args.optimizer,
             learning_rate=args.learning_rate,
             epochs=args.epochs,
             max_steps=args.max_steps,
@@ -902,6 +1167,11 @@ def main(argv: list[str] | None = None) -> int:
             trust_remote_code=args.trust_remote_code,
             allow_prompt_truncation=not args.strict_prompt_length,
             supervised_logits_only=args.supervised_logits_only,
+            gradient_checkpointing=args.gradient_checkpointing,
+            tf32=args.tf32,
+            bf16_full_eval=args.bf16_full_eval,
+            dataloader_num_workers=args.dataloader_num_workers,
+            attn_implementation=args.attn_implementation,
             report_to=args.report_to,
             run_name=args.run_name,
             initial_adapter_path=(
@@ -915,6 +1185,7 @@ def main(argv: list[str] | None = None) -> int:
                 "eval_loss" if args.select_best_eval_loss else None
             ),
             greater_is_better=(False if args.select_best_eval_loss else None),
+            publish_best_eval_checkpoint=args.publish_best_eval_checkpoint,
         )
         report = run_research_training(
             train_file=args.train,
@@ -941,6 +1212,8 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    if report.get("distributed_worker_rank") not in (None, 0):
+        return 0
     print(json.dumps(_jsonable(report), indent=2, sort_keys=True))
     return 0 if report.get("passed") is True else 2
 

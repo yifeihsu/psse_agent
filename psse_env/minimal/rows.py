@@ -65,9 +65,19 @@ def demonstration_rows(root: Mapping[str, Any], built: Mapping[str, Any], *, tag
         if built["demonstration"] == "recovery":
             labels["after"] = built.get("after")
             labels["injected_error"] = built.get("injected_error")
+            if built.get("recovery_mode") is not None:
+                labels["recovery_mode"] = built.get("recovery_mode")
+            if built.get("undo_target_version") is not None:
+                labels["undo_target_version"] = built.get("undo_target_version")
         if built["demonstration"] == "refusal":
             labels["after"] = built.get("after")
             labels["refused_call"] = built.get("refused_call")
+            category = (built.get("refusal") or {}).get("category")
+            if category is not None:
+                labels["refusal_category"] = category
+        if built["demonstration"] == "negative_view":
+            labels["after"] = built.get("after")
+            labels["negative_view"] = built.get("negative_view")
         rows.append(step_row(root, step, example_id=f"{scenario_id}:{tag}:{int(step['step']):02d}", labels=labels))
     return rows
 

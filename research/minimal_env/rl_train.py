@@ -821,7 +821,7 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
         return {**result, "shard": f"{shard[0]}/{shard[1]}"}
     result.update(
         store=rollout_summary(store), sampling={"temperature": float(config.temperature), "top_p": 1.0, "top_k": None},
-        environment=environment_record(config), prompt_limits=limits, reward_weights=asdict(weights))
+        environment=environment_record(config), prompt_limits=limits, reward_weights=weights.as_dict())
     if sampling.mode == "stratified":
         strata = Counter(root_stratum(root, sampling.key) for root in drawn)
         result["root_sampling"] = {"mode": sampling.mode, "key": sampling.key, "strata": dict(sorted(strata.items()))}

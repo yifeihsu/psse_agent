@@ -122,6 +122,8 @@ class MinimalDiagnosisEnv:
         self._auxiliary: Any = None
         self._standing: dict[int, dict[str, Any]] = {}
         self._views: dict[str, dict[str, Any]] = {}
+        self._phasor_queries = 0
+        self._spectra_queries = 0
         self.kernel = kernel or NumericalKernel()
         self.max_actions = int(max_actions)
         #: How many versions show their tables in the observation, most recently current or inspected first;
@@ -153,6 +155,8 @@ class MinimalDiagnosisEnv:
             self._auxiliary = Auxiliary.from_metadata(metadata if isinstance(metadata, Mapping) else {})
         self._standing = {}
         self._views = {}
+        self._phasor_queries = 0
+        self._spectra_queries = 0
         observable = sanitize_execution_for_profile(execution, self.kernel.providers.evidence_profile)
         self.store = VersionStore(
             observable.get("case", observable.get("case_path")),
@@ -315,10 +319,12 @@ class MinimalDiagnosisEnv:
             if view == VIEW_PHASORS:
                 table = self.kernel.phasor_view(state, self._auxiliary)
                 self._views[VIEW_PHASORS] = {"version": version, "layout_version": self._layout_version(version), **table}
+                self._phasor_queries += 1
             else:
                 table = self.kernel.spectra_view(state, self._auxiliary)
                 self._views[VIEW_SPECTRA] = {"version": version, "model_version": self._model_version(version),
                                              "layout_version": self._layout_version(version), **table}
+                self._spectra_queries += 1
         except (DisturbanceError, ValueError, ArithmeticError) as error:
             raise ActionError(ERROR_TOOL, f"view_failure: {error}") from error
         return {"status": "ok", "view": view, "version": version}
@@ -578,7 +584,11 @@ class MinimalDiagnosisEnv:
 
     def cost(self) -> dict[str, Any]:
         """Model calls and what the numerical tools were asked to do for them."""
-        return {"actions": self._steps, **self.kernel.cost.snapshot()}
+        out = {"actions": self._steps, **self.kernel.cost.snapshot()}
+        if self._v2:
+            out["phasor_queries"] = self._phasor_queries
+            out["spectra_queries"] = self._spectra_queries
+        return out
 
 
 __all__ = ["CONTRACT", "CONTRACTS", "CONTRACT_V2", "DEFAULT_MAX_ACTIONS", "DEFAULT_TABLE_VERSIONS", "MinimalDiagnosisEnv",

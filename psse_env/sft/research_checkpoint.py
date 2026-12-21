@@ -12,6 +12,7 @@ from typing import Any
 
 
 CHECKPOINT_PATTERN = re.compile(r"checkpoint-([1-9][0-9]*)")
+SHARDED_RNG_PATTERN = re.compile(r"rng_state_([0-9]+)\.pth")
 
 
 class IncompleteCheckpointError(RuntimeError):
@@ -78,8 +79,59 @@ def _load_torch_mapping(path: Path) -> Mapping[str, Any]:
     return payload
 
 
+def _validate_rng_states(
+    path: Path,
+    *,
+    expected_world_size: int | None = None,
+    allow_world_size_change: bool = False,
+) -> None:
+    single = path / "rng_state.pth"
+    if single.exists() or single.is_symlink():
+        if (
+            expected_world_size is not None
+            and expected_world_size != 1
+            and not allow_world_size_change
+        ):
+            raise ValueError(
+                f"single-process rng_state.pth cannot resume world_size={expected_world_size} "
+                "without --allow-world-size-change"
+            )
+        _load_torch_mapping(single)
+        return
+    ranked: dict[int, Path] = {}
+    for entry in path.iterdir():
+        match = SHARDED_RNG_PATTERN.fullmatch(entry.name)
+        if match:
+            ranked[int(match.group(1))] = entry
+    if not ranked:
+        raise ValueError("missing, empty, or non-regular rng_state.pth")
+    shard_count = len(ranked)
+    if shard_count < 2 or sorted(ranked) != list(range(shard_count)):
+        raise ValueError(
+            "incomplete or non-contiguous distributed rng_state shards: "
+            f"found ranks {sorted(ranked)}, expected 0..{max(2, shard_count) - 1}"
+        )
+    if (
+        expected_world_size is not None
+        and not allow_world_size_change
+        and shard_count != expected_world_size
+    ):
+        raise ValueError(
+            "mismatched distributed rng_state world_size: "
+            f"found {shard_count} ranks (0..{shard_count - 1}), expected {expected_world_size} "
+            "(pass --allow-world-size-change to resume across a deliberate GPU-count change)"
+        )
+    for rank in range(shard_count):
+        _load_torch_mapping(ranked[rank])
+
+
 def validate_complete_checkpoint(
-    path: Path, *, step: int, expected_base_model: str
+    path: Path,
+    *,
+    step: int,
+    expected_base_model: str,
+    expected_world_size: int | None = None,
+    allow_world_size_change: bool = False,
 ) -> None:
     if path.is_symlink() or not path.is_dir():
         raise ValueError("not a regular checkpoint directory")
@@ -103,12 +155,21 @@ def validate_complete_checkpoint(
             f"{adapter.get('base_model_name_or_path')!r} != {expected_base_model!r}"
         )
     _validate_adapter_weights(path)
-    for name in ("optimizer.pt", "scheduler.pt", "rng_state.pth"):
+    for name in ("optimizer.pt", "scheduler.pt"):
         _load_torch_mapping(path / name)
+    _validate_rng_states(
+        path,
+        expected_world_size=expected_world_size,
+        allow_world_size_change=allow_world_size_change,
+    )
 
 
 def select_newest_complete_checkpoint(
-    output_dir: str | Path, *, expected_base_model: str
+    output_dir: str | Path,
+    *,
+    expected_base_model: str,
+    expected_world_size: int | None = None,
+    allow_world_size_change: bool = False,
 ) -> Path | None:
     root = Path(output_dir).expanduser().resolve(strict=True)
     candidates: list[tuple[int, Path]] = []
@@ -120,7 +181,11 @@ def select_newest_complete_checkpoint(
     for step, path in sorted(candidates, reverse=True):
         try:
             validate_complete_checkpoint(
-                path, step=step, expected_base_model=expected_base_model
+                path,
+                step=step,
+                expected_base_model=expected_base_model,
+                expected_world_size=expected_world_size,
+                allow_world_size_change=allow_world_size_change,
             )
         except Exception as exc:
             failures.append(f"{path.name}: {type(exc).__name__}: {exc}")
@@ -139,6 +204,12 @@ def parser() -> argparse.ArgumentParser:
     )
     result.add_argument("--output-dir", required=True, type=Path)
     result.add_argument("--expected-base-model", required=True)
+    result.add_argument("--expected-world-size", type=int, default=None)
+    result.add_argument(
+        "--allow-world-size-change",
+        action="store_true",
+        help="Allow resuming a complete checkpoint saved under a different GPU world size",
+    )
     return result
 
 
@@ -146,7 +217,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         selected = select_newest_complete_checkpoint(
-            args.output_dir, expected_base_model=args.expected_base_model
+            args.output_dir,
+            expected_base_model=args.expected_base_model,
+            expected_world_size=args.expected_world_size,
+            allow_world_size_change=bool(args.allow_world_size_change),
         )
     except Exception as exc:
         print(f"{type(exc).__name__}: {exc}", file=sys.stderr)

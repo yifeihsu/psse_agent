@@ -23,8 +23,17 @@ def resolve_pad_token_id(processor: Any) -> int:
 class AssistantOnlyCollator:
     """Pad pretokenized rows while preserving ``-100`` outside the target."""
 
-    def __init__(self, processor: Any) -> None:
+    def __init__(self, processor: Any, *, padding_side: str = "right") -> None:
+        if padding_side not in {"right", "left"}:
+            raise GateError(f"padding_side must be 'right' or 'left', got {padding_side!r}.")
         self.pad_token_id = resolve_pad_token_id(processor)
+        self.padding_side = padding_side
+
+    def _pad(self, values: list[int], fill: int, count: int) -> list[int]:
+        if count <= 0:
+            return values
+        pad = [fill] * count
+        return (pad + values) if self.padding_side == "left" else (values + pad)
 
     def __call__(self, features: Sequence[PreparedExample | Mapping[str, Any]]) -> dict[str, Any]:
         try:
@@ -47,12 +56,12 @@ class AssistantOnlyCollator:
             if len(input_ids) != len(attention) or len(input_ids) != len(labels):
                 raise GateError("Collator row has unaligned input_ids, attention_mask, or labels.")
             padding = maximum - len(input_ids)
-            batches["input_ids"].append(input_ids + [self.pad_token_id] * padding)
-            batches["attention_mask"].append(attention + [0] * padding)
-            batches["labels"].append(labels + [-100] * padding)
+            batches["input_ids"].append(self._pad(input_ids, self.pad_token_id, padding))
+            batches["attention_mask"].append(self._pad(attention, 0, padding))
+            batches["labels"].append(self._pad(labels, -100, padding))
             for key in keys - {"input_ids", "attention_mask", "labels"}:
                 values = list(row.get(key, [0] * len(input_ids)))
                 if len(values) != len(input_ids):
                     raise GateError(f"Collator row has unaligned {key}.")
-                batches[key].append(values + [0] * padding)
+                batches[key].append(self._pad(values, 0, padding))
         return {key: torch.tensor(value, dtype=torch.long) for key, value in batches.items()}

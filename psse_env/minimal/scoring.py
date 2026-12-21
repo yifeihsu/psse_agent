@@ -483,6 +483,9 @@ class RewardWeights:
     substation_solve_cost: float = 0.0
     parameter_fit_cost: float = 0.0
     measurement_repair_cost: float = 0.0
+    #: Optional auxiliary telemetry request costs for ``minimal_env_v2`` (off by default).
+    phasor_query_cost: float = 0.0
+    spectra_query_cost: float = 0.0
 
     def __post_init__(self) -> None:
         for item in fields(self):
@@ -502,6 +505,14 @@ class RewardWeights:
             raise ValueError(f"unknown reward weights: {unknown}")
         return cls(**value)
 
+    def as_dict(self) -> dict[str, float]:
+        """Serialize weights, omitting zero-valued ``v2`` query fees so ``v1`` reward records stay byte-identical."""
+        out = asdict(self)
+        for key in ("phasor_query_cost", "spectra_query_cost"):
+            if out.get(key, 0.0) == 0.0:
+                out.pop(key, None)
+        return out
+
 
 def max_episode_reward(weights: RewardWeights | None = None, *, min_actions: int = 1) -> float:
     """Deterministic scalar reward ceiling of any episode taking at least ``min_actions`` steps."""
@@ -515,6 +526,8 @@ def _solver_cost_of(counts: Mapping[str, Any], weights: RewardWeights) -> float:
         + weights.substation_solve_cost * int(counts.get("substation_solves") or 0)
         + weights.parameter_fit_cost * int(counts.get("parameter_fits") or 0)
         + weights.measurement_repair_cost * int(counts.get("measurement_repairs") or 0)
+        + weights.phasor_query_cost * int(counts.get("phasor_queries") or 0)
+        + weights.spectra_query_cost * int(counts.get("spectra_queries") or 0)
     )
 
 
@@ -554,7 +567,7 @@ def episode_reward(score: Mapping[str, Any], weights: RewardWeights | None = Non
         "repeat_tool_error_cost": float(repeat_error_cost),
         "solver_cost": float(solver_cost),
         "tool_time_cost": float(seconds),
-        "weights": asdict(weights),
+        "weights": weights.as_dict(),
     }
 
 

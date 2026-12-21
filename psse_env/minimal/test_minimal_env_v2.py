@@ -686,6 +686,17 @@ class ScoringTests(unittest.TestCase):
         self.assertFalse(named["solved"])
         self.assertEqual(named["physical"]["damage"], [{"kind": "false_location", "disturbance": "unbalance", "bus": 9}])
 
+    def test_optional_auxiliary_query_costs_price_looks_without_changing_defaults(self) -> None:
+        from psse_env.minimal.scoring import RewardWeights, episode_reward
+
+        looked = self._score("healthy", [LOOK_PHASORS, LOOK_SPECTRA, LOOK_SPECTRA])
+        self.assertEqual((looked["cost"]["phasor_queries"], looked["cost"]["spectra_queries"]), (1, 2))
+        default_reward = episode_reward(looked)
+        self.assertEqual(default_reward["solver_cost"], 0.0)
+        priced = episode_reward(looked, RewardWeights(phasor_query_cost=0.02, spectra_query_cost=0.03))
+        self.assertAlmostEqual(priced["solver_cost"], 0.08, places=9)
+        self.assertAlmostEqual(default_reward["total"] - priced["total"], 0.08, places=9)
+
 
 class TruthPathTests(unittest.TestCase):
     def test_the_truth_names_reductions_and_locations_only_under_v2(self) -> None:
@@ -726,6 +737,103 @@ class TruthPathTests(unittest.TestCase):
         tools = [step["action"]["tool"] for step in built["steps"]]
         self.assertIn("locate_hif", tools)
         self.assertGreaterEqual(tools.count("correct_parameters"), 1)
+        self.assertLess(tools.index("correct_parameters"), tools.index("locate_hif"))
+
+    def test_negative_view_paths_mask_the_quiet_look_and_teach_rejection_or_cross_look(self) -> None:
+        # 1. Healthy case with quiet spectra in prefix: zero inspect targets, quiet spectra shown, direct finish.
+        healthy_order = truth.build_success(ROOTS["healthy"], _env())["order"]
+        built_healthy = truth.build_negative_view(ROOTS["healthy"], _env(), healthy_order, after=0, view="spectra")
+        self.assertIsNotNone(built_healthy)
+        self.assertTrue(built_healthy["solved"] and built_healthy["score"]["strict"]["solved"])
+        self.assertEqual([step["kind"] for step in built_healthy["steps"]], [truth.KIND_PREFIX, truth.KIND_FINISH])
+        healthy_rows = demonstration_rows(ROOTS["healthy"], built_healthy, tag="negview0")
+        self.assertEqual(len(healthy_rows), 1)
+        self.assertEqual(healthy_rows[0]["minimal"]["tool"], "finish")
+        self.assertIn("== Spectra (network model of version 0) ==", healthy_rows[0]["messages"][1]["content"])
+        validate_row(healthy_rows[0])
+
+        # 2. Harmonic case with quiet phasors in prefix: first target row is inspect("spectra"), zero false unbalance.
+        harm_order = truth.build_success(ROOTS["harmonic"], _env())["order"]
+        built_harm = truth.build_negative_view(ROOTS["harmonic"], _env(), harm_order, after=0, view="phasors")
+        self.assertIsNotNone(built_harm)
+        self.assertTrue(built_harm["solved"] and built_harm["score"]["strict"]["solved"])
+        harm_rows = demonstration_rows(ROOTS["harmonic"], built_harm, tag="negview0")
+        self.assertEqual([row["minimal"]["tool"] for row in harm_rows],
+                         ["inspect", "reduce_readings", "locate_harmonic_source", "finish"])
+        self.assertEqual(harm_rows[0]["messages"][2]["tool_calls"][0]["function"],
+                         {"name": "inspect", "arguments": {"view": "spectra"}})
+        self.assertIn("== Phasors (network model of version 0) ==", harm_rows[0]["messages"][1]["content"])
+        for row in harm_rows:
+            validate_row(row)
+
+        # 3. Post-repair quiet look (after=len(order)): only the final finish("resolved") is supervised.
+        hif_order = truth.build_success(ROOTS["hif"], _env())["order"]
+        built_post = truth.build_negative_view(ROOTS["hif"], _env(), hif_order, after=len(hif_order), view="spectra")
+        self.assertIsNotNone(built_post)
+        post_rows = demonstration_rows(ROOTS["hif"], built_post, tag="negview0")
+        self.assertEqual([row["minimal"]["tool"] for row in post_rows], ["finish"])
+        self.assertIn("== Spectra", post_rows[0]["messages"][1]["content"])
+
+    def test_v2_recovery_paths_undo_false_disturbance_locations_with_view_evidence(self) -> None:
+        # False locate_unbalance staged on a harmonic case (G2's failure mode): phasors is shown in prefix, undo is first target.
+        harm_order = truth.build_success(ROOTS["harmonic"], _env())["order"]
+        built_unb = truth.build_recovery(ROOTS["harmonic"], _env(), harm_order, after=0, family="locate_unbalance")
+        self.assertIsNotNone(built_unb)
+        self.assertTrue(built_unb["solved"] and built_unb["score"]["strict"]["solved"])
+        self.assertEqual(built_unb["injected_error"]["tool"], "locate_unbalance")
+        unb_rows = demonstration_rows(ROOTS["harmonic"], built_unb, tag="recovery0")
+        self.assertEqual(unb_rows[0]["minimal"]["tool"], "undo")
+        prompt_text = unb_rows[0]["messages"][1]["content"]
+        self.assertIn("== Phasors", prompt_text)
+        self.assertIn("unbalanced load at bus", prompt_text)
+        for row in unb_rows:
+            validate_row(row)
+
+        # False locate_harmonic_source staged on a quiet spectra view (checkpoint-4864's hallucination): undone cleanly.
+        hif_order = truth.build_success(ROOTS["hif"], _env())["order"]
+        built_harm = truth.build_recovery(ROOTS["hif"], _env(), hif_order, after=0, family="locate_harmonic_source")
+        self.assertIsNotNone(built_harm)
+        self.assertTrue(built_harm["solved"] and built_harm["score"]["strict"]["solved"])
+        self.assertEqual(built_harm["injected_error"]["tool"], "locate_harmonic_source")
+        harm_rows = demonstration_rows(ROOTS["hif"], built_harm, tag="recovery0")
+        self.assertEqual(harm_rows[0]["minimal"]["tool"], "undo")
+        self.assertIn("== Spectra", harm_rows[0]["messages"][1]["content"])
+
+        # Delayed recovery: false locate_unbalance followed by valid harmonic reduction+location, then undo(version=v_clean) and redo.
+        built_delayed = truth.build_recovery(ROOTS["harmonic"], _env(), harm_order, after=0,
+                                             family="locate_unbalance", delay=2)
+        self.assertIsNotNone(built_delayed)
+        self.assertTrue(built_delayed["solved"] and built_delayed["score"]["strict"]["solved"])
+        self.assertEqual(built_delayed["recovery_mode"], "delayed")
+        self.assertEqual(built_delayed["undo_target_version"], 0)
+        delayed_rows = demonstration_rows(ROOTS["harmonic"], built_delayed, tag="recovery_delayed")
+        self.assertEqual(delayed_rows[0]["minimal"]["tool"], "undo")
+        self.assertEqual(delayed_rows[0]["messages"][2]["tool_calls"][0]["function"],
+                         {"name": "undo", "arguments": {"version": 0}})
+        self.assertIn("== Phasors", delayed_rows[0]["messages"][1]["content"])
+        self.assertIn("== Spectra", delayed_rows[0]["messages"][1]["content"])
+        for row in delayed_rows:
+            validate_row(row)
+
+    def test_spectra_view_shown_tracks_model_version_and_dual_disturbances_alternate_order(self) -> None:
+        env = _env()
+        env.reset(ROOTS["harmonic"])
+        env.step(LOOK_SPECTRA)
+        env.step( LOOK_PHASORS)
+        self.assertTrue(truth._view_shown(env.observation(), "spectra"))
+        self.assertTrue(truth._view_shown(env.observation(), "phasors"))
+        env.step({"tool": "correct_topology", "arguments": {"line": 1, "status": "out"}})
+        self.assertFalse(truth._view_shown(env.observation(), "spectra"))
+        self.assertTrue(truth._view_shown(env.observation(), "phasors"))
+
+        dual = copy.deepcopy(ROOTS["hif"])
+        dual["audit"]["truth"]["true_harmonic_errors"] = [{"bus_1based": 9}]
+        leads = set()
+        for idx in range(12):
+            dual["execution"]["scenario_id"] = f"dual_case_{idx}"
+            actions = truth.disturbance_actions(dual, balance_dual_order=True)
+            leads.add(actions[0]["arguments"]["source"])
+        self.assertEqual(leads, {"phasors", "spectra"})
 
 
 class _StandIn:
