@@ -850,10 +850,12 @@ def build_breakers_last(root: Mapping[str, Any], env: MinimalDiagnosisEnv, order
     if opening_inspection and env.breakers:
         run.act(INSPECT_BREAKERS, KIND_PREFIX if mask_divergence else KIND_INSPECT)
     if mask_divergence:
-        if _apply_corrections(run, alternative[:1], kind=KIND_PREFIX, inspect_kind=KIND_PREFIX,
+        div = next((idx for idx, (alt_act, ord_act) in enumerate(zip(alternative, order))
+                    if _signature(alt_act) != _signature(ord_act)), 0)
+        if _apply_corrections(run, alternative[: div + 1], kind=KIND_PREFIX, inspect_kind=KIND_PREFIX,
                               retry=False) or run.env.done:
             return None
-        failed = _apply_corrections(run, alternative[1:], kind=KIND_CORRECTION, inspect_kind=KIND_INSPECT)
+        failed = _apply_corrections(run, alternative[div + 1 :], kind=KIND_CORRECTION, inspect_kind=KIND_INSPECT)
     else:
         failed = _apply_corrections(run, alternative, kind=KIND_CORRECTION, inspect_kind=KIND_INSPECT)
     refits: list[dict[str, Any]] = []
