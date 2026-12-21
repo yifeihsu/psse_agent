@@ -1496,5 +1496,65 @@ arms closer than about ten cases. What GF would cost, from the starting adapter'
 cases forked, about 1.8 process-hours a forked case, about 35 process-hours of forks a round and about 95 in all
 against about 30 for G0 (my arithmetic; a one-hour smoke on one card measures a branch's real cost first).
 
+**Why RL gains so little on the second contract (2026-12-21; read from stored episodes, nothing was run).** Asked
+after the supervised pass and the probes ended. Counts are physical repairs. "Start" is `checkpoint-4864`.
+
+| Panel | Start | G0 (GRPO) | G1 | G2 |
+| --- | --- | --- | --- | --- |
+| 128 development cases (118 solvable) | 55 | 52 | 58 | 65 |
+| 256 further development cases (235 solvable) | 100 | | | 115 |
+| 127 newly simulated cases | 54 | 51 | | 61 |
+
+G2 against the start over the three panels: 241 against 209 of 511, gained 51, lost 19, +6.3 points (95% +3.1 to
++9.4). G0 against the start: 103 against 109 of 255, gained 12, lost 18 (95% -6.6 to +1.8). The offline preference
+arms solve 48 / 37 / 51 (Edge after 9 / 41 / 81 steps), 52 (Path) and 51 (Balanced) of the 128. On the first
+contract, R1-A's first iteration reads 212 of 306 against its start's 211.
+
+Where the start fails, one cause per case, chosen by what would have been enough to make the final state right (384
+failures of the 714 solvable development cases): a disturbance view never opened, or an invented disturbance as the
+only defect, 189 (49%); wrong, missing or endlessly refused line, breaker and meter corrections 150 (39%); a stop
+with an error left although the test passes 45 (12%).
+
+1. **Looking always ends in locating, and the demonstrations of section 9.4 taught it.** All 5,659 open a
+   disturbance view only where that fault is present (1,112 looks at spectra, 2,394 at phasors, none on a clean
+   table), so no row shows a clean table being turned down. In 2,048 samples of the start on 256 of its training
+   cases, a clean spectra table was followed by an attempt to locate in 392 of 392 looks (0 solved) and a clean
+   phasor table in 516 of 519 (32 solved). Within the same case, placing a disturbance that is not there lowers the
+   solved share by 0.40 (standard error 0.05, 74 cases without a disturbance). The tables do separate: over the 767
+   development cases the largest spectral total at a node is at most 4.6e-4 without a harmonic and at least 0.108
+   with one; the largest zero- or negative-sequence line current is at most 2.7e-4 without HIF and unbalance, at
+   least 2.8e-3 with an unbalance and 1.1e-2 with an HIF.
+2. **GRPO cannot repair that from its own samples.** A refusal to locate is not sampled, so the only lever left is
+   to look less: a look at a clean spectra table earns -0.48 against the case's mean, and in G0's two rounds -0.47
+   and -0.69. 66% of all negative credit falls on samples with an invented disturbance, and 44% on looks at clean
+   spectra, which the greedy policy did not make on any of those cases. The same samples hide the right work: 243
+   repaired every true fault and still failed, 235 of them for an invented disturbance, and 47% of the right
+   corrections (1,370 of 2,923) get negative credit. G2 opens the spectra because supervised rows made it (17 of 24
+   harmonic cases against 3), and in the first rollouts from it 74 of 80 looks at clean spectra still end in an
+   attempt to locate.
+3. **The start also lost the first contract's skill, before any RL.** On the same 300 old cases it solves 117 where
+   the first contract's model one RL step after its supervised pass solves 202 (gained 9, lost 94). The call after
+   the breaker look is right by the truth in 49% against 95%, with 76 wrong breaker flips against 11, and loops of
+   refused calls in 71 against 10. It solves 102 of the 256 training cases, so this is not a gap between training
+   and development cases. The validation loss did not show it (0.0354 here, 0.0445 there). No arm changed it:
+   failures by corrections are 26 / 25 / 26 / 27 of 118 for the start, G0, G1 and G2, and 78 against 77 of 353 for
+   the start and G2 over both development panels. Not separable from what is stored: fewer old-type cases (1,257
+   against 2,398), one pass over more classes, or the pass's three loss excursions.
+4. **The probes were too short, and the panel too small, to show GRPO working.** At the first contract's pace (20 of
+   247 in 113 steps) nine steps are worth 0.8 of 128 cases; one 128-case pass resolves about nine cases, 767 cases
+   about 22 (2.9 points). Of the 256 probe cases 80 were never solved in eight samples and 22 always, which leaves
+   154 with a solved and an unsolved sample to compare.
+5. **Smaller.** The return rises without repairs: G0 gains 3.39 over the 128 cases from fewer false claims (+3.00),
+   less damage (+1.50), fewer refused calls (+1.24) and fewer calls (+0.65), and loses 3.00 on repairs. The offline
+   preference arms add refused calls (Edge 304 / 415 / 316 against the start's 216). The six update reports of G0,
+   G1 and G2 show no failure, no dropped row and samples that match the trained policy; no defect of the update was
+   found.
+
+What this says about the next step: RL from this start measures the start. The corrected pass of the other session
+(`minimal_v2_1_sft_20261220`, queued) adds clean tables and recoveries, which is cause 1; it repeats old compound
+rows but adds no old-type cases, so cause 3 has to be read, not assumed. Two readings show it before any RL: the
+share of right second calls on the 300 old cases (49% now, 95% on the first contract), and the share of clean tables
+turned down after a look.
+
 **Not built.** The full-scale cell of the fork RL (the draw over the training suite, the reading set, the
 configs). Decisions 9 and 10. The rule expert's translation (section 9.3).
