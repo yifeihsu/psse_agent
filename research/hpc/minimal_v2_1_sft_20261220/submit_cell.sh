@@ -53,6 +53,34 @@ train_links() {
   echo $(( (steps * sec_per_step + 39599) / 39600 + 1 ))
 }
 
+SMOKE_JOB=
+smoke_gate_passed() {
+  local smoke_dir=$OUT/smoke_$START_NAME
+  [[ -s "$smoke_dir/training.done" && -s "$smoke_dir/resume_equivalence.json" ]] || return 1
+  "$PY" - "$smoke_dir/training.done" "$smoke_dir/resume_equivalence.json" <<'PY' >/dev/null 2>&1
+import json, sys
+done = json.loads(open(sys.argv[1], encoding="utf-8").read())
+eq = json.loads(open(sys.argv[2], encoding="utf-8").read())
+raise SystemExit(0 if done.get("research_run_passed") is True and eq.get("passed") is True else 1)
+PY
+}
+
+submit_smoke() {
+  check_rows
+  [[ -d "$DEV_SUITE" ]] || { echo "the development suite is not at $DEV_SUITE: deploy it first" >&2; exit 2; }
+  not_queued "mv21-smoke-$START_NAME"
+  not_queued "mv21-eval-smoke-$START_NAME"
+  local id eval_id
+  id=$(chain "mv21-smoke-$START_NAME" 1 stage_train.sbatch "" "ALL,SFT_MODE=smoke,SFT_START=$START_NAME" "${TRAIN_SBATCH_ARGS[@]}")
+  record "mv21-smoke-$START_NAME gpus=$SFT_GPUS mem=${TRAIN_MEM_GB}G job=$id"
+  SMOKE_JOB=$id
+  if [[ ! -s "$OUT/eval_smoke_$START_NAME/evaluation.json" ]]; then
+    eval_id=$(sbatch --parsable --dependency="afterok:$id" --time=06:00:00 --job-name="mv21-eval-smoke-$START_NAME" \
+      --export="ALL,EVAL_NAME=smoke,SFT_START=$START_NAME" "$CELL/stage_eval.sbatch")
+    record "mv21-eval-smoke-$START_NAME job=${eval_id%%;*} after=$id"
+  fi
+}
+
 PASS_LAST=
 submit_pass() {
   check_rows
@@ -60,19 +88,40 @@ submit_pass() {
   [[ -n "$links" ]] || links=$(train_links)
   positive "$links" LINKS
   not_queued "mv21-train-$START_NAME"
-  local gate= first= ids
+  local gate= smoke_job= first= ids after_ok_ids=()
+  rm -f "$OUT/pass_$START_NAME/training.failed"
   if [[ -s "$OUT/row_gate.json" ]]; then
-    echo "the row gate has passed ($OUT/row_gate.json); the pass starts without it"
+    echo "the row gate has passed ($OUT/row_gate.json); the pass starts without re-running it"
   else
     gate=$(squeue -h -u "$USER" -n mv21-row-gate -o %i | head -n 1 || true)
     if [[ -z "$gate" ]]; then
       gate=$(chain mv21-row-gate 1 stage_row_gate.sbatch "" ALL)
       record "mv21-row-gate job=$gate"
     fi
-    first="afterok:$gate"
+    after_ok_ids+=("$gate")
+  fi
+  if [[ "${SFT_REQUIRE_SMOKE:-1}" == "1" ]]; then
+    if smoke_gate_passed; then
+      echo "the 2-GPU smoke & resume-equivalence gate has passed ($OUT/smoke_$START_NAME/resume_equivalence.json)"
+    else
+      smoke_job=${SMOKE_JOB:-$(squeue -h -u "$USER" -n "mv21-smoke-$START_NAME" -o %i | head -n 1 || true)}
+      if [[ -z "$smoke_job" ]]; then
+        rm -f "$OUT/smoke_$START_NAME/training.failed"
+        submit_smoke
+        smoke_job=$SMOKE_JOB
+      fi
+      echo "gating mv21-train-$START_NAME behind mv21-smoke-$START_NAME (afterok:$smoke_job)"
+      after_ok_ids+=("$smoke_job")
+    fi
+  fi
+  if [[ -n "${SFT_AFTER_JOB:-}" ]]; then
+    after_ok_ids+=("$SFT_AFTER_JOB")
+  fi
+  if (( ${#after_ok_ids[@]} > 0 )); then
+    first="afterok:$(IFS=:; echo "${after_ok_ids[*]}")"
   fi
   ids=$(chain "mv21-train-$START_NAME" "$links" stage_train.sbatch "$first" "ALL,SFT_MODE=full,SFT_START=$START_NAME" "${TRAIN_SBATCH_ARGS[@]}")
-  record "mv21-train-$START_NAME gpus=$SFT_GPUS mem=${TRAIN_MEM_GB}G links=$ids${gate:+ after=$gate}"
+  record "mv21-train-$START_NAME gpus=$SFT_GPUS mem=${TRAIN_MEM_GB}G links=$ids${first:+ dep=$first}"
   PASS_LAST=${ids##* }
   printf '%s\n' "$PASS_LAST" > "$OUT/pass_$START_NAME/last_link.txt"
 }
@@ -103,17 +152,8 @@ submit_evals() {
 
 case "$COMMAND" in
   smoke)
-    check_rows
-    [[ -d "$DEV_SUITE" ]] || { echo "the development suite is not at $DEV_SUITE: deploy it first" >&2; exit 2; }
-    not_queued "mv21-smoke-$START_NAME"
-    not_queued "mv21-eval-smoke-$START_NAME"
-    id=$(chain "mv21-smoke-$START_NAME" 1 stage_train.sbatch "" "ALL,SFT_MODE=smoke,SFT_START=$START_NAME" "${TRAIN_SBATCH_ARGS[@]}")
-    record "mv21-smoke-$START_NAME gpus=$SFT_GPUS mem=${TRAIN_MEM_GB}G job=$id"
-    if [[ ! -s "$OUT/eval_smoke_$START_NAME/evaluation.json" ]]; then
-      eval_id=$(sbatch --parsable --dependency="afterok:$id" --time=06:00:00 --job-name="mv21-eval-smoke-$START_NAME" \
-        --export="ALL,EVAL_NAME=smoke,SFT_START=$START_NAME" "$CELL/stage_eval.sbatch")
-      record "mv21-eval-smoke-$START_NAME job=${eval_id%%;*} after=$id"
-    fi
+    rm -f "$OUT/smoke_$START_NAME/training.failed"
+    submit_smoke
     ;;
   pass) submit_pass "${3:-}" ;;
   eval) submit_evals "${3:-}" ;;

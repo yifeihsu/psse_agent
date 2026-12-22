@@ -820,6 +820,108 @@ class MultiGpuAdapterAndMemoryTests(unittest.TestCase):
                 warm_model.load_adapter("ckpt-32", "default", is_trainable=True)
                 self.assertEqual(load_calls[-1][0], ("ckpt-32", "default", True, "cpu"))
 
+    def test_trainable_lora_digest_strips_ddp_module_prefix_and_tracks_lora_b(self) -> None:
+        import torch
+
+        p_a = torch.nn.Parameter(torch.tensor([[1.0, -2.0], [0.5, 3.0]], dtype=torch.bfloat16))
+        p_b = torch.nn.Parameter(torch.tensor([[0.25, -0.5]], dtype=torch.bfloat16))
+        frozen = torch.nn.Parameter(torch.ones((2, 2)), requires_grad=False)
+
+        class PlainModel:
+            def named_parameters(self):
+                return iter([
+                    ("base.layers.0.q_proj.lora_A.default.weight", p_a),
+                    ("base.layers.0.q_proj.lora_B.default.weight", p_b),
+                    ("base.layers.0.q_proj.weight", frozen),
+                ])
+
+        class DdpWrappedModel:
+            def named_parameters(self):
+                return iter([
+                    ("module.base.layers.0.q_proj.lora_B.default.weight", p_b),
+                    ("module.base.layers.0.q_proj.lora_A.default.weight", p_a),
+                    ("module.base.layers.0.q_proj.weight", frozen),
+                ])
+
+        plain_digest = research_cli._trainable_lora_digest(PlainModel())
+        ddp_digest = research_cli._trainable_lora_digest(DdpWrappedModel())
+        self.assertTrue(plain_digest["available"])
+        self.assertEqual(plain_digest["tensor_count"], 2)
+        self.assertEqual(plain_digest["nonzero_lora_b_tensors"], 1)
+        self.assertEqual(plain_digest["nonfinite_tensors"], 0)
+        self.assertEqual(plain_digest["sha256"], ddp_digest["sha256"])
+
+    def test_install_rank_telemetry_records_checkpoint_batches_and_optimizer_state(self) -> None:
+        import torch
+
+        param = torch.nn.Parameter(torch.tensor([[0.5, -0.25]], dtype=torch.float32))
+
+        class FakeModel:
+            def named_parameters(self):
+                return iter([("module.layers.0.lora_B.default.weight", param)])
+
+        class FakeTrainer:
+            def __init__(self) -> None:
+                self.model = FakeModel()
+                self.model_wrapped = self.model
+                self.state = types.SimpleNamespace(global_step=2)
+                self.optimizer = types.SimpleNamespace(state={param: {"step": torch.tensor(2.0)}})
+                self.callbacks = []
+
+            def _load_from_checkpoint(self, resume_path):
+                return resume_path
+
+            def training_step(self, _model, inputs, _num_items=None):
+                return torch.tensor(0.375 * float(inputs["input_ids"].shape[-1]))
+
+            def add_callback(self, cb):
+                self.callbacks.append(cb)
+
+        with tempfile.TemporaryDirectory() as directory:
+            out_dir = Path(directory)
+            trainer = FakeTrainer()
+            model = trainer.model
+            telemetry, path = research_cli._install_rank_telemetry(
+                trainer,
+                model=model,
+                output_dir=out_dir,
+                rank=1,
+                local_rank=1,
+                world_size=2,
+                memory_phases={"startup": {"vm_rss_gib": 1.25}},
+            )
+            self.assertEqual(trainer._load_from_checkpoint("ckpt-2"), "ckpt-2")
+            for cb in trainer.callbacks:
+                cb.on_train_begin(None, trainer.state, None)
+            loss = trainer.training_step(
+                model,
+                {
+                    "input_ids": torch.tensor([[11, 22, 33, 44]], dtype=torch.int64),
+                    "labels": torch.tensor([[-100, -100, 33, 44]], dtype=torch.int64),
+                },
+            )
+            self.assertAlmostEqual(float(loss.item()), 1.5, places=6)
+            trainer.state.global_step = 3
+            for cb in trainer.callbacks:
+                cb.on_train_end(None, trainer.state, None)
+
+            persisted = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(persisted["rank"], 1)
+            self.assertEqual(
+                persisted["after_load_from_checkpoint"]["lora"]["sha256"],
+                persisted["on_train_begin"]["lora"]["sha256"],
+            )
+            self.assertEqual(persisted["on_train_begin"]["optimizer_state_count"], 1)
+            self.assertEqual(persisted["on_train_begin"]["optimizer_steps"], [2.0])
+            self.assertEqual(len(persisted["micro_batches"]), 1)
+            mb0 = persisted["micro_batches"][0]
+            self.assertEqual(mb0["global_step_before"], 2)
+            self.assertEqual(mb0["supervised_tokens"], 2)
+            self.assertAlmostEqual(mb0["local_loss_scaled"], 1.5, places=6)
+            self.assertEqual(len(mb0["input_ids_sha256"]), 64)
+            self.assertEqual(persisted["on_train_end"]["global_step"], 3)
+            self.assertIs(telemetry["rank"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

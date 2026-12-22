@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import functools
 import gc
+import hashlib
 import inspect
 import json
 import math
@@ -769,6 +770,224 @@ def _teardown_distributed_if_needed() -> None:
         pass
 
 
+def _process_memory_snapshot() -> dict[str, Any]:
+    """Best-effort Linux process RSS/HWM and cgroup v2 memory readings in GiB."""
+    snapshot: dict[str, Any] = {}
+    status_path = Path("/proc/self/status")
+    if status_path.is_file():
+        try:
+            for line in status_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith(("VmRSS:", "VmHWM:")):
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        key = "vm_rss_gib" if line.startswith("VmRSS:") else "vm_hwm_gib"
+                        snapshot[key] = round(int(parts[1]) / (1024.0 * 1024.0), 4)
+        except OSError:
+            pass
+    cgroup_proc = Path("/proc/self/cgroup")
+    if cgroup_proc.is_file():
+        try:
+            rel_path = ""
+            for line in cgroup_proc.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("0::"):
+                    rel_path = line.split("0::", 1)[1].strip().lstrip("/")
+                    break
+            cg_dir = Path("/sys/fs/cgroup") / rel_path if rel_path else Path("/sys/fs/cgroup")
+            for fname, key in (("memory.current", "cgroup_current_gib"), ("memory.peak", "cgroup_peak_gib")):
+                fpath = cg_dir / fname
+                if fpath.is_file():
+                    raw = fpath.read_text(encoding="utf-8", errors="ignore").strip()
+                    if raw.isdigit():
+                        snapshot[key] = round(int(raw) / float(1 << 30), 4)
+        except OSError:
+            pass
+    return snapshot
+
+
+def _clean_trainable_param_name(name: str) -> str:
+    cleaned = str(name)
+    while cleaned.startswith("module."):
+        cleaned = cleaned[len("module.") :]
+    return cleaned
+
+
+def _trainable_lora_digest(model: Any) -> dict[str, Any]:
+    """Compute a deterministic SHA-256 and summary over all trainable adapter tensors on a rank."""
+    try:
+        import torch
+    except Exception:
+        return {"available": False}
+    named = getattr(model, "named_parameters", None)
+    if not callable(named):
+        return {"available": False}
+    items: list[tuple[str, Any]] = []
+    for raw_name, parameter in named():
+        if getattr(parameter, "requires_grad", False) and hasattr(parameter, "detach"):
+            items.append((_clean_trainable_param_name(raw_name), parameter))
+    items.sort(key=lambda pair: pair[0])
+    if not items:
+        return {"available": False, "tensor_count": 0}
+    hasher = hashlib.sha256()
+    squared_l2 = 0.0
+    nonzero_lora_b = 0
+    nonfinite_tensors = 0
+    dtypes: set[str] = set()
+    devices: set[str] = set()
+    for clean_name, parameter in items:
+        detached = parameter.detach()
+        dtypes.add(str(detached.dtype))
+        devices.add(str(detached.device))
+        cpu_f32 = detached.to(device="cpu", dtype=torch.float32).contiguous()
+        if not bool(torch.isfinite(cpu_f32).all()):
+            nonfinite_tensors += 1
+        norm_sq = float((cpu_f32 * cpu_f32).sum().item())
+        squared_l2 += norm_sq
+        if "lora_B" in clean_name and norm_sq > 0.0:
+            nonzero_lora_b += 1
+        hasher.update(clean_name.encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(str(tuple(cpu_f32.shape)).encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(cpu_f32.numpy().tobytes())
+    return {
+        "available": True,
+        "sha256": hasher.hexdigest(),
+        "tensor_count": len(items),
+        "nonzero_lora_b_tensors": nonzero_lora_b,
+        "nonfinite_tensors": nonfinite_tensors,
+        "l2_norm": round(math.sqrt(squared_l2), 8),
+        "dtypes": sorted(dtypes),
+        "devices": sorted(devices),
+    }
+
+
+def _install_rank_telemetry(
+    trainer: Any,
+    *,
+    model: Any,
+    output_dir: Path,
+    rank: int,
+    local_rank: int,
+    world_size: int,
+    memory_phases: Mapping[str, Any],
+    max_logged_micro_batches: int = 16,
+) -> tuple[dict[str, Any], Path]:
+    """Record per-rank LoRA digests (pre/post DDP), early batch fingerprints, optimizer state, and RSS."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    telemetry_path = output_dir / f"rank_{rank}_telemetry.json"
+    telemetry: dict[str, Any] = {
+        "rank": int(rank),
+        "local_rank": int(local_rank),
+        "world_size": int(world_size),
+        "pid": os.getpid(),
+        "memory_phases": dict(memory_phases),
+        "micro_batches": [],
+    }
+
+    def _flush() -> None:
+        try:
+            _write_report(telemetry_path, telemetry)
+        except Exception:
+            pass
+
+    load_ckpt = getattr(trainer, "_load_from_checkpoint", None)
+    if callable(load_ckpt):
+
+        @functools.wraps(load_ckpt)
+        def _tracked_load_from_checkpoint(*args: Any, **kwargs: Any) -> Any:
+            out = load_ckpt(*args, **kwargs)
+            telemetry["after_load_from_checkpoint"] = {
+                "checkpoint": str(args[0]) if args else str(kwargs.get("resume_from_checkpoint")),
+                "lora": _trainable_lora_digest(model),
+                "memory": _process_memory_snapshot(),
+            }
+            _flush()
+            return out
+
+        trainer._load_from_checkpoint = _tracked_load_from_checkpoint
+
+    train_step = getattr(trainer, "training_step", None)
+    if callable(train_step):
+
+        @functools.wraps(train_step)
+        def _tracked_training_step(*args: Any, **kwargs: Any) -> Any:
+            if len(telemetry["micro_batches"]) >= max_logged_micro_batches:
+                return train_step(*args, **kwargs)
+            batch_inputs = args[1] if len(args) >= 2 else kwargs.get("inputs")
+            entry: dict[str, Any] = {
+                "index": len(telemetry["micro_batches"]),
+                "global_step_before": int(getattr(getattr(trainer, "state", None), "global_step", 0)),
+            }
+            try:
+                import torch
+
+                if isinstance(batch_inputs, Mapping) and "input_ids" in batch_inputs:
+                    ids_cpu = batch_inputs["input_ids"].detach().to(device="cpu", dtype=torch.int64).contiguous()
+                    entry["shape"] = list(ids_cpu.shape)
+                    entry["seq_len"] = int(ids_cpu.shape[-1]) if ids_cpu.ndim >= 1 else 0
+                    entry["input_ids_sha256"] = hashlib.sha256(ids_cpu.numpy().tobytes()).hexdigest()
+                if isinstance(batch_inputs, Mapping) and "labels" in batch_inputs:
+                    lbl_cpu = batch_inputs["labels"].detach().to(device="cpu")
+                    entry["supervised_tokens"] = int((lbl_cpu != -100).sum().item())
+            except Exception as exc:
+                entry["input_inspect_error"] = f"{type(exc).__name__}: {exc}"
+            loss = train_step(*args, **kwargs)
+            try:
+                entry["local_loss_scaled"] = round(float(loss.detach().cpu().item()), 8)
+            except Exception:
+                pass
+            telemetry["micro_batches"].append(entry)
+            count = len(telemetry["micro_batches"])
+            if count in {1, 2, 4, 8, max_logged_micro_batches}:
+                telemetry["memory_phases"][f"after_micro_batch_{count}"] = _process_memory_snapshot()
+                _flush()
+            return loss
+
+        trainer.training_step = _tracked_training_step
+
+    add_callback = getattr(trainer, "add_callback", None)
+    if callable(add_callback):
+        try:
+            from transformers import TrainerCallback
+
+            class _RankTelemetryCallback(TrainerCallback):
+                def on_train_begin(self, _args: Any, state: Any, _control: Any, **_kw: Any) -> None:
+                    live_model = getattr(trainer, "model_wrapped", None) or getattr(trainer, "model", None) or model
+                    opt = getattr(trainer, "optimizer", None)
+                    opt_state = getattr(opt, "state", {}) if opt is not None else {}
+                    step_values: set[float] = set()
+                    if isinstance(opt_state, Mapping):
+                        for item in opt_state.values():
+                            if isinstance(item, Mapping) and "step" in item:
+                                raw_step = item["step"]
+                                val = float(raw_step.detach().cpu().item()) if hasattr(raw_step, "detach") else float(raw_step)
+                                step_values.add(val)
+                    telemetry["on_train_begin"] = {
+                        "global_step": int(getattr(state, "global_step", 0)),
+                        "lora": _trainable_lora_digest(live_model),
+                        "optimizer_state_count": len(opt_state) if isinstance(opt_state, Mapping) else 0,
+                        "optimizer_steps": sorted(step_values)[:4],
+                        "memory": _process_memory_snapshot(),
+                    }
+                    _flush()
+
+                def on_train_end(self, _args: Any, state: Any, _control: Any, **_kw: Any) -> None:
+                    live_model = getattr(trainer, "model_wrapped", None) or getattr(trainer, "model", None) or model
+                    telemetry["on_train_end"] = {
+                        "global_step": int(getattr(state, "global_step", 0)),
+                        "lora": _trainable_lora_digest(live_model),
+                        "memory": _process_memory_snapshot(),
+                    }
+                    _flush()
+
+            add_callback(_RankTelemetryCallback())
+        except Exception:
+            pass
+
+    _flush()
+    return telemetry, telemetry_path
+
+
 @contextlib.contextmanager
 def _serialized_local_row_preparation(output_dir: Path, *, world_size: int):
     """Serialize row-cache unpickling + compact Arrow conversion across local DDP ranks to cap host RAM."""
@@ -853,12 +1072,14 @@ def run_research_training(
         "validation": str(Path(validation_file).expanduser().resolve()),
     }
 
+    memory_phases: dict[str, Any] = {"startup": _process_memory_snapshot()}
     with _serialized_local_row_preparation(output_dir, world_size=world_size):
         processor, train_examples, validation_examples, data_report = prepare_research_examples(
             train_file=train_file,
             validation_file=validation_file,
             settings=settings,
         )
+        memory_phases["after_row_cache_load"] = _process_memory_snapshot()
         smoke_train_examples, canary_train_examples = _select_retained_train_examples(
             train_examples,
             validation_examples,
@@ -876,6 +1097,7 @@ def run_research_training(
             eval_dataset = _records_dataset(validation_examples, compact=True, consume=False)
             del train_examples
             gc.collect()
+        memory_phases["after_arrow_compact_gc"] = _process_memory_snapshot()
 
     training_stage_path = output_dir / "training_stage.json"
     if adapter_output.exists():
@@ -993,6 +1215,7 @@ def run_research_training(
         use_gradient_checkpointing=use_gc,
         gpu_total_mib=detected_mib,
     )
+    memory_phases["after_base_and_adapter_load"] = _process_memory_snapshot()
     batched_span = bool(settings.supervised_logits_only and settings.batch_size > 1)
     padding_side = "left" if batched_span else "right"
     loss_reduction = "row" if batched_span else "token"
@@ -1050,6 +1273,15 @@ def run_research_training(
         trainer_class = supervised_span_trainer(SFTTrainer)
     trainer = trainer_class(**trainer_kwargs)
     trainer.data_collator = collator
+    rank_telemetry, rank_telemetry_path = _install_rank_telemetry(
+        trainer,
+        model=model,
+        output_dir=output_dir,
+        rank=rank,
+        local_rank=local_rank,
+        world_size=world_size,
+        memory_phases=memory_phases,
+    )
     train_kwargs = {}
     if settings.resume_from_checkpoint is not None:
         train_kwargs["resume_from_checkpoint"] = settings.resume_from_checkpoint
@@ -1096,6 +1328,8 @@ def run_research_training(
     if supervised_logits is not None:
         # How the forward was called over the whole run: a refused or ignored span means the saving was not real.
         training_stage["supervised_logits"] = dict(supervised_logits)
+    training_stage["rank0_telemetry_path"] = str(rank_telemetry_path)
+    training_stage["rank0_memory_phases"] = _jsonable(rank_telemetry.get("memory_phases", {}))
 
     staging_output = output_dir / f".lora.tmp-{os.getpid()}"
     if staging_output.exists():
