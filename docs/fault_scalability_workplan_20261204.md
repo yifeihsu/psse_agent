@@ -1562,21 +1562,56 @@ the row files when the user asked why the pass should not start from the base mo
 - *Resuming on two cards was faulty.* The smoke of `minimal_v2_1_sft_20261220` (job 27446965) compares a run of four
   steps with one resumed at step 2: losses 0.690 and 0.726 at steps 3 and 4 without the restart, 9.258 and 9.361
   after it; validation loss 0.807 against 9.427. The first training link then ran out of host memory (224 GB). The
-  other session's `6e53e21` loads the adapter through the CPU and shrinks the rows in memory; the cell is queued
-  again from the base model, and the change is not shown to work until that smoke's comparison passes. The training
-  jobs do not wait for it: 27545728 has no dependency on the smoke 27545723, and the last time training started
-  eleven minutes after the smoke had failed.
-- *The pass behind `checkpoint-4864` was exposed to it.* 27 starts followed its first one before that
-  checkpoint was written, all by the same trainer call with no device named, and some of its starts read a higher loss than the stint they continued (the
-  README of `minimal_v2_sft_20261207`, cause not found then). So the excursions, the third of the causes that point 3
-  above leaves unseparated, gain weight. How much of the lost skill they explain is not shown: two of the three large
-  rises began inside a stint.
+  other session's `6e53e21` loads the adapter through the CPU and shrinks the rows in memory, and the cell is queued
+  again from the base model. The loading is not the cause (next paragraph). Since 04:36 UTC training waits for the
+  smoke: 27560843 runs after 27545723 succeeds, and the stage itself refuses to start before the smoke has passed
+  (`4587707`).
+- *The pass behind `checkpoint-4864` had the same fault* (next paragraph). So damage inside the pass, the third of the
+  causes that point 3 above leaves unseparated, gains weight. How much of the lost skill it explains is not shown.
 - *Rows of old-type cases:* 14,823 from 2,398 cases in the first contract's pass, 7,727 from 1,257 cases in the last
   one, 26,819 from the same 1,257 in the corrected one, repeats counted. The last pass failed on its own training
   cases as often as on new ones, which speaks for too little or damaged training more than for too few cases.
 - *Reading.* The base model stays the start. Continuing the first contract's adapter, which I had recommended, is the
   fallback if the corrected pass still reads low on the 300 old cases; that adapter has never been run under the
   second contract's prompt and tools.
+
+**Found on 2026-12-22 (UTC): why a start on two cards can go wrong.** The user asked whether the other session's
+explanation holds: both processes load the adapter through GPU 0, the copy from GPU to GPU damages Rank 1's weights,
+and loading through the CPU cures it. It does not hold. The fault is in the model's position tables, not in the adapter.
+
+- *The mechanism.* The rotary embedding keeps one table of frequencies for the 40 sliding-window layers and one for the
+  8 full-attention layers. Transformers 5.10.4 registers them in the order of `set(config.layer_types)`
+  (`gemma4_unified/modeling_gemma4_unified.py`, lines 197 and 219). The order of a set of strings differs from process
+  to process unless `PYTHONHASHSEED` is fixed, and neither two-card cell fixes it (ten fresh processes on the cluster:
+  six one way, four the other). DDP copies Rank 0's buffers to Rank 1 by position, when it wraps the model and before
+  each forward pass. Where the two orders differ, Rank 1 reads wrong tables for the life of the process. One start in
+  two is right, one in four has the sliding table wrong, one in four both. Rank 0, the saved file and every one-process
+  job (the evaluations, the RL arms, the first contract's pass) are not touched. The library's main branch now reads
+  `sorted(set(config.layer_types))`.
+- *Reproduced on the CPU of this machine,* with the library's table code and the real DDP. 24 starts at the model's
+  table sizes: 11 right, 6 with the sliding table wrong, 7 with both; Rank 0 right and the adapters equal in all 24. A
+  small trained model started 24 times from one file: Rank 0 reads 0.0038 each time, Rank 1 reads 0.0048 (15 starts),
+  0.0054 (4) or 3.23 (5). With `PYTHONHASHSEED=0` in both processes all 12 starts are right.
+- *It fits the logs.* Eight starts computed steps from `checkpoint-4096` and read three levels, 4, 2 and 2 of them, and
+  a level repeats across H200 and RTX PRO 6000 nodes. Rank 0's accuracy at the first step equals the earlier stint's in
+  all 28 restarts. In the smoke's resumed run Rank 1 must have read about 17.8.
+- *Why it is not the adapter.* DDP overwrites Rank 1's adapter with Rank 0's when it wraps the model. In a two-process
+  Trainer run, noise written into Rank 1's adapter right after the load left the resumed losses unchanged. The damage
+  from GPU to GPU was never tested (27541640 was cancelled before it started), and 3 of the 7 restarts that came back
+  at least twice as high ran on H200 nodes, not on `gr*`.
+- *So `6e53e21` leaves the fault in.* The smoke compares two starts, which land in the same state three times in eight,
+  and each training start is wrong one time in two. The repair is `export PYTHONHASHSEED=0` in `cell_environment` of the
+  cell's `cell.env`. The smoke's limit of 0.005 is also tight for the second step after a restart: 5 of 16 matching
+  restarts of the December pass differ by more there (4 of the 5 from one checkpoint), and none of 17 at the first step.
+- *What it means for `checkpoint-4864`.* By loss level its 4,864 steps fall into eight stretches, each different from
+  the next, so at least 640 steps ran with wrong tables on Rank 1, and 3,584 if the first stretch (steps 1 to 3,072) was
+  one of them. The second reading is the more natural one but is not shown: the start after that stretch does not read
+  higher on the 24 steps both computed (mean 0.037 against 0.043), as a state new to the adapter should.
+- *What it does not explain:* the turns inside a stint at steps 881, 3,165 and 5,142. Rank 0's accuracy falls with the
+  first two at once (0.15 at step 884, 0 at step 3,178) and in the validation reading after the third, and the one-card
+  pass collapsed at step 193. These are the adapter itself.
+- *Not checked:* the real model's loss in each wrong state. One forward pass of the base model on the first rows in each
+  of the three states would show it, and which state the first stretch ran in. It needs one card and the user's word.
 
 **Not built.** The full-scale cell of the fork RL (the draw over the training suite, the reading set, the
 configs). Decisions 9 and 10. The rule expert's translation (section 9.3).

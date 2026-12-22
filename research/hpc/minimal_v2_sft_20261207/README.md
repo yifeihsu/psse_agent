@@ -769,8 +769,10 @@ the user's request to check the jobs and review the two-card change.
       steps 4,385 to 4,398, 5,425 to 5,438 and 5,569 to 5,582, across RTX PRO 6000, A100, B200, H100 and H200.
       In the second cell the gradient norm does not repeat even where the loss does (step 4,099 in the first
       group: 4.8, 5.3 and 30.3).
-    - *The cause is not found.* Read on the cluster (transformers 5.10.4, torch 2.10.0, accelerate 1.13.0, trl
-      0.24.0, peft 0.19.1) and in the deployed change: the stage picks one checkpoint for both processes; each
+    - *The cause was not found then. It was on 2026-12-22 (workplan, section 9.4): joining the two processes can swap
+      the second one's position tables, and `PYTHONHASHSEED=0` prevents it.* Read then on the cluster (transformers
+      5.10.4, torch 2.10.0, accelerate 1.13.0, trl 0.24.0, peft 0.19.1) and in the deployed change: the stage picks one
+      checkpoint for both processes; each
       process loads the adapter from it before the two are joined, and joining copies rank 0's weights to the
       other; each loads the optimizer's state; the sampler is seeded with the same seed in both and each skips
       the same number of its own rows; batches hold one row, so nothing is padded; the dtype cast of
