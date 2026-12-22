@@ -262,6 +262,8 @@ Departures, stated plainly:
   choice of objects reaches, not what the IEEE 14 adapter does on a region.
 - Line-status errors, breakers and bus splits (IEEE 118 has no substation model here), and the HIF, unbalance
   and harmonic families.
+- Each case carries the parameter scans but no substation telemetry: the node-breaker model exists for IEEE 14
+  only, so the convention that every suite carries both is met in part.
 - Full metering only (1,098 meters). A sparser meter set changes both the flags and the regions.
 - A region is fixed for its episode. Widening it, or moving to a neighbouring region inside an episode, is
   not built.
