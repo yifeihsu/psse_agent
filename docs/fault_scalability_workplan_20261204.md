@@ -1556,5 +1556,27 @@ rows but adds no old-type cases, so cause 3 has to be read, not assumed. Two rea
 share of right second calls on the 300 old cases (49% now, 95% on the first contract), and the share of clean tables
 turned down after a look.
 
+**Added on 2026-12-22 (UTC): the start of the next pass, and one cause that gains weight.** Read from the cluster and
+the row files when the user asked why the pass should not start from the base model.
+
+- *Resuming on two cards was faulty.* The smoke of `minimal_v2_1_sft_20261220` (job 27446965) compares a run of four
+  steps with one resumed at step 2: losses 0.690 and 0.726 at steps 3 and 4 without the restart, 9.258 and 9.361
+  after it; validation loss 0.807 against 9.427. The first training link then ran out of host memory (224 GB). The
+  other session's `6e53e21` loads the adapter through the CPU and shrinks the rows in memory; the cell is queued
+  again from the base model, and the change is not shown to work until that smoke's comparison passes. The training
+  jobs do not wait for it: 27545728 has no dependency on the smoke 27545723, and the last time training started
+  eleven minutes after the smoke had failed.
+- *The pass behind `checkpoint-4864` was exposed to it.* 27 starts followed its first one before that
+  checkpoint was written, all by the same trainer call with no device named, and some of its starts read a higher loss than the stint they continued (the
+  README of `minimal_v2_sft_20261207`, cause not found then). So the excursions, the third of the causes that point 3
+  above leaves unseparated, gain weight. How much of the lost skill they explain is not shown: two of the three large
+  rises began inside a stint.
+- *Rows of old-type cases:* 14,823 from 2,398 cases in the first contract's pass, 7,727 from 1,257 cases in the last
+  one, 26,819 from the same 1,257 in the corrected one, repeats counted. The last pass failed on its own training
+  cases as often as on new ones, which speaks for too little or damaged training more than for too few cases.
+- *Reading.* The base model stays the start. Continuing the first contract's adapter, which I had recommended, is the
+  fallback if the corrected pass still reads low on the 300 old cases; that adapter has never been run under the
+  second contract's prompt and tools.
+
 **Not built.** The full-scale cell of the fork RL (the draw over the training suite, the reading set, the
 configs). Decisions 9 and 10. The rule expert's translation (section 9.3).
