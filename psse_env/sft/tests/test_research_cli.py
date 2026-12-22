@@ -726,5 +726,100 @@ class ResearchReloadTests(unittest.TestCase):
             self.assertIn("training_stage_data_mismatch", bad_report["completion_errors"])
 
 
+class MultiGpuAdapterAndMemoryTests(unittest.TestCase):
+    def test_safe_adapter_load_device_prevents_bare_cuda_p2p_on_resume_and_warm_start(self) -> None:
+        load_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+        class Parameter:
+            requires_grad = True
+
+        class FakePeftInstance:
+            config = types.SimpleNamespace(use_cache=True)
+
+            def named_modules(self):
+                return iter([("model.language_model.layers.0.self_attn.q_proj", object())])
+
+            def named_parameters(self):
+                return iter([("lora_A", Parameter())])
+
+            def gradient_checkpointing_enable(self, gradient_checkpointing_kwargs=None):
+                return None
+
+            def enable_input_require_grads(self):
+                return None
+
+            def load_adapter(self, model_id, adapter_name, is_trainable=False, torch_device=None, **kwargs):
+                load_calls.append(((model_id, adapter_name, is_trainable, torch_device), dict(kwargs)))
+                return "loaded"
+
+        from_pretrained_calls: list[dict[str, object]] = []
+
+        class FakePeftModelClass:
+            @classmethod
+            def from_pretrained(cls, model, path, **kwargs):
+                from_pretrained_calls.append(dict(kwargs))
+                return FakePeftInstance()
+
+        peft = types.ModuleType("peft")
+        peft.PeftModel = FakePeftModelClass
+        peft.get_peft_model = lambda model, _cfg: model
+        peft.prepare_model_for_kbit_training = lambda model, **_kw: model
+        peft.LoraConfig = lambda **kwargs: kwargs
+
+        with patch.dict(sys.modules, {"peft": peft}):
+            cold_model, _ = research_cli.attach_research_adapter(
+                FakePeftInstance(),
+                settings=ResearchTrainerSettings(
+                    model_name=GEMMA4_12B.model_id,
+                    revision=GEMMA4_12B.revision,
+                    architecture=GEMMA4_12B.architecture,
+                    output_dir="output",
+                    load_in_4bit=False,
+                ),
+                lora=LoraSettings(),
+                use_gradient_checkpointing=True,
+            )
+            cold_model.load_adapter("ckpt-2", "default", is_trainable=True)
+            cold_model.load_adapter("ckpt-2", "default", True)
+            cold_model.load_adapter("ckpt-2", "default", True, None)
+            cold_model.load_adapter("ckpt-2", "default", True, "cuda:1")
+            self.assertEqual(
+                [call[0] for call in load_calls],
+                [
+                    ("ckpt-2", "default", True, "cpu"),
+                    ("ckpt-2", "default", True, "cpu"),
+                    ("ckpt-2", "default", True, "cpu"),
+                    ("ckpt-2", "default", True, "cuda:1"),
+                ],
+            )
+
+            with tempfile.TemporaryDirectory() as directory:
+                adapter = Path(directory) / "warm"
+                adapter.mkdir()
+                (adapter / "adapter_config.json").write_text(
+                    json.dumps({"peft_type": "LORA", "base_model_name_or_path": GEMMA4_12B.model_id}),
+                    encoding="utf-8",
+                )
+                (adapter / "adapter_model.safetensors").write_bytes(b"weights")
+                with patch.dict("os.environ", {"WORLD_SIZE": "2", "RANK": "1", "LOCAL_RANK": "1"}, clear=False):
+                    warm_model, _ = research_cli.attach_research_adapter(
+                        FakePeftInstance(),
+                        settings=ResearchTrainerSettings(
+                            model_name=GEMMA4_12B.model_id,
+                            revision=GEMMA4_12B.revision,
+                            architecture=GEMMA4_12B.architecture,
+                            output_dir=str(Path(directory) / "out"),
+                            load_in_4bit=False,
+                            initial_adapter_path=str(adapter),
+                        ),
+                        lora=LoraSettings(),
+                        use_gradient_checkpointing=True,
+                    )
+                self.assertEqual(from_pretrained_calls[-1].get("torch_device"), "cpu")
+                load_calls.clear()
+                warm_model.load_adapter("ckpt-32", "default", is_trainable=True)
+                self.assertEqual(load_calls[-1][0], ("ckpt-32", "default", True, "cpu"))
+
+
 if __name__ == "__main__":
     unittest.main()

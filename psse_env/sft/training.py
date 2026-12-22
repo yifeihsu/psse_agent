@@ -564,9 +564,77 @@ def _seed_training_rngs(seed: int) -> dict[str, Any]:
     }
 
 
-def _records_dataset(examples: Sequence[PreparedExample]) -> Any:
+def _records_dataset(
+    examples: Sequence[PreparedExample],
+    *,
+    compact: bool = False,
+    consume: bool = False,
+    chunk_size: int = 2048,
+) -> Any:
     try:
         from datasets import Dataset
     except Exception as exc:  # pragma: no cover
         raise GateError(f"datasets is required for TRL training: {exc}") from exc
-    return Dataset.from_list([example.model_record() for example in examples])
+    if not compact:
+        return Dataset.from_list([example.model_record() for example in examples])
+    try:
+        import gc
+        import pyarrow as pa
+    except Exception as exc:  # pragma: no cover
+        raise GateError(f"pyarrow is required for compact TRL dataset construction: {exc}") from exc
+
+    keep_attention = any(
+        len(ex.attention_mask) != len(ex.input_ids) or ex.attention_mask.count(1) != len(ex.input_ids)
+        for ex in examples
+    )
+    nonzero_side_keys = sorted(
+        {
+            key
+            for ex in examples
+            for key, vals in ex.side_inputs.items()
+            if len(vals) != len(ex.input_ids) or vals.count(0) != len(ex.input_ids)
+        }
+    )
+    column_names = ["input_ids", "labels"]
+    if keep_attention:
+        column_names.append("attention_mask")
+    column_names.extend(nonzero_side_keys)
+
+    def _int_list_array(values: list[list[int]]) -> Any:
+        try:
+            return pa.array(values, type=pa.list_(pa.int32()))
+        except OverflowError:
+            return pa.array(values, type=pa.list_(pa.int64()))
+
+    total = len(examples)
+    if total == 0:
+        empty = pa.Table.from_pydict(
+            {name: pa.array([], type=pa.list_(pa.int32())) for name in column_names}
+        )
+        return Dataset(empty)
+
+    step = max(1, int(chunk_size))
+    mutable = examples if (consume and isinstance(examples, list)) else None
+    batches = []
+    for start in range(0, total, step):
+        end = min(total, start + step)
+        chunk = examples[start:end]
+        arrays = [
+            _int_list_array([ex.input_ids for ex in chunk]),
+            _int_list_array([ex.labels for ex in chunk]),
+        ]
+        if keep_attention:
+            arrays.append(_int_list_array([ex.attention_mask for ex in chunk]))
+        for key in nonzero_side_keys:
+            arrays.append(
+                _int_list_array([ex.side_inputs.get(key, [0] * len(ex.input_ids)) for ex in chunk])
+            )
+        batches.append(pa.record_batch(arrays, names=column_names))
+        del chunk, arrays
+        if mutable is not None:
+            for idx in range(start, end):
+                mutable[idx] = None  # type: ignore[call-overload]
+    if mutable is not None:
+        mutable.clear()
+        gc.collect()
+    return Dataset(pa.Table.from_batches(batches))

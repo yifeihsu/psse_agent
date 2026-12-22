@@ -8,6 +8,8 @@ attestation, baseline-approval, and checkpoint-promotion policy.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import functools
 import gc
 import inspect
 import json
@@ -386,6 +388,55 @@ def _validate_adapter_files(path: Path) -> dict[str, Any]:
     return config
 
 
+def _bind_safe_adapter_load_device(
+    model: Any,
+    *,
+    default_torch_device: str = "cpu",
+) -> Any:
+    """Default ``PeftModel.load_adapter`` to CPU staging so multi-GPU ranks never copy ``cuda:0 -> cuda:k``."""
+    load_adapter = getattr(model, "load_adapter", None)
+    if not callable(load_adapter) or getattr(load_adapter, "_psse_safe_device_bound", False):
+        return model
+    try:
+        parameters = inspect.signature(load_adapter).parameters
+    except (TypeError, ValueError):
+        return model
+    accepts_torch_device = "torch_device" in parameters or any(
+        parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
+    )
+    if not accepts_torch_device:
+        return model
+
+    @functools.wraps(load_adapter)
+    def _safe_load_adapter(*args: Any, **kwargs: Any) -> Any:
+        # Bound PeftModel.load_adapter(model_id, adapter_name, is_trainable=False, torch_device=None, ...)
+        if len(args) >= 4:
+            if args[3] is None:
+                args = (*args[:3], default_torch_device, *args[4:])
+        elif kwargs.get("torch_device") is None:
+            kwargs = dict(kwargs)
+            kwargs["torch_device"] = default_torch_device
+        return load_adapter(*args, **kwargs)
+
+    _safe_load_adapter._psse_safe_device_bound = True  # type: ignore[attr-defined]
+    model.load_adapter = _safe_load_adapter
+    return model
+
+
+def _peft_safe_load_kwargs(callable_obj: Any, *, enabled: bool) -> dict[str, Any]:
+    if not enabled:
+        return {}
+    try:
+        parameters = inspect.signature(callable_obj).parameters
+    except (TypeError, ValueError):
+        return {}
+    if "torch_device" in parameters or any(
+        parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
+    ):
+        return {"torch_device": "cpu"}
+    return {}
+
+
 def attach_research_adapter(
     model: Any,
     *,
@@ -425,11 +476,13 @@ def attach_research_adapter(
         path = Path(settings.initial_adapter_path).expanduser().resolve(strict=True)
         adapter_config = _validate_adapter_files(path)
         try:
+            _, _, world_size = distributed_context()
             model = PeftModel.from_pretrained(
                 model,
                 str(path),
                 is_trainable=True,
                 local_files_only=settings.local_files_only,
+                **_peft_safe_load_kwargs(PeftModel.from_pretrained, enabled=world_size > 1),
             )
         except Exception as exc:  # pragma: no cover - live adapter state.
             raise GateError(
@@ -451,6 +504,7 @@ def attach_research_adapter(
         )
         model = get_peft_model(model, build_lora_config(scoped))
         attachment = {"mode": "cold_start", "target_modules": list(targets)}
+    _bind_safe_adapter_load_device(model, default_torch_device="cpu")
     trainable = [name for name, parameter in model.named_parameters() if parameter.requires_grad]
     if not trainable:
         raise GateError("Research adapter has no trainable parameters")
@@ -521,11 +575,16 @@ def _reload_saved_adapter(
 
         base = _load_research_base(settings, device_map=device_map)
         report["fresh_base_reconstructed"] = True
+        _, _, world_size = distributed_context()
         model = PeftModel.from_pretrained(
             base,
             str(output),
             is_trainable=False,
             local_files_only=settings.local_files_only,
+            **_peft_safe_load_kwargs(
+                PeftModel.from_pretrained,
+                enabled=world_size > 1 or device_map != "auto",
+            ),
         )
         peft_config = getattr(model, "peft_config", None)
         if not isinstance(peft_config, Mapping) or not peft_config:
@@ -710,6 +769,53 @@ def _teardown_distributed_if_needed() -> None:
         pass
 
 
+@contextlib.contextmanager
+def _serialized_local_row_preparation(output_dir: Path, *, world_size: int):
+    """Serialize row-cache unpickling + compact Arrow conversion across local DDP ranks to cap host RAM."""
+    if world_size <= 1:
+        yield
+        return
+    output_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        import fcntl
+    except ImportError:  # pragma: no cover - Windows local tests
+        yield
+        return
+    lock_path = output_dir / ".row_prep.lock"
+    with lock_path.open("a+", encoding="utf-8") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _select_retained_train_examples(
+    train_examples: Sequence[PreparedExample],
+    validation_examples: Sequence[PreparedExample],
+    *,
+    batch_size: int,
+    smoke_steps: int,
+    reload_canaries: int,
+) -> tuple[list[PreparedExample], list[PreparedExample]]:
+    smoke_count = max(8, int(batch_size) * int(smoke_steps))
+    smoke_slice = list(train_examples[:smoke_count])
+    canary_slice = list(smoke_slice)
+    val_canaries = sum(1 for ex in validation_examples if ex.expected_tool_call is not None)
+    needed_from_train = max(0, int(reload_canaries) - val_canaries)
+    have_in_train = sum(1 for ex in canary_slice if ex.expected_tool_call is not None)
+    if have_in_train < needed_from_train:
+        seen = {id(ex) for ex in canary_slice}
+        for ex in train_examples[smoke_count:]:
+            if ex.expected_tool_call is not None and id(ex) not in seen:
+                canary_slice.append(ex)
+                seen.add(id(ex))
+                have_in_train += 1
+                if have_in_train >= needed_from_train:
+                    break
+    return smoke_slice, canary_slice
+
+
 def run_research_training(
     *,
     train_file: str | Path,
@@ -734,26 +840,45 @@ def run_research_training(
     if rank == 0:
         output_dir.mkdir(parents=True, exist_ok=True)
     adapter_output = output_dir / "lora"
+    if adapter_output.exists() and rank != 0:
+        _teardown_distributed_if_needed()
+        return {
+            "passed": True,
+            "resumed_saved_adapter_finalization": True,
+            "distributed_worker_rank": rank,
+            "world_size": world_size,
+        }
     inputs = {
         "train": str(Path(train_file).expanduser().resolve()),
         "validation": str(Path(validation_file).expanduser().resolve()),
     }
 
-    processor, train_examples, validation_examples, data_report = prepare_research_examples(
-        train_file=train_file,
-        validation_file=validation_file,
-        settings=settings,
-    )
+    with _serialized_local_row_preparation(output_dir, world_size=world_size):
+        processor, train_examples, validation_examples, data_report = prepare_research_examples(
+            train_file=train_file,
+            validation_file=validation_file,
+            settings=settings,
+        )
+        smoke_train_examples, canary_train_examples = _select_retained_train_examples(
+            train_examples,
+            validation_examples,
+            batch_size=settings.batch_size,
+            smoke_steps=smoke_steps,
+            reload_canaries=reload_canaries,
+        )
+        if adapter_output.exists():
+            train_dataset = None
+            eval_dataset = None
+            del train_examples
+            gc.collect()
+        else:
+            train_dataset = _records_dataset(train_examples, compact=True, consume=True)
+            eval_dataset = _records_dataset(validation_examples, compact=True, consume=False)
+            del train_examples
+            gc.collect()
+
     training_stage_path = output_dir / "training_stage.json"
     if adapter_output.exists():
-        if rank != 0:
-            _teardown_distributed_if_needed()
-            return {
-                "passed": True,
-                "resumed_saved_adapter_finalization": True,
-                "distributed_worker_rank": rank,
-                "world_size": world_size,
-            }
         completion_errors: list[str] = []
         try:
             saved_adapter_config = _validate_adapter_files(adapter_output)
@@ -815,7 +940,7 @@ def run_research_training(
             settings,
             processor,
             adapter_output,
-            [*validation_examples, *train_examples],
+            [*validation_examples, *canary_train_examples],
             **reload_kwargs,
         )
         report = {
@@ -844,7 +969,12 @@ def run_research_training(
     required_side_inputs = infer_required_side_input_names(
         model, processor, settings.model_name
     )
-    train_examples = ensure_required_side_inputs(train_examples, required_side_inputs)
+    smoke_train_examples = ensure_required_side_inputs(
+        smoke_train_examples, required_side_inputs
+    )
+    canary_train_examples = ensure_required_side_inputs(
+        canary_train_examples, required_side_inputs
+    )
     validation_examples = ensure_required_side_inputs(
         validation_examples, required_side_inputs
     )
@@ -876,7 +1006,7 @@ def run_research_training(
     smoke = run_training_smoke(
         model,
         processor,
-        train_examples,
+        smoke_train_examples,
         steps=smoke_steps,
         learning_rate=settings.learning_rate,
         batch_size=settings.batch_size,
@@ -895,12 +1025,16 @@ def run_research_training(
         gradient_checkpointing=use_gc,
         world_size=world_size,
     )
-    collator = AssistantOnlyCollator(processor, padding_side=padding_side)
+    collator = AssistantOnlyCollator(
+        processor,
+        padding_side=padding_side,
+        required_side_inputs=required_side_inputs,
+    )
     trainer_kwargs: dict[str, Any] = {
         "model": model,
         "args": config,
-        "train_dataset": _records_dataset(train_examples),
-        "eval_dataset": _records_dataset(validation_examples),
+        "train_dataset": train_dataset,
+        "eval_dataset": eval_dataset,
         "data_collator": collator,
     }
     signature = inspect.signature(SFTTrainer.__init__).parameters
@@ -1010,7 +1144,7 @@ def run_research_training(
         settings,
         processor,
         adapter_output,
-        [*validation_examples, *train_examples],
+        [*validation_examples, *canary_train_examples],
         **reload_kwargs,
     )
     passed = reload_report.get("generation_canary_pass") is True

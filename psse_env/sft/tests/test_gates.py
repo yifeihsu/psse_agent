@@ -558,6 +558,34 @@ class TestTrainingSmoke(unittest.TestCase):
         self.assertEqual(batch["mm_token_type_ids"].tolist(), [[1, 2, 3], [7, 0, 0]])
         self.assertEqual(batch["mm_token_type_ids"].dtype, torch.long)
 
+    def test_compact_arrow_dataset_and_collator_match_full_records_and_release_list(self) -> None:
+        import torch
+        from psse_env.sft.training import _records_dataset
+
+        processor = FakeProcessor()
+        ex1 = prepare_example(row(), processor, max_length=10000)
+        alt = row()
+        alt["messages"][1]["content"] = "longer prompt " * 8
+        ex2 = prepare_example(alt, processor, max_length=10000)
+
+        required = ("mm_token_type_ids",)
+        enriched = ensure_required_side_inputs([ex1, ex2], required)
+        expected_batch = AssistantOnlyCollator(processor, padding_side="right")(enriched)
+
+        consumable = [ex1, ex2]
+        compact_ds = _records_dataset(consumable, compact=True, consume=True, chunk_size=1)
+        self.assertEqual(consumable, [])
+        self.assertEqual(compact_ds.column_names, ["input_ids", "labels"])
+        compact_batch = AssistantOnlyCollator(
+            processor,
+            padding_side="right",
+            required_side_inputs=required,
+        )([compact_ds[0], compact_ds[1]])
+
+        self.assertEqual(set(compact_batch), set(expected_batch))
+        for key in expected_batch:
+            self.assertTrue(bool(torch.equal(compact_batch[key], expected_batch[key])), key)
+
     def test_pure_lora_and_trl_settings(self) -> None:
         lora = LoraSettings()
         self.assertEqual(lora.kwargs()["task_type"], "CAUSAL_LM")
