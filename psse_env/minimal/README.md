@@ -247,5 +247,9 @@ environment variables (`psse_env/dagger/preliminary_e2b_eval.py`):
   repairs 39 of the 49 unrepaired development cases and 74 of 97 unrepaired training cases, an upper bound
   (`research/hpc/minimal_rl_20261122/`, section 9).
 - A paging mode for large systems. On IEEE 118 one version's meter table alone is about 1,100 rows.
+  A first answer for bus-branch models exists since 2026-12-22: `clusters.py` groups what an estimate flags into
+  clusters, and `RegionDiagnosisEnv` shows one cluster's region in the place of the whole network, in the same
+  prompt format, with the same six actions (`research/sparse_errors_20261222/README.md`). The region is chosen by
+  a fixed rule, not by the model, and no model has been run on it.
 - Recovery paths from a model's own failed episodes. (The focused RL run, built 2026-11-18 and deployed 2026-11-19, teaches a failed case's
   truth-built sequence from its first state: `research/hpc/minimal_rl_20261116/README.md`.)

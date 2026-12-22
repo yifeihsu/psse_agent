@@ -1,0 +1,1446 @@
+{
+  "all": {
+    "both_passes": {
+      "cases": 600,
+      "clusters_only": 2,
+      "neither": 33,
+      "solved_by_both": 565,
+      "whole_only": 0
+    },
+    "cases": 600,
+    "clusters": {
+      "actions_mean": 4.82,
+      "cases_with_an_error_never_shown": 1,
+      "cases_with_damage": 0,
+      "episode_actions_max": 9,
+      "episodes": 1209,
+      "episodes_by_errors_shown": {
+        "0": 8,
+        "1": 843,
+        "2": 226,
+        "3": 83,
+        "4": 49
+      },
+      "episodes_per_case_mean": 2.02,
+      "episodes_showing_an_error": 1201,
+      "episodes_showing_an_error_solved": 1121,
+      "episodes_showing_an_error_solved_and_region_passes": 1059,
+      "episodes_showing_no_error": 8,
+      "errors_never_shown": 2,
+      "errors_repaired": 1706,
+      "errors_total": 1743,
+      "estimator_passes": 554,
+      "failed_to_run": 0,
+      "ran": 600,
+      "share_errors_repaired": 0.9788,
+      "share_solved": 0.945,
+      "solved": 567,
+      "solved_and_estimator_passes": 546,
+      "solved_both_audits": 567,
+      "stop": {
+        "alarm_without_cluster": 17,
+        "episode_limit": 1,
+        "estimator_passes": 554,
+        "every_cluster_worked": 28
+      }
+    },
+    "errors": 1743,
+    "second_fits_against_clusters": {
+      "cases": 600,
+      "clusters_only": 1,
+      "neither": 31,
+      "solved_by_both": 566,
+      "whole_only": 2
+    },
+    "whole": {
+      "actions_mean": 3.28,
+      "cases_with_damage": 0,
+      "errors_repaired": 1701,
+      "errors_total": 1743,
+      "estimator_passes": 551,
+      "failed_to_run": 0,
+      "ran": 600,
+      "share_errors_repaired": 0.9759,
+      "share_solved": 0.9417,
+      "solved": 565,
+      "solved_and_estimator_passes": 543,
+      "solved_both_audits": 565
+    },
+    "whole_refit": {
+      "failed_to_run": 0,
+      "ran": 35,
+      "solved_where_it_ran": 3,
+      "solved_with_the_plain_pass": 568
+    }
+  },
+  "by_class": {
+    "sparse_1": {
+      "both_passes": {
+        "cases": 300,
+        "clusters_only": 0,
+        "neither": 14,
+        "solved_by_both": 286,
+        "whole_only": 0
+      },
+      "cases": 300,
+      "clusters": {
+        "actions_mean": 3.8,
+        "cases_with_an_error_never_shown": 0,
+        "cases_with_damage": 0,
+        "episode_actions_max": 6,
+        "episodes": 509,
+        "episodes_by_errors_shown": {
+          "0": 1,
+          "1": 394,
+          "2": 86,
+          "3": 25,
+          "4": 3
+        },
+        "episodes_per_case_mean": 1.7,
+        "episodes_showing_an_error": 508,
+        "episodes_showing_an_error_solved": 468,
+        "episodes_showing_an_error_solved_and_region_passes": 442,
+        "episodes_showing_no_error": 1,
+        "errors_never_shown": 0,
+        "errors_repaired": 614,
+        "errors_total": 629,
+        "estimator_passes": 282,
+        "failed_to_run": 0,
+        "ran": 300,
+        "share_errors_repaired": 0.9762,
+        "share_solved": 0.9533,
+        "solved": 286,
+        "solved_and_estimator_passes": 278,
+        "solved_both_audits": 286,
+        "stop": {
+          "alarm_without_cluster": 7,
+          "episode_limit": 1,
+          "estimator_passes": 282,
+          "every_cluster_worked": 10
+        }
+      },
+      "errors": 629,
+      "second_fits_against_clusters": {
+        "cases": 300,
+        "clusters_only": 0,
+        "neither": 13,
+        "solved_by_both": 286,
+        "whole_only": 1
+      },
+      "whole": {
+        "actions_mean": 2.78,
+        "cases_with_damage": 0,
+        "errors_repaired": 613,
+        "errors_total": 629,
+        "estimator_passes": 282,
+        "failed_to_run": 0,
+        "ran": 300,
+        "share_errors_repaired": 0.9746,
+        "share_solved": 0.9533,
+        "solved": 286,
+        "solved_and_estimator_passes": 278,
+        "solved_both_audits": 286
+      },
+      "whole_refit": {
+        "failed_to_run": 0,
+        "ran": 14,
+        "solved_where_it_ran": 1,
+        "solved_with_the_plain_pass": 287
+      }
+    },
+    "sparse_2": {
+      "both_passes": {
+        "cases": 300,
+        "clusters_only": 2,
+        "neither": 19,
+        "solved_by_both": 279,
+        "whole_only": 0
+      },
+      "cases": 300,
+      "clusters": {
+        "actions_mean": 5.84,
+        "cases_with_an_error_never_shown": 1,
+        "cases_with_damage": 0,
+        "episode_actions_max": 9,
+        "episodes": 700,
+        "episodes_by_errors_shown": {
+          "0": 7,
+          "1": 449,
+          "2": 140,
+          "3": 58,
+          "4": 46
+        },
+        "episodes_per_case_mean": 2.33,
+        "episodes_showing_an_error": 693,
+        "episodes_showing_an_error_solved": 653,
+        "episodes_showing_an_error_solved_and_region_passes": 617,
+        "episodes_showing_no_error": 7,
+        "errors_never_shown": 2,
+        "errors_repaired": 1092,
+        "errors_total": 1114,
+        "estimator_passes": 272,
+        "failed_to_run": 0,
+        "ran": 300,
+        "share_errors_repaired": 0.9803,
+        "share_solved": 0.9367,
+        "solved": 281,
+        "solved_and_estimator_passes": 268,
+        "solved_both_audits": 281,
+        "stop": {
+          "alarm_without_cluster": 10,
+          "estimator_passes": 272,
+          "every_cluster_worked": 18
+        }
+      },
+      "errors": 1114,
+      "second_fits_against_clusters": {
+        "cases": 300,
+        "clusters_only": 1,
+        "neither": 18,
+        "solved_by_both": 280,
+        "whole_only": 1
+      },
+      "whole": {
+        "actions_mean": 3.79,
+        "cases_with_damage": 0,
+        "errors_repaired": 1088,
+        "errors_total": 1114,
+        "estimator_passes": 269,
+        "failed_to_run": 0,
+        "ran": 300,
+        "share_errors_repaired": 0.9767,
+        "share_solved": 0.93,
+        "solved": 279,
+        "solved_and_estimator_passes": 265,
+        "solved_both_audits": 279
+      },
+      "whole_refit": {
+        "failed_to_run": 0,
+        "ran": 21,
+        "solved_where_it_ran": 2,
+        "solved_with_the_plain_pass": 281
+      }
+    }
+  },
+  "by_class_and_error_count": {
+    "sparse_1": {
+      "1": {
+        "both_passes": {
+          "cases": 115,
+          "clusters_only": 0,
+          "neither": 4,
+          "solved_by_both": 111,
+          "whole_only": 0
+        },
+        "cases": 115,
+        "clusters": {
+          "actions_mean": 2.03,
+          "cases_with_an_error_never_shown": 0,
+          "cases_with_damage": 0,
+          "episode_actions_max": 3,
+          "episodes": 115,
+          "episodes_by_errors_shown": {
+            "1": 115
+          },
+          "episodes_per_case_mean": 1.0,
+          "episodes_showing_an_error": 115,
+          "episodes_showing_an_error_solved": 111,
+          "episodes_showing_an_error_solved_and_region_passes": 108,
+          "episodes_showing_no_error": 0,
+          "errors_never_shown": 0,
+          "errors_repaired": 111,
+          "errors_total": 115,
+          "estimator_passes": 108,
+          "failed_to_run": 0,
+          "ran": 115,
+          "share_errors_repaired": 0.9652,
+          "share_solved": 0.9652,
+          "solved": 111,
+          "solved_and_estimator_passes": 107,
+          "solved_both_audits": 111,
+          "stop": {
+            "alarm_without_cluster": 4,
+            "estimator_passes": 108,
+            "every_cluster_worked": 3
+          }
+        },
+        "errors": 115,
+        "second_fits_against_clusters": {
+          "cases": 115,
+          "clusters_only": 0,
+          "neither": 4,
+          "solved_by_both": 111,
+          "whole_only": 0
+        },
+        "whole": {
+          "actions_mean": 2.03,
+          "cases_with_damage": 0,
+          "errors_repaired": 111,
+          "errors_total": 115,
+          "estimator_passes": 108,
+          "failed_to_run": 0,
+          "ran": 115,
+          "share_errors_repaired": 0.9652,
+          "share_solved": 0.9652,
+          "solved": 111,
+          "solved_and_estimator_passes": 107,
+          "solved_both_audits": 111
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 4,
+          "solved_where_it_ran": 0,
+          "solved_with_the_plain_pass": 111
+        }
+      },
+      "2": {
+        "both_passes": {
+          "cases": 97,
+          "clusters_only": 0,
+          "neither": 1,
+          "solved_by_both": 96,
+          "whole_only": 0
+        },
+        "cases": 97,
+        "clusters": {
+          "actions_mean": 3.59,
+          "cases_with_an_error_never_shown": 0,
+          "cases_with_damage": 0,
+          "episode_actions_max": 5,
+          "episodes": 158,
+          "episodes_by_errors_shown": {
+            "1": 122,
+            "2": 36
+          },
+          "episodes_per_case_mean": 1.63,
+          "episodes_showing_an_error": 158,
+          "episodes_showing_an_error_solved": 157,
+          "episodes_showing_an_error_solved_and_region_passes": 146,
+          "episodes_showing_no_error": 0,
+          "errors_never_shown": 0,
+          "errors_repaired": 192,
+          "errors_total": 194,
+          "estimator_passes": 94,
+          "failed_to_run": 0,
+          "ran": 97,
+          "share_errors_repaired": 0.9897,
+          "share_solved": 0.9897,
+          "solved": 96,
+          "solved_and_estimator_passes": 94,
+          "solved_both_audits": 96,
+          "stop": {
+            "alarm_without_cluster": 2,
+            "estimator_passes": 94,
+            "every_cluster_worked": 1
+          }
+        },
+        "errors": 194,
+        "second_fits_against_clusters": {
+          "cases": 97,
+          "clusters_only": 0,
+          "neither": 1,
+          "solved_by_both": 96,
+          "whole_only": 0
+        },
+        "whole": {
+          "actions_mean": 2.87,
+          "cases_with_damage": 0,
+          "errors_repaired": 192,
+          "errors_total": 194,
+          "estimator_passes": 94,
+          "failed_to_run": 0,
+          "ran": 97,
+          "share_errors_repaired": 0.9897,
+          "share_solved": 0.9897,
+          "solved": 96,
+          "solved_and_estimator_passes": 94,
+          "solved_both_audits": 96
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 1,
+          "solved_where_it_ran": 0,
+          "solved_with_the_plain_pass": 96
+        }
+      },
+      "3": {
+        "both_passes": {
+          "cases": 54,
+          "clusters_only": 0,
+          "neither": 5,
+          "solved_by_both": 49,
+          "whole_only": 0
+        },
+        "cases": 54,
+        "clusters": {
+          "actions_mean": 4.96,
+          "cases_with_an_error_never_shown": 0,
+          "cases_with_damage": 0,
+          "episode_actions_max": 4,
+          "episodes": 116,
+          "episodes_by_errors_shown": {
+            "1": 81,
+            "2": 23,
+            "3": 12
+          },
+          "episodes_per_case_mean": 2.15,
+          "episodes_showing_an_error": 116,
+          "episodes_showing_an_error_solved": 110,
+          "episodes_showing_an_error_solved_and_region_passes": 104,
+          "episodes_showing_no_error": 0,
+          "errors_never_shown": 0,
+          "errors_repaired": 157,
+          "errors_total": 162,
+          "estimator_passes": 50,
+          "failed_to_run": 0,
+          "ran": 54,
+          "share_errors_repaired": 0.9691,
+          "share_solved": 0.9074,
+          "solved": 49,
+          "solved_and_estimator_passes": 48,
+          "solved_both_audits": 49,
+          "stop": {
+            "alarm_without_cluster": 1,
+            "estimator_passes": 50,
+            "every_cluster_worked": 3
+          }
+        },
+        "errors": 162,
+        "second_fits_against_clusters": {
+          "cases": 54,
+          "clusters_only": 0,
+          "neither": 4,
+          "solved_by_both": 49,
+          "whole_only": 1
+        },
+        "whole": {
+          "actions_mean": 3.37,
+          "cases_with_damage": 0,
+          "errors_repaired": 157,
+          "errors_total": 162,
+          "estimator_passes": 50,
+          "failed_to_run": 0,
+          "ran": 54,
+          "share_errors_repaired": 0.9691,
+          "share_solved": 0.9074,
+          "solved": 49,
+          "solved_and_estimator_passes": 48,
+          "solved_both_audits": 49
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 5,
+          "solved_where_it_ran": 1,
+          "solved_with_the_plain_pass": 50
+        }
+      },
+      "4": {
+        "both_passes": {
+          "cases": 18,
+          "clusters_only": 0,
+          "neither": 1,
+          "solved_by_both": 17,
+          "whole_only": 0
+        },
+        "cases": 18,
+        "clusters": {
+          "actions_mean": 6.22,
+          "cases_with_an_error_never_shown": 0,
+          "cases_with_damage": 0,
+          "episode_actions_max": 4,
+          "episodes": 48,
+          "episodes_by_errors_shown": {
+            "1": 28,
+            "2": 16,
+            "3": 4
+          },
+          "episodes_per_case_mean": 2.67,
+          "episodes_showing_an_error": 48,
+          "episodes_showing_an_error_solved": 47,
+          "episodes_showing_an_error_solved_and_region_passes": 45,
+          "episodes_showing_no_error": 0,
+          "errors_never_shown": 0,
+          "errors_repaired": 71,
+          "errors_total": 72,
+          "estimator_passes": 18,
+          "failed_to_run": 0,
+          "ran": 18,
+          "share_errors_repaired": 0.9861,
+          "share_solved": 0.9444,
+          "solved": 17,
+          "solved_and_estimator_passes": 17,
+          "solved_both_audits": 17,
+          "stop": {
+            "estimator_passes": 18
+          }
+        },
+        "errors": 72,
+        "second_fits_against_clusters": {
+          "cases": 18,
+          "clusters_only": 0,
+          "neither": 1,
+          "solved_by_both": 17,
+          "whole_only": 0
+        },
+        "whole": {
+          "actions_mean": 3.61,
+          "cases_with_damage": 0,
+          "errors_repaired": 71,
+          "errors_total": 72,
+          "estimator_passes": 18,
+          "failed_to_run": 0,
+          "ran": 18,
+          "share_errors_repaired": 0.9861,
+          "share_solved": 0.9444,
+          "solved": 17,
+          "solved_and_estimator_passes": 17,
+          "solved_both_audits": 17
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 1,
+          "solved_where_it_ran": 0,
+          "solved_with_the_plain_pass": 17
+        }
+      },
+      "5": {
+        "both_passes": {
+          "cases": 11,
+          "clusters_only": 0,
+          "neither": 3,
+          "solved_by_both": 8,
+          "whole_only": 0
+        },
+        "cases": 11,
+        "clusters": {
+          "actions_mean": 12.64,
+          "cases_with_an_error_never_shown": 0,
+          "cases_with_damage": 0,
+          "episode_actions_max": 5,
+          "episodes": 57,
+          "episodes_by_errors_shown": {
+            "1": 42,
+            "2": 7,
+            "3": 7,
+            "4": 1
+          },
+          "episodes_per_case_mean": 5.18,
+          "episodes_showing_an_error": 57,
+          "episodes_showing_an_error_solved": 29,
+          "episodes_showing_an_error_solved_and_region_passes": 26,
+          "episodes_showing_no_error": 0,
+          "errors_never_shown": 0,
+          "errors_repaired": 52,
+          "errors_total": 55,
+          "estimator_passes": 8,
+          "failed_to_run": 0,
+          "ran": 11,
+          "share_errors_repaired": 0.9455,
+          "share_solved": 0.7273,
+          "solved": 8,
+          "solved_and_estimator_passes": 8,
+          "solved_both_audits": 8,
+          "stop": {
+            "episode_limit": 1,
+            "estimator_passes": 8,
+            "every_cluster_worked": 2
+          }
+        },
+        "errors": 55,
+        "second_fits_against_clusters": {
+          "cases": 11,
+          "clusters_only": 0,
+          "neither": 3,
+          "solved_by_both": 8,
+          "whole_only": 0
+        },
+        "whole": {
+          "actions_mean": 4.45,
+          "cases_with_damage": 0,
+          "errors_repaired": 51,
+          "errors_total": 55,
+          "estimator_passes": 8,
+          "failed_to_run": 0,
+          "ran": 11,
+          "share_errors_repaired": 0.9273,
+          "share_solved": 0.7273,
+          "solved": 8,
+          "solved_and_estimator_passes": 8,
+          "solved_both_audits": 8
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 3,
+          "solved_where_it_ran": 0,
+          "solved_with_the_plain_pass": 8
+        }
+      },
+      "6": {
+        "both_passes": {
+          "cases": 4,
+          "clusters_only": 0,
+          "neither": 0,
+          "solved_by_both": 4,
+          "whole_only": 0
+        },
+        "cases": 4,
+        "clusters": {
+          "actions_mean": 7.75,
+          "cases_with_an_error_never_shown": 0,
+          "cases_with_damage": 0,
+          "episode_actions_max": 6,
+          "episodes": 11,
+          "episodes_by_errors_shown": {
+            "0": 1,
+            "1": 4,
+            "2": 3,
+            "3": 1,
+            "4": 2
+          },
+          "episodes_per_case_mean": 2.75,
+          "episodes_showing_an_error": 10,
+          "episodes_showing_an_error_solved": 10,
+          "episodes_showing_an_error_solved_and_region_passes": 9,
+          "episodes_showing_no_error": 1,
+          "errors_never_shown": 0,
+          "errors_repaired": 24,
+          "errors_total": 24,
+          "estimator_passes": 3,
+          "failed_to_run": 0,
+          "ran": 4,
+          "share_errors_repaired": 1.0,
+          "share_solved": 1.0,
+          "solved": 4,
+          "solved_and_estimator_passes": 3,
+          "solved_both_audits": 4,
+          "stop": {
+            "estimator_passes": 3,
+            "every_cluster_worked": 1
+          }
+        },
+        "errors": 24,
+        "second_fits_against_clusters": {
+          "cases": 4,
+          "clusters_only": 0,
+          "neither": 0,
+          "solved_by_both": 4,
+          "whole_only": 0
+        },
+        "whole": {
+          "actions_mean": 5.5,
+          "cases_with_damage": 0,
+          "errors_repaired": 24,
+          "errors_total": 24,
+          "estimator_passes": 3,
+          "failed_to_run": 0,
+          "ran": 4,
+          "share_errors_repaired": 1.0,
+          "share_solved": 1.0,
+          "solved": 4,
+          "solved_and_estimator_passes": 3,
+          "solved_both_audits": 4
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 0,
+          "solved_where_it_ran": 0,
+          "solved_with_the_plain_pass": 4
+        }
+      },
+      "7": {
+        "both_passes": {
+          "cases": 1,
+          "clusters_only": 0,
+          "neither": 0,
+          "solved_by_both": 1,
+          "whole_only": 0
+        },
+        "cases": 1,
+        "clusters": {
+          "actions_mean": 10.0,
+          "cases_with_an_error_never_shown": 0,
+          "cases_with_damage": 0,
+          "episode_actions_max": 3,
+          "episodes": 4,
+          "episodes_by_errors_shown": {
+            "1": 2,
+            "2": 1,
+            "3": 1
+          },
+          "episodes_per_case_mean": 4.0,
+          "episodes_showing_an_error": 4,
+          "episodes_showing_an_error_solved": 4,
+          "episodes_showing_an_error_solved_and_region_passes": 4,
+          "episodes_showing_no_error": 0,
+          "errors_never_shown": 0,
+          "errors_repaired": 7,
+          "errors_total": 7,
+          "estimator_passes": 1,
+          "failed_to_run": 0,
+          "ran": 1,
+          "share_errors_repaired": 1.0,
+          "share_solved": 1.0,
+          "solved": 1,
+          "solved_and_estimator_passes": 1,
+          "solved_both_audits": 1,
+          "stop": {
+            "estimator_passes": 1
+          }
+        },
+        "errors": 7,
+        "second_fits_against_clusters": {
+          "cases": 1,
+          "clusters_only": 0,
+          "neither": 0,
+          "solved_by_both": 1,
+          "whole_only": 0
+        },
+        "whole": {
+          "actions_mean": 4.0,
+          "cases_with_damage": 0,
+          "errors_repaired": 7,
+          "errors_total": 7,
+          "estimator_passes": 1,
+          "failed_to_run": 0,
+          "ran": 1,
+          "share_errors_repaired": 1.0,
+          "share_solved": 1.0,
+          "solved": 1,
+          "solved_and_estimator_passes": 1,
+          "solved_both_audits": 1
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 0,
+          "solved_where_it_ran": 0,
+          "solved_with_the_plain_pass": 1
+        }
+      }
+    },
+    "sparse_2": {
+      "1": {
+        "both_passes": {
+          "cases": 24,
+          "clusters_only": 0,
+          "neither": 1,
+          "solved_by_both": 23,
+          "whole_only": 0
+        },
+        "cases": 24,
+        "clusters": {
+          "actions_mean": 2.04,
+          "cases_with_an_error_never_shown": 0,
+          "cases_with_damage": 0,
+          "episode_actions_max": 3,
+          "episodes": 24,
+          "episodes_by_errors_shown": {
+            "1": 24
+          },
+          "episodes_per_case_mean": 1.0,
+          "episodes_showing_an_error": 24,
+          "episodes_showing_an_error_solved": 23,
+          "episodes_showing_an_error_solved_and_region_passes": 22,
+          "episodes_showing_no_error": 0,
+          "errors_never_shown": 0,
+          "errors_repaired": 23,
+          "errors_total": 24,
+          "estimator_passes": 21,
+          "failed_to_run": 0,
+          "ran": 24,
+          "share_errors_repaired": 0.9583,
+          "share_solved": 0.9583,
+          "solved": 23,
+          "solved_and_estimator_passes": 21,
+          "solved_both_audits": 23,
+          "stop": {
+            "alarm_without_cluster": 2,
+            "estimator_passes": 21,
+            "every_cluster_worked": 1
+          }
+        },
+        "errors": 24,
+        "second_fits_against_clusters": {
+          "cases": 24,
+          "clusters_only": 0,
+          "neither": 1,
+          "solved_by_both": 23,
+          "whole_only": 0
+        },
+        "whole": {
+          "actions_mean": 2.04,
+          "cases_with_damage": 0,
+          "errors_repaired": 23,
+          "errors_total": 24,
+          "estimator_passes": 21,
+          "failed_to_run": 0,
+          "ran": 24,
+          "share_errors_repaired": 0.9583,
+          "share_solved": 0.9583,
+          "solved": 23,
+          "solved_and_estimator_passes": 21,
+          "solved_both_audits": 23
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 1,
+          "solved_where_it_ran": 0,
+          "solved_with_the_plain_pass": 23
+        }
+      },
+      "10": {
+        "both_passes": {
+          "cases": 1,
+          "clusters_only": 0,
+          "neither": 0,
+          "solved_by_both": 1,
+          "whole_only": 0
+        },
+        "cases": 1,
+        "clusters": {
+          "actions_mean": 9.0,
+          "cases_with_an_error_never_shown": 0,
+          "cases_with_damage": 0,
+          "episode_actions_max": 5,
+          "episodes": 3,
+          "episodes_by_errors_shown": {
+            "1": 1,
+            "2": 1,
+            "4": 1
+          },
+          "episodes_per_case_mean": 3.0,
+          "episodes_showing_an_error": 3,
+          "episodes_showing_an_error_solved": 3,
+          "episodes_showing_an_error_solved_and_region_passes": 3,
+          "episodes_showing_no_error": 0,
+          "errors_never_shown": 0,
+          "errors_repaired": 10,
+          "errors_total": 10,
+          "estimator_passes": 1,
+          "failed_to_run": 0,
+          "ran": 1,
+          "share_errors_repaired": 1.0,
+          "share_solved": 1.0,
+          "solved": 1,
+          "solved_and_estimator_passes": 1,
+          "solved_both_audits": 1,
+          "stop": {
+            "estimator_passes": 1
+          }
+        },
+        "errors": 10,
+        "second_fits_against_clusters": {
+          "cases": 1,
+          "clusters_only": 0,
+          "neither": 0,
+          "solved_by_both": 1,
+          "whole_only": 0
+        },
+        "whole": {
+          "actions_mean": 5.0,
+          "cases_with_damage": 0,
+          "errors_repaired": 10,
+          "errors_total": 10,
+          "estimator_passes": 1,
+          "failed_to_run": 0,
+          "ran": 1,
+          "share_errors_repaired": 1.0,
+          "share_solved": 1.0,
+          "solved": 1,
+          "solved_and_estimator_passes": 1,
+          "solved_both_audits": 1
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 0,
+          "solved_where_it_ran": 0,
+          "solved_with_the_plain_pass": 1
+        }
+      },
+      "2": {
+        "both_passes": {
+          "cases": 68,
+          "clusters_only": 0,
+          "neither": 2,
+          "solved_by_both": 66,
+          "whole_only": 0
+        },
+        "cases": 68,
+        "clusters": {
+          "actions_mean": 3.76,
+          "cases_with_an_error_never_shown": 0,
+          "cases_with_damage": 0,
+          "episode_actions_max": 4,
+          "episodes": 119,
+          "episodes_by_errors_shown": {
+            "0": 1,
+            "1": 98,
+            "2": 20
+          },
+          "episodes_per_case_mean": 1.75,
+          "episodes_showing_an_error": 118,
+          "episodes_showing_an_error_solved": 114,
+          "episodes_showing_an_error_solved_and_region_passes": 110,
+          "episodes_showing_no_error": 1,
+          "errors_never_shown": 0,
+          "errors_repaired": 134,
+          "errors_total": 136,
+          "estimator_passes": 64,
+          "failed_to_run": 0,
+          "ran": 68,
+          "share_errors_repaired": 0.9853,
+          "share_solved": 0.9706,
+          "solved": 66,
+          "solved_and_estimator_passes": 64,
+          "solved_both_audits": 66,
+          "stop": {
+            "alarm_without_cluster": 1,
+            "estimator_passes": 64,
+            "every_cluster_worked": 3
+          }
+        },
+        "errors": 136,
+        "second_fits_against_clusters": {
+          "cases": 68,
+          "clusters_only": 0,
+          "neither": 2,
+          "solved_by_both": 66,
+          "whole_only": 0
+        },
+        "whole": {
+          "actions_mean": 2.81,
+          "cases_with_damage": 0,
+          "errors_repaired": 134,
+          "errors_total": 136,
+          "estimator_passes": 64,
+          "failed_to_run": 0,
+          "ran": 68,
+          "share_errors_repaired": 0.9853,
+          "share_solved": 0.9706,
+          "solved": 66,
+          "solved_and_estimator_passes": 64,
+          "solved_both_audits": 66
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 2,
+          "solved_where_it_ran": 0,
+          "solved_with_the_plain_pass": 66
+        }
+      },
+      "3": {
+        "both_passes": {
+          "cases": 63,
+          "clusters_only": 0,
+          "neither": 3,
+          "solved_by_both": 60,
+          "whole_only": 0
+        },
+        "cases": 63,
+        "clusters": {
+          "actions_mean": 5.17,
+          "cases_with_an_error_never_shown": 0,
+          "cases_with_damage": 0,
+          "episode_actions_max": 4,
+          "episodes": 140,
+          "episodes_by_errors_shown": {
+            "0": 1,
+            "1": 94,
+            "2": 37,
+            "3": 8
+          },
+          "episodes_per_case_mean": 2.22,
+          "episodes_showing_an_error": 139,
+          "episodes_showing_an_error_solved": 133,
+          "episodes_showing_an_error_solved_and_region_passes": 126,
+          "episodes_showing_no_error": 1,
+          "errors_never_shown": 0,
+          "errors_repaired": 185,
+          "errors_total": 189,
+          "estimator_passes": 59,
+          "failed_to_run": 0,
+          "ran": 63,
+          "share_errors_repaired": 0.9788,
+          "share_solved": 0.9524,
+          "solved": 60,
+          "solved_and_estimator_passes": 58,
+          "solved_both_audits": 60,
+          "stop": {
+            "alarm_without_cluster": 1,
+            "estimator_passes": 59,
+            "every_cluster_worked": 3
+          }
+        },
+        "errors": 189,
+        "second_fits_against_clusters": {
+          "cases": 63,
+          "clusters_only": 0,
+          "neither": 3,
+          "solved_by_both": 60,
+          "whole_only": 0
+        },
+        "whole": {
+          "actions_mean": 3.48,
+          "cases_with_damage": 0,
+          "errors_repaired": 185,
+          "errors_total": 189,
+          "estimator_passes": 59,
+          "failed_to_run": 0,
+          "ran": 63,
+          "share_errors_repaired": 0.9788,
+          "share_solved": 0.9524,
+          "solved": 60,
+          "solved_and_estimator_passes": 58,
+          "solved_both_audits": 60
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 3,
+          "solved_where_it_ran": 0,
+          "solved_with_the_plain_pass": 60
+        }
+      },
+      "4": {
+        "both_passes": {
+          "cases": 50,
+          "clusters_only": 1,
+          "neither": 2,
+          "solved_by_both": 47,
+          "whole_only": 0
+        },
+        "cases": 50,
+        "clusters": {
+          "actions_mean": 6.42,
+          "cases_with_an_error_never_shown": 0,
+          "cases_with_damage": 0,
+          "episode_actions_max": 5,
+          "episodes": 132,
+          "episodes_by_errors_shown": {
+            "0": 2,
+            "1": 82,
+            "2": 26,
+            "3": 17,
+            "4": 5
+          },
+          "episodes_per_case_mean": 2.64,
+          "episodes_showing_an_error": 130,
+          "episodes_showing_an_error_solved": 124,
+          "episodes_showing_an_error_solved_and_region_passes": 115,
+          "episodes_showing_no_error": 2,
+          "errors_never_shown": 0,
+          "errors_repaired": 198,
+          "errors_total": 200,
+          "estimator_passes": 44,
+          "failed_to_run": 0,
+          "ran": 50,
+          "share_errors_repaired": 0.99,
+          "share_solved": 0.96,
+          "solved": 48,
+          "solved_and_estimator_passes": 44,
+          "solved_both_audits": 48,
+          "stop": {
+            "alarm_without_cluster": 2,
+            "estimator_passes": 44,
+            "every_cluster_worked": 4
+          }
+        },
+        "errors": 200,
+        "second_fits_against_clusters": {
+          "cases": 50,
+          "clusters_only": 0,
+          "neither": 2,
+          "solved_by_both": 48,
+          "whole_only": 0
+        },
+        "whole": {
+          "actions_mean": 3.82,
+          "cases_with_damage": 0,
+          "errors_repaired": 195,
+          "errors_total": 200,
+          "estimator_passes": 43,
+          "failed_to_run": 0,
+          "ran": 50,
+          "share_errors_repaired": 0.975,
+          "share_solved": 0.94,
+          "solved": 47,
+          "solved_and_estimator_passes": 43,
+          "solved_both_audits": 47
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 3,
+          "solved_where_it_ran": 1,
+          "solved_with_the_plain_pass": 48
+        }
+      },
+      "5": {
+        "both_passes": {
+          "cases": 52,
+          "clusters_only": 0,
+          "neither": 6,
+          "solved_by_both": 46,
+          "whole_only": 0
+        },
+        "cases": 52,
+        "clusters": {
+          "actions_mean": 7.79,
+          "cases_with_an_error_never_shown": 1,
+          "cases_with_damage": 0,
+          "episode_actions_max": 6,
+          "episodes": 158,
+          "episodes_by_errors_shown": {
+            "0": 1,
+            "1": 96,
+            "2": 32,
+            "3": 17,
+            "4": 12
+          },
+          "episodes_per_case_mean": 3.04,
+          "episodes_showing_an_error": 157,
+          "episodes_showing_an_error_solved": 145,
+          "episodes_showing_an_error_solved_and_region_passes": 136,
+          "episodes_showing_no_error": 1,
+          "errors_never_shown": 2,
+          "errors_repaired": 252,
+          "errors_total": 260,
+          "estimator_passes": 47,
+          "failed_to_run": 0,
+          "ran": 52,
+          "share_errors_repaired": 0.9692,
+          "share_solved": 0.8846,
+          "solved": 46,
+          "solved_and_estimator_passes": 45,
+          "solved_both_audits": 46,
+          "stop": {
+            "alarm_without_cluster": 2,
+            "estimator_passes": 47,
+            "every_cluster_worked": 3
+          }
+        },
+        "errors": 260,
+        "second_fits_against_clusters": {
+          "cases": 52,
+          "clusters_only": 0,
+          "neither": 5,
+          "solved_by_both": 46,
+          "whole_only": 1
+        },
+        "whole": {
+          "actions_mean": 4.65,
+          "cases_with_damage": 0,
+          "errors_repaired": 252,
+          "errors_total": 260,
+          "estimator_passes": 46,
+          "failed_to_run": 0,
+          "ran": 52,
+          "share_errors_repaired": 0.9692,
+          "share_solved": 0.8846,
+          "solved": 46,
+          "solved_and_estimator_passes": 44,
+          "solved_both_audits": 46
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 6,
+          "solved_where_it_ran": 1,
+          "solved_with_the_plain_pass": 47
+        }
+      },
+      "6": {
+        "both_passes": {
+          "cases": 14,
+          "clusters_only": 0,
+          "neither": 3,
+          "solved_by_both": 11,
+          "whole_only": 0
+        },
+        "cases": 14,
+        "clusters": {
+          "actions_mean": 8.79,
+          "cases_with_an_error_never_shown": 0,
+          "cases_with_damage": 0,
+          "episode_actions_max": 7,
+          "episodes": 39,
+          "episodes_by_errors_shown": {
+            "0": 1,
+            "1": 17,
+            "2": 9,
+            "3": 3,
+            "4": 9
+          },
+          "episodes_per_case_mean": 2.79,
+          "episodes_showing_an_error": 38,
+          "episodes_showing_an_error_solved": 32,
+          "episodes_showing_an_error_solved_and_region_passes": 29,
+          "episodes_showing_no_error": 1,
+          "errors_never_shown": 0,
+          "errors_repaired": 81,
+          "errors_total": 84,
+          "estimator_passes": 10,
+          "failed_to_run": 0,
+          "ran": 14,
+          "share_errors_repaired": 0.9643,
+          "share_solved": 0.7857,
+          "solved": 11,
+          "solved_and_estimator_passes": 10,
+          "solved_both_audits": 11,
+          "stop": {
+            "alarm_without_cluster": 1,
+            "estimator_passes": 10,
+            "every_cluster_worked": 3
+          }
+        },
+        "errors": 84,
+        "second_fits_against_clusters": {
+          "cases": 14,
+          "clusters_only": 0,
+          "neither": 3,
+          "solved_by_both": 11,
+          "whole_only": 0
+        },
+        "whole": {
+          "actions_mean": 5.64,
+          "cases_with_damage": 0,
+          "errors_repaired": 81,
+          "errors_total": 84,
+          "estimator_passes": 10,
+          "failed_to_run": 0,
+          "ran": 14,
+          "share_errors_repaired": 0.9643,
+          "share_solved": 0.7857,
+          "solved": 11,
+          "solved_and_estimator_passes": 10,
+          "solved_both_audits": 11
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 3,
+          "solved_where_it_ran": 0,
+          "solved_with_the_plain_pass": 11
+        }
+      },
+      "7": {
+        "both_passes": {
+          "cases": 17,
+          "clusters_only": 0,
+          "neither": 1,
+          "solved_by_both": 16,
+          "whole_only": 0
+        },
+        "cases": 17,
+        "clusters": {
+          "actions_mean": 9.71,
+          "cases_with_an_error_never_shown": 0,
+          "cases_with_damage": 0,
+          "episode_actions_max": 7,
+          "episodes": 61,
+          "episodes_by_errors_shown": {
+            "0": 1,
+            "1": 31,
+            "2": 12,
+            "3": 8,
+            "4": 9
+          },
+          "episodes_per_case_mean": 3.59,
+          "episodes_showing_an_error": 60,
+          "episodes_showing_an_error_solved": 57,
+          "episodes_showing_an_error_solved_and_region_passes": 55,
+          "episodes_showing_no_error": 1,
+          "errors_never_shown": 0,
+          "errors_repaired": 118,
+          "errors_total": 119,
+          "estimator_passes": 15,
+          "failed_to_run": 0,
+          "ran": 17,
+          "share_errors_repaired": 0.9916,
+          "share_solved": 0.9412,
+          "solved": 16,
+          "solved_and_estimator_passes": 15,
+          "solved_both_audits": 16,
+          "stop": {
+            "alarm_without_cluster": 1,
+            "estimator_passes": 15,
+            "every_cluster_worked": 1
+          }
+        },
+        "errors": 119,
+        "second_fits_against_clusters": {
+          "cases": 17,
+          "clusters_only": 0,
+          "neither": 1,
+          "solved_by_both": 16,
+          "whole_only": 0
+        },
+        "whole": {
+          "actions_mean": 4.88,
+          "cases_with_damage": 0,
+          "errors_repaired": 118,
+          "errors_total": 119,
+          "estimator_passes": 15,
+          "failed_to_run": 0,
+          "ran": 17,
+          "share_errors_repaired": 0.9916,
+          "share_solved": 0.9412,
+          "solved": 16,
+          "solved_and_estimator_passes": 15,
+          "solved_both_audits": 16
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 1,
+          "solved_where_it_ran": 0,
+          "solved_with_the_plain_pass": 16
+        }
+      },
+      "8": {
+        "both_passes": {
+          "cases": 7,
+          "clusters_only": 0,
+          "neither": 1,
+          "solved_by_both": 6,
+          "whole_only": 0
+        },
+        "cases": 7,
+        "clusters": {
+          "actions_mean": 8.71,
+          "cases_with_an_error_never_shown": 0,
+          "cases_with_damage": 0,
+          "episode_actions_max": 7,
+          "episodes": 15,
+          "episodes_by_errors_shown": {
+            "1": 3,
+            "2": 2,
+            "3": 4,
+            "4": 6
+          },
+          "episodes_per_case_mean": 2.14,
+          "episodes_showing_an_error": 15,
+          "episodes_showing_an_error_solved": 13,
+          "episodes_showing_an_error_solved_and_region_passes": 12,
+          "episodes_showing_no_error": 0,
+          "errors_never_shown": 0,
+          "errors_repaired": 55,
+          "errors_total": 56,
+          "estimator_passes": 7,
+          "failed_to_run": 0,
+          "ran": 7,
+          "share_errors_repaired": 0.9821,
+          "share_solved": 0.8571,
+          "solved": 6,
+          "solved_and_estimator_passes": 6,
+          "solved_both_audits": 6,
+          "stop": {
+            "estimator_passes": 7
+          }
+        },
+        "errors": 56,
+        "second_fits_against_clusters": {
+          "cases": 7,
+          "clusters_only": 0,
+          "neither": 1,
+          "solved_by_both": 6,
+          "whole_only": 0
+        },
+        "whole": {
+          "actions_mean": 6.57,
+          "cases_with_damage": 0,
+          "errors_repaired": 55,
+          "errors_total": 56,
+          "estimator_passes": 6,
+          "failed_to_run": 0,
+          "ran": 7,
+          "share_errors_repaired": 0.9821,
+          "share_solved": 0.8571,
+          "solved": 6,
+          "solved_and_estimator_passes": 6,
+          "solved_both_audits": 6
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 1,
+          "solved_where_it_ran": 0,
+          "solved_with_the_plain_pass": 6
+        }
+      },
+      "9": {
+        "both_passes": {
+          "cases": 4,
+          "clusters_only": 1,
+          "neither": 0,
+          "solved_by_both": 3,
+          "whole_only": 0
+        },
+        "cases": 4,
+        "clusters": {
+          "actions_mean": 9.5,
+          "cases_with_an_error_never_shown": 0,
+          "cases_with_damage": 0,
+          "episode_actions_max": 9,
+          "episodes": 9,
+          "episodes_by_errors_shown": {
+            "1": 3,
+            "2": 1,
+            "3": 1,
+            "4": 4
+          },
+          "episodes_per_case_mean": 2.25,
+          "episodes_showing_an_error": 9,
+          "episodes_showing_an_error_solved": 9,
+          "episodes_showing_an_error_solved_and_region_passes": 9,
+          "episodes_showing_no_error": 0,
+          "errors_never_shown": 0,
+          "errors_repaired": 36,
+          "errors_total": 36,
+          "estimator_passes": 4,
+          "failed_to_run": 0,
+          "ran": 4,
+          "share_errors_repaired": 1.0,
+          "share_solved": 1.0,
+          "solved": 4,
+          "solved_and_estimator_passes": 4,
+          "solved_both_audits": 4,
+          "stop": {
+            "estimator_passes": 4
+          }
+        },
+        "errors": 36,
+        "second_fits_against_clusters": {
+          "cases": 4,
+          "clusters_only": 1,
+          "neither": 0,
+          "solved_by_both": 3,
+          "whole_only": 0
+        },
+        "whole": {
+          "actions_mean": 7.75,
+          "cases_with_damage": 0,
+          "errors_repaired": 35,
+          "errors_total": 36,
+          "estimator_passes": 4,
+          "failed_to_run": 0,
+          "ran": 4,
+          "share_errors_repaired": 0.9722,
+          "share_solved": 0.75,
+          "solved": 3,
+          "solved_and_estimator_passes": 3,
+          "solved_both_audits": 3
+        },
+        "whole_refit": {
+          "failed_to_run": 0,
+          "ran": 1,
+          "solved_where_it_ran": 0,
+          "solved_with_the_plain_pass": 3
+        }
+      }
+    }
+  },
+  "options": {
+    "max_actions": 16,
+    "max_orders": 6,
+    "passes": [
+      "whole",
+      "clusters"
+    ]
+  },
+  "seconds": 1187.5,
+  "suite": "output\\sparse_errors_20261222\\suite"
+}
