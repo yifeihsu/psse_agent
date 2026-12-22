@@ -309,6 +309,31 @@ def prepare_research_examples(
     )
 
 
+def _canonicalize_module_buffers(model: Any) -> int:
+    """Sort every submodule's ``_buffers`` dict by key name in-place.
+
+    Transformers 5.10.4 ``Gemma4*TextRotaryEmbedding`` registers ``{layer_type}_inv_freq`` while iterating over
+    ``set(config.layer_types)``.  If two DDP ranks iterate that ``set`` in different orders, PyTorch DDP's positional
+    coalesced buffer broadcast overwrites Rank > 0's RoPE frequency tables with mismatched slices.  Sorting ``_buffers``
+    before DDP wrapping guarantees deterministic buffer order across all ranks even without ``PYTHONHASHSEED=0``.
+    """
+    modules = getattr(model, "modules", None)
+    if not callable(modules):
+        return 0
+    reordered = 0
+    for submodule in modules():
+        buffers = getattr(submodule, "_buffers", None)
+        if isinstance(buffers, dict) and len(buffers) > 1:
+            keys = list(buffers.keys())
+            sorted_keys = sorted(keys)
+            if keys != sorted_keys:
+                reordered += 1
+            ordered = {key: buffers[key] for key in sorted_keys}
+            buffers.clear()
+            buffers.update(ordered)
+    return reordered
+
+
 def _load_research_base(
     settings: ResearchTrainerSettings,
     *,
@@ -370,6 +395,7 @@ def _load_research_base(
         raise GateError(
             "Loaded research model lacks required capabilities: " + ", ".join(missing)
         )
+    _canonicalize_module_buffers(model)
     return model
 
 
@@ -861,6 +887,47 @@ def _trainable_lora_digest(model: Any) -> dict[str, Any]:
     }
 
 
+def _model_buffers_digest(model: Any) -> dict[str, Any]:
+    """Compute a deterministic SHA-256 and ordered name/shape summary over all registered buffers (e.g., RoPE inv_freq)."""
+    try:
+        import torch
+    except Exception:
+        return {"available": False}
+    named_buffers = getattr(model, "named_buffers", None)
+    if not callable(named_buffers):
+        return {"available": False}
+    ordered_items: list[tuple[str, Any]] = []
+    for raw_name, buffer in named_buffers():
+        if buffer is not None and hasattr(buffer, "detach"):
+            ordered_items.append((_clean_trainable_param_name(raw_name), buffer))
+    if not ordered_items:
+        return {"available": True, "buffer_count": 0, "sha256": hashlib.sha256(b"").hexdigest(), "ordered_names": []}
+    pos_hasher = hashlib.sha256()
+    named_hasher = hashlib.sha256()
+    nonfinite_buffers = 0
+    ordered_summary: list[str] = []
+    for clean_name, buffer in ordered_items:
+        detached = buffer.detach()
+        cpu_f32 = detached.to(device="cpu", dtype=torch.float32).contiguous()
+        if not bool(torch.isfinite(cpu_f32).all()):
+            nonfinite_buffers += 1
+        shape_str = str(tuple(cpu_f32.shape))
+        ordered_summary.append(f"{clean_name}:{shape_str}:nz={int((cpu_f32 != 0).sum().item())}")
+        pos_hasher.update(clean_name.encode("utf-8") + b"\0" + shape_str.encode("utf-8") + b"\0" + cpu_f32.numpy().tobytes())
+    for clean_name, buffer in sorted(ordered_items, key=lambda pair: pair[0]):
+        cpu_f32 = buffer.detach().to(device="cpu", dtype=torch.float32).contiguous()
+        shape_str = str(tuple(cpu_f32.shape))
+        named_hasher.update(clean_name.encode("utf-8") + b"\0" + shape_str.encode("utf-8") + b"\0" + cpu_f32.numpy().tobytes())
+    return {
+        "available": True,
+        "buffer_count": len(ordered_items),
+        "positional_sha256": pos_hasher.hexdigest(),
+        "named_sha256": named_hasher.hexdigest(),
+        "nonfinite_buffers": nonfinite_buffers,
+        "ordered_buffers": ordered_summary[:16],
+    }
+
+
 def _install_rank_telemetry(
     trainer: Any,
     *,
@@ -880,6 +947,8 @@ def _install_rank_telemetry(
         "local_rank": int(local_rank),
         "world_size": int(world_size),
         "pid": os.getpid(),
+        "pythonhashseed": os.environ.get("PYTHONHASHSEED"),
+        "pre_ddp_buffers": _model_buffers_digest(model),
         "memory_phases": dict(memory_phases),
         "micro_batches": [],
     }
@@ -965,6 +1034,7 @@ def _install_rank_telemetry(
                     telemetry["on_train_begin"] = {
                         "global_step": int(getattr(state, "global_step", 0)),
                         "lora": _trainable_lora_digest(live_model),
+                        "buffers": _model_buffers_digest(live_model),
                         "optimizer_state_count": len(opt_state) if isinstance(opt_state, Mapping) else 0,
                         "optimizer_steps": sorted(step_values)[:4],
                         "memory": _process_memory_snapshot(),

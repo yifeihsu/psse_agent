@@ -922,6 +922,39 @@ class MultiGpuAdapterAndMemoryTests(unittest.TestCase):
             self.assertEqual(persisted["on_train_end"]["global_step"], 3)
             self.assertIs(telemetry["rank"], 1)
 
+    def test_canonicalize_module_buffers_sorts_unordered_rope_buffers_for_ddp(self) -> None:
+        import torch
+
+        sliding = torch.linspace(1.0, 1e-4, 128)
+        full = torch.cat([torch.linspace(1.0, 1e-6, 64), torch.zeros(192)])
+
+        def build(order):
+            root = torch.nn.Module()
+            rot = torch.nn.Module()
+            for name in order:
+                buf = full if name == "full_attention" else sliding
+                rot.register_buffer(f"{name}_inv_freq", buf.clone(), persistent=False)
+                rot.register_buffer(f"{name}_original_inv_freq", buf.clone(), persistent=False)
+            root.rotary_emb = rot
+            return root
+
+        rank0_model = build(("full_attention", "sliding_attention"))
+        rank1_model = build(("sliding_attention", "full_attention"))
+        self.assertNotEqual(
+            [name for name, _ in rank0_model.named_buffers()],
+            [name for name, _ in rank1_model.named_buffers()],
+        )
+        self.assertEqual(research_cli._canonicalize_module_buffers(rank0_model), 0)
+        self.assertEqual(research_cli._canonicalize_module_buffers(rank1_model), 1)
+        self.assertEqual(
+            [name for name, _ in rank0_model.named_buffers()],
+            [name for name, _ in rank1_model.named_buffers()],
+        )
+        d0 = research_cli._model_buffers_digest(rank0_model)
+        d1 = research_cli._model_buffers_digest(rank1_model)
+        self.assertEqual(d0["positional_sha256"], d1["positional_sha256"])
+        self.assertEqual(d0["buffer_count"], 4)
+
 
 if __name__ == "__main__":
     unittest.main()

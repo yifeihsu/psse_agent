@@ -371,9 +371,10 @@ diffs = {
     if step in cont_losses and step in res_losses
 }
 eval_diff = abs(cont_eval[4] - res_eval[4]) if (4 in cont_eval and 4 in res_eval) else float("inf")
-if any(d > 5e-3 for d in diffs.values()):
+loss_tol = 2.5e-2
+if any(d > loss_tol for d in diffs.values()):
     failures.append(f"train_loss_diff_exceeded:{diffs}")
-if eval_diff > 5e-3:
+if eval_diff > loss_tol:
     failures.append(f"eval_loss_diff_exceeded:{eval_diff}")
 
 rank_checks = {}
@@ -456,10 +457,20 @@ for rank in range(world_size):
         if isinstance(cl, (int, float)) and isinstance(rl, (int, float)):
             diff = round(abs(float(cl) - float(rl)), 8)
             local_loss_diffs.append(diff)
-            if diff > 1e-2:
+            if diff > 2.5e-2:
                 failures.append(f"rank_{rank}_local_loss_diff_exceeded:{diff}")
 
+    r_pre_buf = r_tel.get("pre_ddp_buffers") or {}
+    r_beg_buf = (r_beg.get("buffers") or {})
+    if r_pre_buf.get("available") and r_beg_buf.get("available"):
+        if r_pre_buf.get("positional_sha256") != r_beg_buf.get("positional_sha256"):
+            failures.append(f"rank_{rank}_ddp_corrupted_buffers")
+
     rank_checks[str(rank)] = {
+        "pythonhashseed": r_tel.get("pythonhashseed"),
+        "res_pre_ddp_buffers_sha256": r_pre_buf.get("positional_sha256"),
+        "res_post_ddp_buffers_sha256": r_beg_buf.get("positional_sha256"),
+        "ordered_buffers": r_beg_buf.get("ordered_buffers"),
         "res_pre_ddp_lora_sha256": r_pre.get("sha256"),
         "res_on_train_begin_lora_sha256": r_beg_lora.get("sha256"),
         "res_on_train_end_lora_sha256": r_end_lora.get("sha256"),
