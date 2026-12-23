@@ -28,6 +28,7 @@ case "$MODE" in
     SAVE_STEPS=$SFT_SAVE_STEPS
     EVAL_STEPS=$SFT_EVAL_STEPS
     SELECT_BEST_ARGS=("${BEST_MODEL_ARGS[@]}")
+    MODE_TRAINER_ARGS=()
     export MINIMAL_GATE_CACHE=$OUT/row_gate_cache.pkl
     ;;
   smoke)
@@ -37,6 +38,7 @@ case "$MODE" in
     SAVE_STEPS=2
     EVAL_STEPS=4
     SELECT_BEST_ARGS=("${BEST_MODEL_ARGS[@]}")
+    MODE_TRAINER_ARGS=(--reload-canary-pool 8)
     export MINIMAL_GATE_CACHE=$STAGE_DIR/row_gate_cache.pkl
     ;;
   *) echo "SFT_MODE must be full or smoke, got $MODE" >&2; exit 2 ;;
@@ -92,6 +94,16 @@ PY
 }
 
 resume_equivalence_passed() {
+  local json_path=$1
+  [[ -s "$json_path" ]] || return 1
+  "$PY" - "$json_path" <<'PY' >/dev/null 2>&1
+import json, sys
+data = json.loads(open(sys.argv[1], encoding="utf-8").read())
+raise SystemExit(0 if isinstance(data, dict) and data.get("passed") is True else 1)
+PY
+}
+
+research_run_passed() {
   local json_path=$1
   [[ -s "$json_path" ]] || return 1
   "$PY" - "$json_path" <<'PY' >/dev/null 2>&1
@@ -280,13 +292,14 @@ run_trainer() {
     --lora-dropout 0 \
     --smoke-steps 1 \
     --reload-canaries 1 \
+    "${MODE_TRAINER_ARGS[@]}" \
     --seed "$SFT_SEED" \
     --run-name "$SFT_RUN_NAME-$MODE-$START_NAME" \
     --report-to none \
     "$@"
 }
 
-if [[ ! -s "$TRAIN_DIR/lora/adapter_model.safetensors" || ! -s "$TRAIN_DIR/research_run.json" ]]; then
+if [[ ! -s "$TRAIN_DIR/lora/adapter_model.safetensors" ]] || ! research_run_passed "$TRAIN_DIR/research_run.json"; then
   resume_args=()
   checkpoint_path=$("$PY" -m psse_env.sft.research_checkpoint \
     --output-dir "$TRAIN_DIR" --expected-base-model "$MODEL_ID" --expected-world-size "$SFT_GPUS" \

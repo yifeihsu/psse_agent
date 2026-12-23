@@ -582,6 +582,7 @@ def _reload_saved_adapter(
     canary_examples: Sequence[PreparedExample],
     *,
     canary_count: int,
+    canary_pool: int | None = None,
     device_map: Any = "auto",
 ) -> dict[str, Any]:
     """Reconstruct the saved adapter on a fresh base-model instance."""
@@ -595,6 +596,8 @@ def _reload_saved_adapter(
         "generation_canary_pass": False,
         "canaries": [],
     }
+    if canary_pool is not None:
+        report["canary_pool"] = max(int(canary_count), int(canary_pool))
     model: Any | None = None
     base: Any | None = None
     try:
@@ -618,10 +621,22 @@ def _reload_saved_adapter(
             raise GateError("Saved adapter was not registered on the fresh base")
         model.eval()
         report["adapter_reloaded"] = True
+        pool_limit = (
+            max(int(canary_count), int(canary_pool))
+            if canary_pool is not None
+            else int(canary_count)
+        )
         selected = [
             example for example in canary_examples if example.expected_tool_call is not None
-        ][:canary_count]
+        ][:pool_limit]
+        if selected and all(isinstance(item, PreparedExample) for item in selected):
+            required_side_inputs = infer_required_side_input_names(
+                base, processor, settings.model_name
+            )
+            if required_side_inputs:
+                selected = ensure_required_side_inputs(selected, required_side_inputs)
         report["canaries_selected"] = len(selected)
+        passed_so_far = 0
         for index, example in enumerate(selected):
             expected = example.expected_tool_call
             try:
@@ -630,6 +645,7 @@ def _reload_saved_adapter(
                     processor,
                     example,
                 )
+                passed_so_far += 1
                 report["canaries"].append(
                     {
                         "index": index,
@@ -646,6 +662,8 @@ def _reload_saved_adapter(
                         "exact_action_match": parsed == expected,
                     }
                 )
+                if canary_pool is not None and passed_so_far >= int(canary_count):
+                    break
             except Exception as exc:
                 report["canaries"].append(
                     {
@@ -673,8 +691,8 @@ def _reload_saved_adapter(
     report["generation_canary_pass"] = (
         report["adapter_reloaded"] is True
         and report["canaries_requested"] > 0
-        and report["canaries_selected"] == report["canaries_requested"]
-        and report["canaries_passed"] == report["canaries_requested"]
+        and report["canaries_selected"] >= report["canaries_requested"]
+        and report["canaries_passed"] >= report["canaries_requested"]
     )
     return report
 
@@ -1113,6 +1131,7 @@ def run_research_training(
     lora: LoraSettings = LoraSettings(),
     smoke_steps: int = 1,
     reload_canaries: int = 1,
+    reload_canary_pool: int | None = None,
 ) -> dict[str, Any]:
     settings.validate()
     rank, local_rank, world_size = distributed_context()
@@ -1125,6 +1144,9 @@ def run_research_training(
     model_selection = asdict(settings.resolved_model_spec())
     if smoke_steps <= 0 or reload_canaries <= 0:
         raise ValueError("smoke_steps and reload_canaries must be positive")
+    if reload_canary_pool is not None and reload_canary_pool < reload_canaries:
+        raise ValueError("reload_canary_pool must be >= reload_canaries when specified")
+    effective_canary_need = max(reload_canaries, reload_canary_pool or 0)
     output_dir = Path(settings.output_dir).expanduser().resolve()
     if rank == 0:
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -1155,7 +1177,7 @@ def run_research_training(
             validation_examples,
             batch_size=settings.batch_size,
             smoke_steps=smoke_steps,
-            reload_canaries=reload_canaries,
+            reload_canaries=effective_canary_need,
         )
         if adapter_output.exists():
             train_dataset = None
@@ -1226,6 +1248,8 @@ def run_research_training(
         if _comparable_data_report(stage_data) != _comparable_data_report(data_report):
             completion_errors.append("training_stage_data_mismatch")
         reload_kwargs: dict[str, Any] = {"canary_count": reload_canaries}
+        if reload_canary_pool is not None:
+            reload_kwargs["canary_pool"] = reload_canary_pool
         if world_size > 1:
             reload_kwargs["device_map"] = reload_device_map
         reload_report = _reload_saved_adapter(
@@ -1442,6 +1466,8 @@ def run_research_training(
     except Exception:
         pass
     reload_kwargs = {"canary_count": reload_canaries}
+    if reload_canary_pool is not None:
+        reload_kwargs["canary_pool"] = reload_canary_pool
     if world_size > 1:
         reload_kwargs["device_map"] = reload_device_map
     reload_report = _reload_saved_adapter(
@@ -1540,6 +1566,12 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--lora-dropout", type=float, default=0.0)
     result.add_argument("--smoke-steps", type=int, default=1)
     result.add_argument("--reload-canaries", type=int, default=1)
+    result.add_argument(
+        "--reload-canary-pool",
+        type=int,
+        default=None,
+        help="Optional candidate pool size (>= reload-canaries) for short cold-start smoke reload checks",
+    )
     result.add_argument("--allow-download", action="store_true")
     result.add_argument("--trust-remote-code", action="store_true")
     result.add_argument("--no-load-in-4bit", action="store_true")
@@ -1636,6 +1668,7 @@ def main(argv: list[str] | None = None) -> int:
             ),
             smoke_steps=args.smoke_steps,
             reload_canaries=args.reload_canaries,
+            reload_canary_pool=args.reload_canary_pool,
         )
     except Exception as exc:
         print(

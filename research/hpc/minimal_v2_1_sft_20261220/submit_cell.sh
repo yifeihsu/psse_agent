@@ -70,9 +70,9 @@ submit_smoke() {
   [[ -d "$DEV_SUITE" ]] || { echo "the development suite is not at $DEV_SUITE: deploy it first" >&2; exit 2; }
   not_queued "mv21-smoke-$START_NAME"
   not_queued "mv21-eval-smoke-$START_NAME"
-  local id eval_id
-  id=$(chain "mv21-smoke-$START_NAME" 1 stage_train.sbatch "" "ALL,SFT_MODE=smoke,SFT_START=$START_NAME" "${TRAIN_SBATCH_ARGS[@]}")
-  record "mv21-smoke-$START_NAME gpus=$SFT_GPUS mem=${TRAIN_MEM_GB}G job=$id"
+  local id eval_id smoke_mem=${SFT_SMOKE_MEM_GB:-96} smoke_time=${SFT_SMOKE_TIME:-02:00:00}
+  id=$(chain "mv21-smoke-$START_NAME" 1 stage_train.sbatch "" "ALL,SFT_MODE=smoke,SFT_START=$START_NAME" "${TRAIN_SBATCH_ARGS[@]}" --mem="${smoke_mem}G" --time="$smoke_time")
+  record "mv21-smoke-$START_NAME gpus=$SFT_GPUS mem=${smoke_mem}G time=$smoke_time job=$id"
   SMOKE_JOB=$id
   if [[ ! -s "$OUT/eval_smoke_$START_NAME/evaluation.json" ]]; then
     eval_id=$(sbatch --parsable --dependency="afterok:$id" --time=06:00:00 --job-name="mv21-eval-smoke-$START_NAME" \

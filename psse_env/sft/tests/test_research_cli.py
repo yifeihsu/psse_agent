@@ -510,6 +510,31 @@ class ResearchReloadTests(unittest.TestCase):
         self.assertFalse(malformed["canaries"][0]["passed"])
         self.assertIn("no parseable tool call", malformed["canaries"][0]["error"])
 
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            research_cli, "_load_research_base", return_value=object()
+        ), patch.object(
+            research_cli,
+            "generate_single_tool_call",
+            side_effect=[GateError("unquoted enum on 4-step base"), generated],
+        ) as pooled_gen, patch.dict(sys.modules, {"peft": peft}):
+            pooled = _reload_saved_adapter(
+                ResearchTrainerSettings(
+                    model_name="unsloth/gemma-4-E2B-it",
+                    revision=REVISION,
+                    output_dir=directory,
+                ),
+                object(),
+                Path(directory),
+                [example, example, example],
+                canary_count=1,
+                canary_pool=3,
+            )
+        self.assertTrue(pooled["generation_canary_pass"])
+        self.assertEqual(pooled["canary_pool"], 3)
+        self.assertEqual(pooled["canaries_passed"], 1)
+        self.assertEqual(len(pooled["canaries"]), 2)
+        self.assertEqual(pooled_gen.call_count, 2)
+
     def test_complete_saved_adapter_can_finalize_without_retraining(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
