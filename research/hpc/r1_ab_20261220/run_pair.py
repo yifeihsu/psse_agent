@@ -53,7 +53,10 @@ def update(gpus,i):
         if arm in pending:
             return [*CMD,"update",arm,str(i),"single"]
         check(cursor(arm)==(i,"evaluate"),"unexpected parallel stage")
-        return [*CMD,"evaluate",arm,str(i),"0/2"]
+        # A 0/2 warm start exhausts every even index, so the later
+        # round-robin shards leave GPU 0 completely idle. Five is coprime
+        # to the supported 2/4/6/8 shard counts and covers both parities.
+        return [*CMD,"evaluate",arm,str(i),"0/5"]
     devices.shards(gpus,job,log_dir=LOG,label=f"paired-update-{i}",
                    env={"GR_MAX_WORKERS_PER_GPU":"1"})
     check(all(cursor(a)==(i,"evaluate") for a in ARMS),"update barrier failed")

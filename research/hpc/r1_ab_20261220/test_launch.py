@@ -72,6 +72,30 @@ class Launch(unittest.TestCase):
             self.assertEqual(env["OMP_NUM_THREADS"],"12")
             self.assertNotIn("WORLD_SIZE",env)
 
+    def test_recovery_warm_eval_spreads_remaining_306_cases(self):
+        for ready in ARMS:
+            calls=[]
+            def collect(gs,command,**kw):
+                calls.extend(command(j,2)for j in range(2))
+            with patch.object(devices,"shards",side_effect=collect),\
+                 patch.object(run_pair,"cursor",side_effect=[(1,"evaluate" if arm==ready else "update")
+                             for arm in ARMS]+[(1,"evaluate")]*3):
+                run_pair.update([fake(i,96000)for i in range(2)],1)
+            early=calls[ARMS.index(ready)]
+            self.assertEqual(early[-4:-1],["evaluate",ready,"1"])
+            self.assertEqual(calls[1-ARMS.index(ready)][-1],"single")
+            offset,stride=map(int,early[-1].split("/"))
+            warm=list(range(offset,306,stride))
+            for end in range(len(warm)+1):
+                done=set(warm[:end])
+                for n in (2,4,6,8):
+                    parts=[set(range(j,306,n))-done for j in range(n)]
+                    self.assertEqual(set.union(done,*parts),set(range(306)))
+                    self.assertEqual(sum(map(len,parts))+len(done),306)
+                    load=[sum(map(len,parts[k::2]))for k in range(2)]
+                    self.assertLessEqual(abs(load[0]-load[1]),1)
+                    self.assertLessEqual(max(map(len,parts))-min(map(len,parts)),2)
+
     def test_accounting_and_dependencies(self):
         records="12|PREEMPTED|0:0|402|gr111|0|1\n12|COMPLETED|0:0|131|gr011|1|2"
         with patch.object(submit,"output",return_value=records):
