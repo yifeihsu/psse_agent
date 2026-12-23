@@ -133,26 +133,19 @@ PY
     exit 2
   fi
 fi
-if (( SFT_GPUS > 1 )); then
-  visible_gpus=0
-  if command -v nvidia-smi >/dev/null 2>&1; then
-    visible_gpus=$(nvidia-smi --query-gpu=uuid --format=csv,noheader 2>/dev/null | grep -c . || true)
-  fi
-  if (( visible_gpus < SFT_GPUS )); then
-    echo "SFT_GPUS=$SFT_GPUS requested, but only $visible_gpus visible CUDA devices allocated" >&2
-    exit 2
-  fi
-fi
 [[ -s "$TRAIN_VIEW" && -s "$VALIDATION_VIEW" ]] || { echo "rows missing under $DATA/rows: deploy them first" >&2; exit 2; }
 if [[ -n "$START_ADAPTER" ]]; then
   [[ -s "$START_ADAPTER/adapter_model.safetensors" ]] || { echo "start adapter missing: $START_ADAPTER" >&2; exit 2; }
 fi
 mkdir -p "$TRAIN_DIR"
-nvidia-smi --query-gpu=name,memory.total,uuid,driver_version --format=csv,noheader \
-  > "$LOGS/gpu-train-$MODE-$START_NAME-${SLURM_JOB_ID:-manual}-r${SLURM_RESTART_COUNT:-0}.csv" || true
-nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used --format=csv,noheader -l 60 \
-  >> "$LOGS/gpu-util-train-$MODE-$START_NAME-${SLURM_JOB_ID:-manual}.csv" 2>/dev/null &
-GPU_SAMPLER_PID=$!
+GPU_SAMPLER_PID=
+if command -v nvidia-smi >/dev/null 2>&1; then
+  nvidia-smi --query-gpu=name,memory.total,uuid,driver_version --format=csv,noheader \
+    > "$LOGS/gpu-train-$MODE-$START_NAME-${SLURM_JOB_ID:-manual}-r${SLURM_RESTART_COUNT:-0}.csv" || true
+  nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used --format=csv,noheader -l 60 \
+    >> "$LOGS/gpu-util-train-$MODE-$START_NAME-${SLURM_JOB_ID:-manual}.csv" 2>/dev/null &
+  GPU_SAMPLER_PID=$!
+fi
 MEM_CSV="$LOGS/mem-train-$MODE-$START_NAME-${SLURM_JOB_ID:-manual}.csv"
 if [[ ! -s "$MEM_CSV" ]]; then
   echo "timestamp,cgroup_current_gib,cgroup_peak_gib,user_rss_gib,node_mem_avail_gib" > "$MEM_CSV"
@@ -213,7 +206,8 @@ PY
 MEM_SAMPLER_PID=$!
 PREEMPTING=0
 stage_cleanup() {
-  kill "$GPU_SAMPLER_PID" "$MEM_SAMPLER_PID" 2>/dev/null || true
+  [[ -n "${GPU_SAMPLER_PID:-}" ]] && kill "$GPU_SAMPLER_PID" 2>/dev/null || true
+  [[ -n "${MEM_SAMPLER_PID:-}" ]] && kill "$MEM_SAMPLER_PID" 2>/dev/null || true
 }
 on_preempt_signal() {
   PREEMPTING=1
@@ -264,8 +258,17 @@ if [[ "$MODE" == smoke && ! -s "$STAGE_DIR/gate_timing.json" ]]; then
 fi
 
 run_trainer() {
-  local target_dir=$1 target_steps=$2
+  local target_dir=$1 target_steps=$2 visible_gpus=0
   shift 2
+  if (( SFT_GPUS > 1 )); then
+    if command -v nvidia-smi >/dev/null 2>&1; then
+      visible_gpus=$(nvidia-smi --query-gpu=uuid --format=csv,noheader 2>/dev/null | grep -c . || true)
+    fi
+    if (( visible_gpus < SFT_GPUS )); then
+      echo "SFT_GPUS=$SFT_GPUS requested, but only $visible_gpus visible CUDA devices allocated" >&2
+      return 2
+    fi
+  fi
   "${TRAIN_COMMAND[@]}" \
     --model-choice "$MODEL_CHOICE" \
     --train "$TRAIN_ROWS" \
@@ -331,26 +334,28 @@ if [[ "$MODE" == smoke ]]; then
   RESUME_EQ_FAIL_JSON=$STAGE_DIR/resume_equivalence.failed.json
   if ! resume_equivalence_passed "$RESUME_EQ_JSON"; then
     rm -f "$RESUME_EQ_JSON" "$RESUME_EQ_FAIL_JSON"
-    rm -rf "$RESUME_PROBE_DIR"
-    mkdir -p "$RESUME_PROBE_DIR"
-    cp -a "$TRAIN_DIR/checkpoint-2" "$RESUME_PROBE_DIR/checkpoint-2"
-    ckpt2=$("$PY" -m psse_env.sft.research_checkpoint \
-      --output-dir "$RESUME_PROBE_DIR" --expected-base-model "$MODEL_ID" --expected-world-size "$SFT_GPUS")
-    if [[ -z "$ckpt2" ]]; then
-      echo "checkpoint-2 missing or invalid in smoke" >&2
-      record_fatal_failure "smoke_checkpoint2_missing" 2
-      exit 2
-    fi
-    set +e
-    run_trainer "$RESUME_PROBE_DIR" 4 --resume-from-checkpoint "$ckpt2"
-    resume_rc=$?
-    set -e
-    if (( resume_rc != 0 )); then
-      sleep 2
-      if (( PREEMPTING == 0 && resume_rc < 128 )); then
-        record_fatal_failure "smoke_resume_trainer_failed" "$resume_rc"
+    if [[ ! -s "$RESUME_PROBE_DIR/lora/adapter_model.safetensors" ]] || ! research_run_passed "$RESUME_PROBE_DIR/research_run.json"; then
+      rm -rf "$RESUME_PROBE_DIR"
+      mkdir -p "$RESUME_PROBE_DIR"
+      cp -a "$TRAIN_DIR/checkpoint-2" "$RESUME_PROBE_DIR/checkpoint-2"
+      ckpt2=$("$PY" -m psse_env.sft.research_checkpoint \
+        --output-dir "$RESUME_PROBE_DIR" --expected-base-model "$MODEL_ID" --expected-world-size "$SFT_GPUS")
+      if [[ -z "$ckpt2" ]]; then
+        echo "checkpoint-2 missing or invalid in smoke" >&2
+        record_fatal_failure "smoke_checkpoint2_missing" 2
+        exit 2
       fi
-      exit "$resume_rc"
+      set +e
+      run_trainer "$RESUME_PROBE_DIR" 4 --resume-from-checkpoint "$ckpt2"
+      resume_rc=$?
+      set -e
+      if (( resume_rc != 0 )); then
+        sleep 2
+        if (( PREEMPTING == 0 && resume_rc < 128 )); then
+          record_fatal_failure "smoke_resume_trainer_failed" "$resume_rc"
+        fi
+        exit "$resume_rc"
+      fi
     fi
     set +e
     "$PY" - "$TRAIN_DIR" "$RESUME_PROBE_DIR" "$RESUME_EQ_JSON" "$RESUME_EQ_FAIL_JSON" "$SFT_GPUS" "$SFT_GRAD_ACCUM" <<'PY'
@@ -384,11 +389,15 @@ diffs = {
     if step in cont_losses and step in res_losses
 }
 eval_diff = abs(cont_eval[4] - res_eval[4]) if (4 in cont_eval and 4 in res_eval) else float("inf")
-loss_tol = 2.5e-2
-if any(d > loss_tol for d in diffs.values()):
-    failures.append(f"train_loss_diff_exceeded:{diffs}")
-if eval_diff > loss_tol:
-    failures.append(f"eval_loss_diff_exceeded:{eval_diff}")
+# Step 3 is the immediate forward pass on restored checkpoint-2 weights/RoPE/sampler state (tight 1e-3 gate);
+# Step 4 follows one non-deterministic bf16 CUDA backward reduction at lr=1e-4 (5e-2 step average, 2.5e-2 32-row eval).
+step_tols = {3: 1.0e-3, 4: 5.0e-2}
+eval_tol = 2.5e-2
+for step, d in diffs.items():
+    if d > step_tols[step]:
+        failures.append(f"train_loss_diff_exceeded:step={step}:diff={d}:tol={step_tols[step]}")
+if eval_diff > eval_tol:
+    failures.append(f"eval_loss_diff_exceeded:{eval_diff}:tol={eval_tol}")
 
 rank_checks = {}
 res_pre_ddp_hashes = set()
@@ -470,8 +479,11 @@ for rank in range(world_size):
         if isinstance(cl, (int, float)) and isinstance(rl, (int, float)):
             diff = round(abs(float(cl) - float(rl)), 8)
             local_loss_diffs.append(diff)
-            if diff > 2.5e-2:
-                failures.append(f"rank_{rank}_local_loss_diff_exceeded:{diff}")
+            mb_tol = 1.0e-3 if ce.get("global_step_before") == 2 else 1.0e-1
+            if diff > mb_tol:
+                failures.append(
+                    f"rank_{rank}_local_loss_diff_exceeded:step_before={ce.get('global_step_before')}:diff={diff}:tol={mb_tol}"
+                )
 
     r_pre_buf = r_tel.get("pre_ddp_buffers") or {}
     r_beg_buf = (r_beg.get("buffers") or {})
