@@ -41,6 +41,40 @@ Trains the de-biased `SFT-v2.1` adapter on IEEE 14-bus (`case14`, with 65-node s
    - Separates evaluation completion (`evaluation.json`) from RL-readiness certification (`rl_ready.done`), requiring
      paired 128-case natural (`panel128`) and forced-spectra (`panel128_forced_spectra`) runs.
 
+## What A Pass Spends Outside Training (2026-12-25)
+
+Measured on the base pass (two RTX PRO 6000 cards, 54,566 rows, 13,642 steps) over its first 1,216 kept steps: 61 s of
+running time for each kept step, of which 44.5 s is the step itself, and 64% of the wall clock waiting in the queue.
+
+- **Starts.** Each start rebuilt the trainer's row tables from the row gate's 13.9 GB pickle, one rank after the other
+  (five minutes a rank, 9 to 14 minutes a start, cards idle), and a pass on preemptible nodes starts again every one to
+  four hours. `psse_env/sft/compact_rows.py` keeps the two tables on disk (`out/row_gate_cache.compact`, about 6 GB) and
+  later starts memory-map them. The first start after a change of rows, settings or code builds them as before, writes
+  them, reads them back and compares them with what it built; anything that does not fit is a miss, never an error.
+  `SFT_COMPACT_ROWS=0` turns this off. It is set in `cell.env`, so links already queued take it up at their next start.
+- **Cores.** A link asks for 4 cores a card (`SFT_TRAIN_CPUS`), where it asked for 8: the two ranks kept 1.7 to 3.6
+  cores of their 16 busy (sacct, nine starts), and this cluster charges fair-share usage by the cores requested, so
+  the pass is charged half. This is accounting, not speed: the request itself counts a little toward the job's place
+  in the queue (16 cores are 21 priority points of about 12,300 in `rtx6000`, 8 cores 10). Memory stays at 224 GB,
+  which the first start after a change of rows still needs (and which is not charged).
+- **Time limit.** A link asks for 12 hours and takes any slot of at least 2 (`SFT_TRAIN_TIME`, `SFT_TRAIN_TIME_MIN`;
+  an empty floor asks for the whole time only). Every start was a backfill start, which had to find the whole 12
+  hours free ahead of the other jobs' planned starts, and none was left running longer than 4.3. With the floor the
+  scheduler places the link in a shorter gap and still gives it as much of the 12 hours as the gap holds; a start
+  costs about three minutes and a save comes every 8 steps, so a two-hour slot keeps about nine tenths of its time.
+  `submit_cell.sh pass` counts its links from the steps still to do and the floor, because only a link that reaches
+  its limit is used up (110 links for the 12,362 steps left on 2026-12-25). How much sooner links start with the
+  floor is not measured: the scheduler's test mode gives the same estimate for every time limit.
+- **Validation.** One validation of the 256 rows takes about ten minutes. `SFT_EVAL_STEPS` now takes effect at the
+  next start of a pass under way, as `SFT_SAVE_STEPS` does; `SFT_KEEP_EVERY` (128) is its own number, so validating
+  less often deletes no checkpoint kept so far. The default stays 128.
+- **The end of a pass.** The link that writes the receipt cancels the links still waiting, all but the last, which the
+  evaluations wait for. Before, each leftover link had to be given two cards in turn only to find the receipt.
+
+Resubmitting a pass under way without stopping its running link: cancel the waiting links and evaluations, then
+`SFT_AFTER_ANY_JOB=<running link> bash submit_cell.sh all base`. The new links wait until that link has ended; cancel
+it while it sits in the queue after a preemption and they take over from its newest checkpoint.
+
 ## Local Full-Suite Row Build Command
 
 ```bash

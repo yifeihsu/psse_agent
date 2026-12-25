@@ -16,7 +16,8 @@ positive() { [[ "$1" =~ ^[0-9]+$ && "$1" -ge 1 ]] || { echo "$2 must be a positi
 not_queued() {
   [[ -n "${ALLOW_DUPLICATE:-}" ]] && return 0
   local queued
-  queued=$(squeue -h -u "$USER" -n "$1" -o %i || true)
+  # The job the new links are told to wait for (SFT_AFTER_ANY_JOB) is not a duplicate of them.
+  queued=$(squeue -h -u "$USER" -n "$1" -o %i | grep -vx "${SFT_AFTER_ANY_JOB:-none}" || true)
   [[ -z "$queued" ]] || { echo "jobs named $1 are already queued or running ($queued); ALLOW_DUPLICATE=1 lifts this" >&2; exit 2; }
 }
 record() { echo "$1 source=$(git -C "$SRC" rev-parse --short=7 HEAD) submitted_at=$(date -u +%FT%TZ)" | tee -a "$WORK/submitted_jobs.txt"; }
@@ -42,15 +43,30 @@ chain() {
   echo "${ids[*]}"
 }
 
+newest_checkpoint_step() {
+  local newest
+  newest=$( { find "$1" -maxdepth 1 -type d -name 'checkpoint-*' 2>/dev/null || true; } | sed 's#.*/checkpoint-##' \
+    | { grep -E '^[0-9]+$' || true; } | sort -n | tail -n 1 )
+  echo "${newest:-0}"
+}
+
 train_links() {
-  local rows steps sec_per_step
+  local rows steps done_steps sec_per_step stint
   rows=$(grep -c . "$TRAIN_VIEW")
   steps=$(( (rows + 3) / 4 ))
   [[ -n "${SFT_MAX_STEPS_OVERRIDE:-}" ]] && steps=$SFT_MAX_STEPS_OVERRIDE
-  sec_per_step=$(( 80 / ${SFT_GPUS:-2} ))
+  done_steps=$(newest_checkpoint_step "$OUT/pass_$START_NAME/training")
+  (( done_steps > steps )) && done_steps=$steps
+  # Seconds of running a kept step costs with starts, validation and the steps a preemption loses (the base pass on
+  # two cards: 61 while each start rebuilt the row tables and saves came every 32 steps, about 52 expected since).
+  sec_per_step=$(( 110 / ${SFT_GPUS:-2} ))
   (( sec_per_step < 25 )) && sec_per_step=25
-  echo "train view: $rows rows, $steps optimizer steps (~${sec_per_step}s/step on ${SFT_GPUS} GPUs)" >&2
-  echo $(( (steps * sec_per_step + 39599) / 39600 + 1 ))
+  # Only a link that reaches its time limit, or fails, is used up (a preempted one is requeued), and the shortest
+  # limit a link can be given is the floor.
+  stint=$(( $(clock_seconds "${TRAIN_TIME_MIN:-$TRAIN_TIME}") - 900 ))
+  (( stint < 900 )) && stint=900
+  echo "train view: $rows rows, $steps optimizer steps, $done_steps done (~${sec_per_step}s/step on ${SFT_GPUS} GPUs, links of $(( stint / 60 )) min or more)" >&2
+  echo $(( ((steps - done_steps) * sec_per_step + stint - 1) / stint + 2 ))
 }
 
 SMOKE_JOB=
@@ -120,8 +136,14 @@ submit_pass() {
   if (( ${#after_ok_ids[@]} > 0 )); then
     first="afterok:$(IFS=:; echo "${after_ok_ids[*]}")"
   fi
-  ids=$(chain "mv21-train-$START_NAME" "$links" stage_train.sbatch "$first" "ALL,SFT_MODE=full,SFT_START=$START_NAME" "${TRAIN_SBATCH_ARGS[@]}")
-  record "mv21-train-$START_NAME gpus=$SFT_GPUS mem=${TRAIN_MEM_GB}G links=$ids${first:+ dep=$first}"
+  if [[ -n "${SFT_AFTER_ANY_JOB:-}" ]]; then
+    # A link of an earlier submission that is still running or requeued: the new links wait until it has ended,
+    # however it ends (cancel it while it waits in the queue and they take over from its newest checkpoint).
+    positive "$SFT_AFTER_ANY_JOB" SFT_AFTER_ANY_JOB
+    first="${first:+$first,}afterany:$SFT_AFTER_ANY_JOB"
+  fi
+  ids=$(chain "mv21-train-$START_NAME" "$links" stage_train.sbatch "$first" "ALL,SFT_MODE=full,SFT_START=$START_NAME" "${TRAIN_SBATCH_ARGS[@]}" "${TRAIN_TIME_ARGS[@]}")
+  record "mv21-train-$START_NAME gpus=$SFT_GPUS cpus=$TRAIN_CPUS mem=${TRAIN_MEM_GB}G time=$TRAIN_TIME${TRAIN_TIME_MIN:+ time-min=$TRAIN_TIME_MIN} links=$ids${first:+ dep=$first}"
   PASS_LAST=${ids##* }
   printf '%s\n' "$PASS_LAST" > "$OUT/pass_$START_NAME/last_link.txt"
 }

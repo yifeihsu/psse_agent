@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -255,7 +257,7 @@ class BestEvalCheckpointAndCellTests(unittest.TestCase):
         self.assertIn("SFT_SAVE_STEPS=${SFT_SAVE_STEPS:-8}", env_text)
         self.assertIn("SFT_EVAL_STEPS=${SFT_EVAL_STEPS:-128}", env_text)
         self.assertIn("SFT_KEEP_NEWEST=4", env_text)
-        self.assertIn("SFT_KEEP_EVERY=$SFT_EVAL_STEPS", env_text)
+        self.assertIn("SFT_KEEP_EVERY=${SFT_KEEP_EVERY:-128}", env_text)
         self.assertIn("export PSSE_SFT_RESUME_SAVE_STEPS_FROM_ARGS=1", env_text)
         train_text = (CELL_DIR / "stage_train.sbatch").read_text(encoding="utf-8")
         self.assertIn("SAVE_STEPS=$SFT_SAVE_STEPS\n    EVAL_STEPS=$SFT_EVAL_STEPS", train_text)
@@ -266,6 +268,133 @@ class BestEvalCheckpointAndCellTests(unittest.TestCase):
         eval_text = (CELL_DIR / "stage_eval.sbatch").read_text(encoding="utf-8")
         self.assertIn("panel128_forced_spectra", eval_text)
         self.assertNotIn("--output \"$EVAL_DIR/sft_v2_1_gates.json\" || true", eval_text)
+
+
+def _bash(script: str, *, cwd: Path = CELL_DIR) -> subprocess.CompletedProcess:
+    return subprocess.run(["bash", "-c", script], cwd=cwd, capture_output=True, text=True, check=False)
+
+
+@unittest.skipIf(shutil.which("bash") is None, "the cell's scripts are bash")
+class CellSpeedTests(unittest.TestCase):
+    """What a link of a pass asks the scheduler for, and what it spends outside training (2026-12-25)."""
+
+    def _resolved(self, settings: str, report: str) -> subprocess.CompletedProcess:
+        return _bash(f'set -euo pipefail; source ./cell.env; {settings} resolve_start; resolve_training; {report}')
+
+    def test_a_link_asks_for_four_cores_a_card_and_takes_a_two_hour_slot(self) -> None:
+        report = 'printf "%s\n" "${TRAIN_SBATCH_ARGS[*]}" "${TRAIN_TIME_ARGS[*]}"'
+        found = self._resolved("", report)
+        self.assertEqual(found.returncode, 0, found.stderr)
+        self.assertEqual(found.stdout.splitlines(),
+                         ["--gres=gpu:2 --cpus-per-task=8 --mem=224G", "--time=12:00:00 --time-min=02:00:00"])
+        one_card = self._resolved("SFT_GPUS=1; SFT_GRAD_ACCUM=4;", report)
+        self.assertEqual(one_card.stdout.splitlines()[0], "--gres=gpu:1 --cpus-per-task=4 --mem=128G", one_card.stderr)
+        chosen = self._resolved("SFT_TRAIN_CPUS=12; SFT_TRAIN_MEM_GB=96; SFT_TRAIN_TIME=06:00:00; SFT_TRAIN_TIME_MIN=;", report)
+        self.assertEqual(chosen.stdout.splitlines(), ["--gres=gpu:2 --cpus-per-task=12 --mem=96G", "--time=06:00:00"])
+        for refused in ("SFT_TRAIN_TIME_MIN=13:00:00;", "SFT_TRAIN_TIME=12h;", "SFT_TRAIN_TIME_MIN=4;", "SFT_TRAIN_CPUS=0;"):
+            self.assertEqual(self._resolved(refused, report).returncode, 2, refused)
+        header = (CELL_DIR / "stage_train.sbatch").read_text(encoding="utf-8")
+        self.assertIn("#SBATCH --cpus-per-task=8\n", header)
+        self.assertIn("#SBATCH --mem=224G\n", header)  # the first start after a change of rows still builds them in memory
+
+    def test_a_full_pass_follows_the_cells_intervals_and_keeps_its_row_tables(self) -> None:
+        report = ('printf "%s\n" "${PSSE_SFT_RESUME_SAVE_STEPS_FROM_ARGS:-unset}" "${PSSE_SFT_RESUME_EVAL_STEPS_FROM_ARGS:-unset}" '
+                  '"${PSSE_SFT_COMPACT_ROW_CACHE:-unset}" "$SFT_KEEP_EVERY"')
+        stale = "export PSSE_SFT_COMPACT_ROW_CACHE=/stale PSSE_SFT_RESUME_EVAL_STEPS_FROM_ARGS=1;"  # as --export=ALL hands them on
+        full = self._resolved(stale, report)
+        self.assertEqual(full.returncode, 0, full.stderr)
+        self.assertEqual(full.stdout.splitlines(),
+                         ["1", "1", "/scratch/yx3882/minimal_v2_1_sft_20261220/out/row_gate_cache.compact", "128"])
+        smoke = self._resolved(stale + " SFT_MODE=smoke; SFT_START=sft1;", report)
+        self.assertEqual(smoke.stdout.splitlines(),
+                         ["unset", "unset", "/scratch/yx3882/minimal_v2_1_sft_20261220/out/smoke_sft1/row_gate_cache.compact", "128"])
+        off = self._resolved(stale + " SFT_COMPACT_ROWS=0; SFT_EVAL_STEPS=256;", report)
+        self.assertEqual(off.stdout.splitlines(), ["1", "1", "unset", "128"])  # validating less often deletes no kept checkpoint
+        # Queued links run the batch script they were submitted with: what they must take up is set by cell.env alone.
+        train_text = (CELL_DIR / "stage_train.sbatch").read_text(encoding="utf-8")
+        self.assertNotIn("PSSE_SFT_COMPACT_ROW_CACHE", train_text)
+        self.assertNotIn("PSSE_SFT_RESUME", train_text)
+
+    def test_the_link_that_completes_a_pass_cancels_the_waiting_links_but_the_last(self) -> None:
+        stubs = ('squeue() { printf "%s\n" 101 102 103 104 "bad line"; }; scancel() { echo "scancel $*"; }; '
+                 'export SLURM_JOB_ID=102 SLURM_JOB_NAME=mv21-train-base USER=tester; ')
+        with tempfile.TemporaryDirectory() as folder:
+            last = Path(folder) / "last_link.txt"
+            call = f'set -euo pipefail; source ./cell.env; {stubs} cancel_waiting_links "{last.as_posix()}"'
+            nothing_known = _bash(call)
+            self.assertEqual((nothing_known.returncode, nothing_known.stdout), (0, ""), nothing_known.stderr)  # no chain recorded
+            last.write_text("104\n", encoding="utf-8")
+            found = _bash(call)
+            self.assertEqual(found.returncode, 0, found.stderr)
+            self.assertEqual(found.stdout.splitlines()[-1], "scancel 101 103")  # not itself, not the link the evaluations wait for
+            only_last = _bash(call.replace("101 102 103 104", "102 104"))
+            self.assertEqual((only_last.returncode, only_last.stdout), (0, ""), only_last.stderr)
+            outside_slurm = _bash(call.replace("export SLURM_JOB_ID=102", "export SLURM_JOB_ID="))
+            self.assertEqual((outside_slurm.returncode, outside_slurm.stdout), (0, ""), outside_slurm.stderr)
+        train_text = (CELL_DIR / "stage_train.sbatch").read_text(encoding="utf-8")
+        self.assertEqual(train_text.count('if [[ "$MODE" == full ]]; then cancel_waiting_links "$STAGE_DIR/last_link.txt" || true; fi'), 2)
+        # The evaluations still wait for the chain's last link, which is why it is spared.
+        submit = (CELL_DIR / "submit_cell.sh").read_text(encoding="utf-8")
+        self.assertIn('printf \'%s\\n\' "$PASS_LAST" > "$OUT/pass_$START_NAME/last_link.txt"', submit)
+        self.assertIn('submit_evals "$PASS_LAST"', submit)
+
+    def _dry_submit(self, folder: Path, settings: str) -> tuple[subprocess.CompletedProcess, list[str]]:
+        """Run a copy of submit_cell.sh whose work directory is `folder`, with sbatch, squeue and git stubbed."""
+        work = folder / "work"
+        cell = work / "source" / "research" / "hpc" / CELL_DIR.name
+        cell.mkdir(parents=True, exist_ok=True)
+        for name in ("cell.env", "submit_cell.sh", "stage_train.sbatch", "stage_row_gate.sbatch"):
+            text = (CELL_DIR / name).read_text(encoding="utf-8")
+            (cell / name).write_bytes(text.replace("/scratch/yx3882/minimal_v2_1_sft_20261220", work.as_posix()).encode("utf-8"))
+        rows = work / "data" / "rows"
+        rows.mkdir(parents=True, exist_ok=True)
+        (rows / "train.jsonl").write_bytes(b"x\n" * 54566)
+        (rows / "validation.jsonl").write_bytes(b"x\n" * 256)
+        training = work / "out" / "pass_base" / "training"
+        for step in (1152, 1216, 1280):
+            (training / f"checkpoint-{step}").mkdir(parents=True, exist_ok=True)
+        (work / "out" / "row_gate.json").write_text("{}", encoding="utf-8")
+        calls = folder / "sbatch_calls.txt"
+        calls.write_text("", encoding="utf-8")
+        script = (
+            f'calls="{calls.as_posix()}"; export calls USER=tester SFT_REQUIRE_SMOKE=0; '
+            'sbatch() { echo "$*" >> "$calls"; echo "$(( 500 + $(grep -c . "$calls") ))"; }; '
+            'squeue() { case " $* " in *" -n "*) echo "${QUEUED:-}";; esac; }; git() { echo abc1234; }; '
+            f'export -f sbatch squeue git; {settings} bash "{(cell / "submit_cell.sh").as_posix()}" pass base'
+        )
+        done = _bash(script, cwd=folder)
+        return done, calls.read_text(encoding="utf-8").splitlines()
+
+    def test_a_resubmitted_pass_is_sized_for_what_is_left_and_waits_for_the_link_still_running(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            # 54,566 rows are 13,642 steps; 1,280 are done; 55 s a kept step; a link of 2 h less a quarter: 108 links and 2 spare.
+            done, calls = self._dry_submit(folder, "export QUEUED=27729939 SFT_AFTER_ANY_JOB=27729939;")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("13642 optimizer steps, 1280 done", done.stderr)
+            self.assertEqual(len(calls), 110, done.stderr)
+            shape = "--gres=gpu:2 --cpus-per-task=8 --mem=224G --time=12:00:00 --time-min=02:00:00 --job-name=mv21-train-base"
+            self.assertEqual(calls[0].split(" --export=")[0], f"--parsable --dependency=afterany:27729939 {shape}")
+            for index, call in enumerate(calls[1:], start=1):
+                self.assertEqual(call.split(" --export=")[0], f"--parsable --dependency=afterany:{500 + index} {shape}")
+                self.assertIn("--export=ALL,SFT_MODE=full,SFT_START=base ", call)
+            self.assertEqual((folder / "work" / "out" / "pass_base" / "last_link.txt").read_text(encoding="utf-8"), "610\n")
+            record = (folder / "work" / "submitted_jobs.txt").read_text(encoding="utf-8")
+            self.assertIn("mv21-train-base gpus=2 cpus=8 mem=224G time=12:00:00 time-min=02:00:00 links=501 ", record)
+            self.assertIn(" 610 dep=afterany:27729939 source=abc1234", record)
+
+            # A four-hour floor: 51 links and 2 spare.  Links that take only the whole 12 hours: 17 and 2 spare.
+            four, calls = self._dry_submit(folder, "export SFT_TRAIN_TIME_MIN=04:00:00;")
+            self.assertEqual((four.returncode, len(calls)), (0, 53), four.stderr)
+            self.assertIn("--time-min=04:00:00", calls[0])
+            whole, calls = self._dry_submit(folder, "export SFT_TRAIN_TIME_MIN=;")
+            self.assertEqual((whole.returncode, len(calls)), (0, 19), whole.stderr)
+            self.assertNotIn("--time-min", calls[0])
+            self.assertNotIn("--dependency", calls[0])
+            # Other jobs of the name still refuse a second chain.
+            refused, calls = self._dry_submit(folder, 'export QUEUED="27729939"$\'\\n\'"27729940" SFT_AFTER_ANY_JOB=27729939;')
+            self.assertEqual((refused.returncode, calls), (2, []), refused.stderr)
+            self.assertIn("27729940", refused.stderr)
 
 
 if __name__ == "__main__":

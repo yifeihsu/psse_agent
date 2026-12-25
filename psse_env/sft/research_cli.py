@@ -18,6 +18,7 @@ import math
 import os
 import shutil
 import sys
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -32,6 +33,15 @@ from psse_env.research_models import (
 )
 
 from .collator import AssistantOnlyCollator
+from .compact_rows import (
+    COMPACT_ROWS_ENV,
+    CompactRows,
+    code_identity,
+    compact_rows_key,
+    defining_file,
+    load_compact_rows,
+    store_compact_rows,
+)
 from .gates import GateError, PreparedExample, audit_dataset, load_exact_processor, load_jsonl
 from .research_rows import normalize_research_rows
 from .smoke import generate_single_tool_call, run_training_smoke
@@ -947,16 +957,23 @@ def _model_buffers_digest(model: Any) -> dict[str, Any]:
 
 
 def _install_resume_save_interval(trainer: Any) -> None:
-    """Let opted-in cells change save frequency without editing an existing checkpoint."""
-    if os.environ.get("PSSE_SFT_RESUME_SAVE_STEPS_FROM_ARGS") != "1":
+    """Let opted-in cells change save and validation frequency without editing an existing checkpoint."""
+    save_from_args = os.environ.get("PSSE_SFT_RESUME_SAVE_STEPS_FROM_ARGS") == "1"
+    eval_from_args = os.environ.get("PSSE_SFT_RESUME_EVAL_STEPS_FROM_ARGS") == "1"
+    if not (save_from_args or eval_from_args):
         return
     from transformers import TrainerCallback
 
     class _ResumeSaveInterval(TrainerCallback):
         def on_train_begin(self, args: Any, state: Any, control: Any, **kwargs: Any) -> None:
-            # Trainer can restore save_steps from trainer_state.json after computing it
-            # from the CLI. All ranks must agree on each save, including their RNG files.
-            state.save_steps = args.save_steps
+            # Trainer can restore save_steps and eval_steps from trainer_state.json after computing
+            # them from the CLI. All ranks must agree on each save, including their RNG files, and
+            # on each validation.
+            if save_from_args:
+                state.save_steps = args.save_steps
+            requested_eval = getattr(args, "eval_steps", None)
+            if eval_from_args and requested_eval:
+                state.eval_steps = requested_eval
 
     trainer.add_callback(_ResumeSaveInterval())
 
@@ -1138,6 +1155,155 @@ def _select_retained_train_examples(
     return smoke_slice, canary_slice
 
 
+def _load_research_processor(settings: ResearchTrainerSettings) -> Any:
+    """The processor alone, with the checks row preparation makes on it."""
+    processor, processor_loader = load_exact_processor(
+        settings.model_name,
+        settings.revision,
+        local_files_only=settings.local_files_only,
+        trust_remote_code=settings.trust_remote_code,
+    )
+    if processor_loader != "AutoProcessor":
+        raise GateError(
+            "Research Gemma training requires AutoProcessor so chat rendering matches inference"
+        )
+    if not callable(getattr(processor, "apply_chat_template", None)):
+        raise GateError("Research Gemma processor lacks apply_chat_template")
+    return processor
+
+
+def _compact_rows_location(
+    *,
+    train_file: str | Path,
+    validation_file: str | Path,
+    settings: ResearchTrainerSettings,
+    smoke_steps: int,
+    reload_canaries: int,
+) -> tuple[Path, str] | None:
+    """Where this start's compact rows are kept and under which key; None when no directory is named.
+
+    The key names the row files, the gate's settings, the rows kept as objects and the code the tables
+    come from: the gate's two modules, the files that hold the installed row preparation (an entry point
+    such as research/minimal_env/train_sft.py replaces it), and the two functions that select and
+    convert the rows.  If any of that cannot be read, no compact rows are used.
+    """
+    target = os.environ.get(COMPACT_ROWS_ENV)
+    if not target:
+        return None
+    try:
+        sft = Path(__file__).resolve().parent
+        installed = (prepare_research_examples, normalize_research_rows, validate_research_splits)
+        code = code_identity(
+            files=[sft / "gates.py", sft / "gemma_text.py", *(defining_file(item) for item in installed)],
+            functions=[_records_dataset, _select_retained_train_examples],
+        )
+        key = compact_rows_key(
+            train_file=train_file,
+            validation_file=validation_file,
+            settings=settings,
+            selection={
+                "batch_size": int(settings.batch_size),
+                "smoke_steps": int(smoke_steps),
+                "reload_canaries": int(reload_canaries),
+            },
+            code=code,
+        )
+    except Exception as exc:
+        print(
+            f"[compact rows] not used ({type(exc).__name__}: {exc}); building the rows",
+            file=sys.stderr,
+            flush=True,
+        )
+        return None
+    return Path(target).expanduser(), key
+
+
+def _prepare_training_rows(
+    *,
+    train_file: str | Path,
+    validation_file: str | Path,
+    settings: ResearchTrainerSettings,
+    output_dir: Path,
+    world_size: int,
+    smoke_steps: int,
+    reload_canaries: int,
+    build_datasets: bool,
+    memory_phases: dict[str, Any],
+) -> tuple[Any, CompactRows]:
+    """The processor and this start's rows: memory-mapped when a start has kept them, built and kept otherwise.
+
+    Building is serialized across the ranks of a node (it holds every row as Python objects).  The first
+    rank through keeps what it built, so the others, and every later start, read it from disk instead.
+    """
+    location = _compact_rows_location(
+        train_file=train_file,
+        validation_file=validation_file,
+        settings=settings,
+        smoke_steps=smoke_steps,
+        reload_canaries=reload_canaries,
+    )
+    started = time.perf_counter()
+
+    def kept_rows() -> CompactRows | None:
+        if location is None:
+            return None
+        kept = load_compact_rows(*location)
+        if kept is not None and not build_datasets:
+            kept.train_dataset = kept.eval_dataset = None
+        return kept
+
+    rows = kept_rows()
+    if rows is None:
+        with _serialized_local_row_preparation(output_dir, world_size=world_size):
+            # Another rank may have kept them while this one waited for its turn.
+            rows = kept_rows()
+            if rows is None:
+                processor, train_examples, validation_examples, data_report = prepare_research_examples(
+                    train_file=train_file,
+                    validation_file=validation_file,
+                    settings=settings,
+                )
+                memory_phases["after_row_cache_load"] = _process_memory_snapshot()
+                smoke_train_examples, canary_train_examples = _select_retained_train_examples(
+                    train_examples,
+                    validation_examples,
+                    batch_size=settings.batch_size,
+                    smoke_steps=smoke_steps,
+                    reload_canaries=reload_canaries,
+                )
+                train_dataset = eval_dataset = None
+                if build_datasets:
+                    train_dataset = _records_dataset(train_examples, compact=True, consume=True)
+                    eval_dataset = _records_dataset(validation_examples, compact=True, consume=False)
+                del train_examples
+                gc.collect()
+                memory_phases["after_arrow_compact_gc"] = _process_memory_snapshot()
+                rows = CompactRows(
+                    train_dataset=train_dataset,
+                    eval_dataset=eval_dataset,
+                    smoke_train_examples=smoke_train_examples,
+                    canary_train_examples=canary_train_examples,
+                    validation_examples=validation_examples,
+                    data_report=data_report,
+                )
+                if location is not None and build_datasets:
+                    store_compact_rows(*location, rows)
+                return processor, rows
+    processor = _load_research_processor(settings)
+    gate_cache = rows.data_report.get("row_gate_cache")
+    if isinstance(gate_cache, Mapping):
+        # This start's own reading; the key is the gate's and stays as it was.
+        rows.data_report["row_gate_cache"] = {
+            **gate_cache,
+            "hit": True,
+            "seconds": round(time.perf_counter() - started, 1),
+        }
+    snapshot = _process_memory_snapshot()
+    memory_phases["after_row_cache_load"] = snapshot
+    memory_phases["after_arrow_compact_gc"] = snapshot
+    return processor, rows
+
+
 def run_research_training(
     *,
     train_file: str | Path,
@@ -1180,31 +1346,23 @@ def run_research_training(
     }
 
     memory_phases: dict[str, Any] = {"startup": _process_memory_snapshot()}
-    with _serialized_local_row_preparation(output_dir, world_size=world_size):
-        processor, train_examples, validation_examples, data_report = prepare_research_examples(
-            train_file=train_file,
-            validation_file=validation_file,
-            settings=settings,
-        )
-        memory_phases["after_row_cache_load"] = _process_memory_snapshot()
-        smoke_train_examples, canary_train_examples = _select_retained_train_examples(
-            train_examples,
-            validation_examples,
-            batch_size=settings.batch_size,
-            smoke_steps=smoke_steps,
-            reload_canaries=effective_canary_need,
-        )
-        if adapter_output.exists():
-            train_dataset = None
-            eval_dataset = None
-            del train_examples
-            gc.collect()
-        else:
-            train_dataset = _records_dataset(train_examples, compact=True, consume=True)
-            eval_dataset = _records_dataset(validation_examples, compact=True, consume=False)
-            del train_examples
-            gc.collect()
-        memory_phases["after_arrow_compact_gc"] = _process_memory_snapshot()
+    processor, prepared_rows = _prepare_training_rows(
+        train_file=train_file,
+        validation_file=validation_file,
+        settings=settings,
+        output_dir=output_dir,
+        world_size=world_size,
+        smoke_steps=smoke_steps,
+        reload_canaries=effective_canary_need,
+        build_datasets=not adapter_output.exists(),
+        memory_phases=memory_phases,
+    )
+    train_dataset = prepared_rows.train_dataset
+    eval_dataset = prepared_rows.eval_dataset
+    smoke_train_examples = prepared_rows.smoke_train_examples
+    canary_train_examples = prepared_rows.canary_train_examples
+    validation_examples = prepared_rows.validation_examples
+    data_report = prepared_rows.data_report
 
     training_stage_path = output_dir / "training_stage.json"
     if adapter_output.exists():

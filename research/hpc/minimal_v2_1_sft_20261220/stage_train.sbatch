@@ -5,7 +5,7 @@
 #SBATCH --gres=gpu:2
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=16
+#SBATCH --cpus-per-task=8
 #SBATCH --mem=224G
 #SBATCH --time=12:00:00
 #SBATCH --requeue
@@ -58,6 +58,7 @@ echo "[train:$MODE:$START_NAME] job ${SLURM_JOB_ID:-manual} restart ${SLURM_REST
 echo "[train:$MODE:$START_NAME] source $(git -C "$SRC" rev-parse HEAD) row limit $TRAIN_MAX_LENGTH tokens lr $START_LEARNING_RATE precision $SFT_PRECISION gpus $SFT_GPUS batch ${SFT_BATCH_SIZE}x${SFT_GRAD_ACCUM}"
 if [[ -s "$RECEIPT" ]]; then
   echo "[train:$MODE:$START_NAME] receipt present; nothing to train"
+  if [[ "$MODE" == full ]]; then cancel_waiting_links "$STAGE_DIR/last_link.txt" || true; fi
   echo "mv21-train-$MODE-$START_NAME-complete"
   exit 0
 fi
@@ -606,4 +607,5 @@ with os.fdopen(fd, "w", encoding="utf-8") as handle:
 os.replace(temporary, output)
 print(json.dumps({key: payload[key] for key in ("mode", "start", "learning_rate", "train_rows", "max_steps", "global_step", "published_best_checkpoint", "research_run_passed")}))
 PY
+if [[ "$MODE" == full ]]; then cancel_waiting_links "$STAGE_DIR/last_link.txt" || true; fi
 echo "mv21-train-$MODE-$START_NAME-complete"
