@@ -3,7 +3,8 @@
 Full scenarios are needed by the simulator's terminal scorer. The trainable
 objects below receive observations, executed calls, sampling records and one
 scalar per episode. The initial pass covers the entire supplied training suite.
-Only the separate historical experiment selects IDs from a privileged roster.
+Historical or explicitly ordered rosters can use privileged sampling offline.
+The ordered sampler receives only IDs and validates their scalar strata here.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ class Settings:
     historical_pool: str | None = None
     historical_pool_sha256: str | None = None
     improve_ratio: float = DEFAULT_IMPROVE_RATIO
+    ordered_draws: list[list[str]] | None = None
 
 
 def finite(v):
@@ -64,6 +66,14 @@ def settings(config) -> Settings:
         raise ValueError("improve_ratio must be positive and finite")
     if s.improve_ratio != DEFAULT_IMPROVE_RATIO and (s.arm != "G-R" or s.weights is not None):
         raise ValueError("custom improve_ratio requires automatic G-R calibration")
+    if s.ordered_draws is not None:
+        if (s.arm != "A" or s.historical_pool is not None or s.first_batch_from is not None
+                or not isinstance(s.ordered_draws, list) or not s.ordered_draws):
+            raise ValueError("an ordered roster requires a standalone scalar A run")
+        for row in s.ordered_draws:
+            if (not isinstance(row, list) or not row or not all(isinstance(k, str) and k for k in row)
+                    or len(row) != len(set(row))):
+                raise ValueError("ordered draws require unique nonempty IDs within each iteration")
     if s.historical_pool is not None or s.historical_pool_sha256 is not None:
         if (not isinstance(s.historical_pool, str) or not s.historical_pool.strip()
                 or not isinstance(s.historical_pool_sha256, str) or len(s.historical_pool_sha256) != 64
@@ -157,8 +167,17 @@ def draw(config, suite, iteration):
     high = [cases[k] for k in cases if returns[k] >= s.threshold]
     if len(low) < s.low_per_iteration or len(high) < s.high_per_iteration:
         raise ValueError(f"not enough distinct training cases in scalar strata: {len(low)} low, {len(high)} high")
-    chosen = iteration_roots(low, iteration=iteration, roots_per_iteration=s.low_per_iteration, seed=config.seed)
-    chosen += iteration_roots(high, iteration=iteration, roots_per_iteration=s.high_per_iteration, seed=config.seed + 1)
+    if s.ordered_draws is not None:
+        if type(iteration) is not int or not 0 <= iteration < len(s.ordered_draws):
+            raise IntegrityError("no ordered draw for this iteration")
+        for ids in s.ordered_draws:
+            if (len(ids) != s.low_per_iteration + s.high_per_iteration or not set(ids).issubset(returns)
+                    or sum(returns[k] < s.threshold for k in ids) != s.low_per_iteration):
+                raise IntegrityError("ordered roster does not match the initial scalar strata")
+        chosen = [cases[k] for k in s.ordered_draws[iteration]]
+    else:
+        chosen = iteration_roots(low, iteration=iteration, roots_per_iteration=s.low_per_iteration, seed=config.seed)
+        chosen += iteration_roots(high, iteration=iteration, roots_per_iteration=s.high_per_iteration, seed=config.seed + 1)
     return chosen, dict(
         low=len(low),
         high=len(high),

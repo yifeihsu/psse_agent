@@ -166,6 +166,8 @@ def _fingerprint(config, manifest):
         for key in ("arm", "first_batch_from", "weights", "improve_ratio"):
             scalar.pop(key)
         # Keep the original A/G-R batch fingerprints byte-compatible.
+        if scalar["ordered_draws"] is None:
+            scalar.pop("ordered_draws")
         if scalar["historical_pool"] is None:
             scalar.pop("historical_pool")
             scalar.pop("historical_pool_sha256")
