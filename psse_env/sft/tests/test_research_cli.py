@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import types
@@ -37,6 +38,29 @@ def _chat_row(root: str) -> dict:
 
 
 class ResearchSettingsTests(unittest.TestCase):
+    def test_resume_save_interval_is_opt_in_and_changes_only_save_steps_on_each_rank(self) -> None:
+        callbacks = []
+        trainer = types.SimpleNamespace(add_callback=callbacks.append)
+        flag = "PSSE_SFT_RESUME_SAVE_STEPS_FROM_ARGS"
+        with patch.dict(os.environ, {flag: "0"}):
+            research_cli._install_resume_save_interval(trainer)
+        self.assertFalse(callbacks)
+
+        # Each rank reads the same legacy Trainer state. This also covers a second
+        # restart after the new interval was already persisted and an explicit override.
+        fake_transformers = types.SimpleNamespace(TrainerCallback=object)
+        with patch.dict(sys.modules, {"transformers": fake_transformers}), patch.dict(os.environ, {flag: "1"}):
+            research_cli._install_resume_save_interval(trainer)
+        callback, = callbacks
+        for rank in (0, 1):
+            for saved, requested in ((32, 8), (8, 8), (32, 16)):
+                state = types.SimpleNamespace(global_step=1216, save_steps=saved, eval_steps=128,
+                                              logging_steps=1, is_world_process_zero=rank == 0)
+                before = vars(state).copy()
+                args = types.SimpleNamespace(save_steps=requested)
+                callback.on_train_begin(args, state, types.SimpleNamespace())
+                self.assertEqual(vars(state), dict(before, save_steps=requested))
+
     def test_cli_selects_12b_atomically_by_default(self) -> None:
         args = research_cli.parser().parse_args(
             [

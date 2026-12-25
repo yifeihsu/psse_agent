@@ -30,11 +30,13 @@ Trains the de-biased `SFT-v2.1` adapter on IEEE 14-bus (`case14`, with 65-node s
 4. **Option-A balanced multi-fault restoration (`--repeat-class v1_compound=2`) & `v1` JSON byte-identity**:
    - Restores multi-fault balanced training share while keeping `validation.jsonl` untouched and non-empty.
    - `RewardWeights.as_dict()` omits zero-valued `v2` query fees so `v1` `episode_reward` JSON stays byte-identical.
-5. **2-card `bf16` training, `v2_4864` warm-start, 32-step preemption checkpoints, and fail-closed gates**:
+5. **2-card `bf16` training, `v2_4864` warm-start, preemption checkpoints, and fail-closed gates**:
    - Supports `SFT_START=base` (`1e-4`), `SFT_START=v2_4864` (`3e-5` from V2 `checkpoint-4864`, optional
      `SFT_MAX_STEPS_OVERRIDE`), and `SFT_START=sft1` (`3e-5` from V1 SFT).
-   - Saves preemption checkpoints every `SFT_SAVE_STEPS=32` steps while validating every `SFT_EVAL_STEPS=128` steps and
-     publishing the lowest-`eval_loss` saved checkpoint via `--publish-best-eval-checkpoint`.
+   - Full training saves every 8 optimizer steps (`SFT_SAVE_STEPS`) and validates every 128 (`SFT_EVAL_STEPS`) by default.
+     On resume each rank uses the requested save interval even when an older checkpoint recorded 32.
+     The smoke test still saves every 2 steps and validates every 4. Full training publishes the checkpoint with
+     the lowest validation loss via `--publish-best-eval-checkpoint`.
    - `SFT_MODE=smoke` runs a real 2-GPU continuous-vs-resumed equivalence check (`resume_equivalence.json`).
    - Separates evaluation completion (`evaluation.json`) from RL-readiness certification (`rl_ready.done`), requiring
      paired 128-case natural (`panel128`) and forced-spectra (`panel128_forced_spectra`) runs.

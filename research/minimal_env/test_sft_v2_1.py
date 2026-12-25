@@ -213,7 +213,7 @@ class BestEvalCheckpointAndCellTests(unittest.TestCase):
             revision=GEMMA4_12B.revision,
             architecture=GEMMA4_12B.architecture,
             output_dir="out",
-            save_steps=32,
+            save_steps=8,
             eval_steps=128,
             publish_best_eval_checkpoint=True,
         )
@@ -239,7 +239,7 @@ class BestEvalCheckpointAndCellTests(unittest.TestCase):
             self.assertIsNotNone(found)
             self.assertEqual((found[0].name, found[1], found[2]), ("checkpoint-128", 128, 0.035))
 
-    def test_sft_v2_1_cell_uses_isolated_work_dir_32_step_saves_v2_4864_start_and_strict_gates(self) -> None:
+    def test_sft_v2_1_cell_uses_isolated_work_dir_8_step_saves_v2_4864_start_and_strict_gates(self) -> None:
         scripts = ("cell.env", "stage_row_gate.sbatch", "stage_train.sbatch", "stage_eval.sbatch",
                    "submit_cell.sh", "status_cell.sh", "deploy_from_windows.sh")
         for name in scripts:
@@ -252,8 +252,15 @@ class BestEvalCheckpointAndCellTests(unittest.TestCase):
         self.assertIn("WORK=/scratch/yx3882/minimal_v2_1_sft_20261220", env_text)
         self.assertIn("SFT_GPUS=${SFT_GPUS:-2}", env_text)
         self.assertIn("SFT_PRECISION=${SFT_PRECISION:-bf16}", env_text)
-        self.assertIn("SFT_SAVE_STEPS=${SFT_SAVE_STEPS:-32}", env_text)
+        self.assertIn("SFT_SAVE_STEPS=${SFT_SAVE_STEPS:-8}", env_text)
         self.assertIn("SFT_EVAL_STEPS=${SFT_EVAL_STEPS:-128}", env_text)
+        self.assertIn("SFT_KEEP_NEWEST=4", env_text)
+        self.assertIn("SFT_KEEP_EVERY=$SFT_EVAL_STEPS", env_text)
+        self.assertIn("export PSSE_SFT_RESUME_SAVE_STEPS_FROM_ARGS=1", env_text)
+        train_text = (CELL_DIR / "stage_train.sbatch").read_text(encoding="utf-8")
+        self.assertIn("SAVE_STEPS=$SFT_SAVE_STEPS\n    EVAL_STEPS=$SFT_EVAL_STEPS", train_text)
+        self.assertIn("SAVE_STEPS=2\n    EVAL_STEPS=4", train_text)
+        self.assertIn('--save-steps "$SAVE_STEPS"', train_text)
         self.assertIn("--publish-best-eval-checkpoint", env_text)
         self.assertIn("v2_4864)", env_text)
         eval_text = (CELL_DIR / "stage_eval.sbatch").read_text(encoding="utf-8")

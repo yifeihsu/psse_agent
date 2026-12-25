@@ -946,6 +946,21 @@ def _model_buffers_digest(model: Any) -> dict[str, Any]:
     }
 
 
+def _install_resume_save_interval(trainer: Any) -> None:
+    """Let opted-in cells change save frequency without editing an existing checkpoint."""
+    if os.environ.get("PSSE_SFT_RESUME_SAVE_STEPS_FROM_ARGS") != "1":
+        return
+    from transformers import TrainerCallback
+
+    class _ResumeSaveInterval(TrainerCallback):
+        def on_train_begin(self, args: Any, state: Any, control: Any, **kwargs: Any) -> None:
+            # Trainer can restore save_steps from trainer_state.json after computing it
+            # from the CLI. All ranks must agree on each save, including their RNG files.
+            state.save_steps = args.save_steps
+
+    trainer.add_callback(_ResumeSaveInterval())
+
+
 def _install_rank_telemetry(
     trainer: Any,
     *,
@@ -1378,6 +1393,7 @@ def run_research_training(
     )
     train_kwargs = {}
     if settings.resume_from_checkpoint is not None:
+        _install_resume_save_interval(trainer)
         train_kwargs["resume_from_checkpoint"] = settings.resume_from_checkpoint
     result = trainer.train(**train_kwargs)
     if hasattr(trainer, "save_state"):
