@@ -9,6 +9,7 @@ import time
 
 from design import ROOT, ARMS, RANGES, check, read, save, sha, steps, pin_model
 import evidence
+import l40s
 from research.hpc.r1_ab_20261220 import devices
 
 HERE = Path(__file__).resolve().parent
@@ -70,9 +71,10 @@ def boot(arm):
 
 
 def phase(arm, i, operation, mode):
+    gpu = None
     if mode != "close":
         import torch
-        devices.verify_worker(torch)
+        gpu = devices.verify_worker(torch)
     else:
         check(os.environ.get("CUDA_VISIBLE_DEVICES") == "", "CPU finalizer required")
     from research.minimal_env import rl_train as rt
@@ -105,7 +107,8 @@ def phase(arm, i, operation, mode):
     else:
         check(mode != "single", "invalid collection mode")
     shard = None if mode in ("close","single") else parse_shard(mode)
-    result = rt.run_phase(cfg, operation, shard=shard, progress=rt._print_progress)
+    with l40s.guard(gpu, arm, i, operation):
+        result = rt.run_phase(cfg, operation, shard=shard, progress=rt._print_progress)
     if operation == "update":
         check(result["integrity"]["ok"] and result["optimizer"]["steps_after"] == steps(i), "update integrity")
         evidence.audit_update(arm,i,d)
@@ -122,9 +125,15 @@ def collect(gpus,arm,i,op):
     args = BASE+["phase",arm,str(i),op]
     single = op == "update"
     label = f"{arm}-{i}-{op}"
-    devices.shards(gpus, lambda j,n:args+["single" if single else f"{j}/{n}"],
-                   env={"GR_MAX_WORKERS_PER_GPU":"1"} if single else None,
-                   log_dir=ROOT/"logs",label=label)
+    only_one = single or l40s.is_l40s(gpus[0].name)
+    try:
+        devices.shards(gpus, lambda j,n:args+["single" if single else f"{j}/{n}"],
+                       env={"GR_MAX_WORKERS_PER_GPU":"1"} if only_one else None,
+                       log_dir=ROOT/"logs",label=label)
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode == l40s.EXIT and l40s.is_l40s(gpus[0].name):
+            raise SystemExit(l40s.EXIT) from exc
+        raise
     if not single:
         cpu("phase",arm,i,op,"close")
     expected = dict(rollout=(i,"update"),update=(i,"evaluate"),evaluate=(i+1,"rollout"))[op]

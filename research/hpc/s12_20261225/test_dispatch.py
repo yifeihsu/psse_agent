@@ -59,7 +59,7 @@ def test_single_card_chain_and_requeue(tmp_path,monkeypatch):
     submit.pair("shared8",0,"sig")
     submit.pair("shared8",0,"sig")
     assert len(commands)==2 and "--gres=gpu:1" in commands[0]
-    assert "--constraint=a100|h100|h200|rtx6000|b200" in commands[0]
+    assert "--constraint=a100|h100|h200|rtx6000|b200|l40s" in commands[0]
     assert "--dependency=afterany:311" in commands[1] and all("--gres" not in a for a in commands[1])
     assert commands[0][-4:]==["train","shared8","0","sig"]
     assert commands[1][-5:]==["verify","shared8","0","311","sig"]

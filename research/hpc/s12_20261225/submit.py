@@ -9,6 +9,7 @@ from design import ROOT, ARMS, RANGES, check, save, read, sha
 from research.hpc.r1_ab_20261220 import fault
 from research.hpc.r1_ab_20261220.devices import CONSTRAINT
 import evidence
+import l40s
 
 J = ROOT/"jobs"
 HERE = Path(__file__).resolve().parent
@@ -83,7 +84,16 @@ def verify_protocol(protocol):
 def pair(arm, attempt, protocol):
     check(arm in ARMS and 0 <= attempt < (6 if not RANGES[arm][0] else 14), "recovery limit")
     label = f"{arm}-{attempt}"
-    job = add(label,arm,GPU,"train",arm,attempt,protocol)
+    options = GPU
+    previous = J/(label+".json")
+    if previous.exists():
+        # Repeating a release must respect the originally registered request.
+        include = "--constraint="+l40s.CONSTRAINT in read(previous)["command"]
+    else:
+        include = not (J/"no-l40s.json").exists()
+    if include:
+        options = ["--constraint="+l40s.CONSTRAINT if arg.startswith("--constraint=") else arg for arg in GPU]
+    job = add(label,arm,options,"train",arm,attempt,protocol)
     add("verify-"+label,"verify",CPU+["--dependency=afterany:"+job],"verify",arm,attempt,job,protocol)
 
 
@@ -143,6 +153,14 @@ def verify(arm,n,job,protocol):
                                     path.is_file() and path.stat().st_size>0,info)
     if reject and not started and code == "88:0":
         retry,reason = True,"host guard"
+    marker40 = l40s.failure_path(job,restart)
+    if state=="FAILED" and code==f"{l40s.EXIT}:0" and started and marker40.is_file():
+        evidence40 = read(marker40)
+        check("--constraint="+l40s.CONSTRAINT in read(J/(label+".json"))["command"]
+              and l40s.verified(evidence40,job,restart,arm), "invalid L40S receipt")
+        if not (J/"no-l40s.json").exists():
+            save(J/"no-l40s.json",evidence40)
+        retry, reason = True, "l40s_"+evidence40["reason"]
     save(J/("terminal-"+label+".json"),dict(job=job,status=z,retry=retry,reason=reason))
     check(retry, "not a scheduler failure: "+str(z))
     if fault.valid_host(node) and (reject or code=="0:53" or state == "NODE_FAIL"):
@@ -160,7 +178,7 @@ def main(op,*args):
             wave = int(args[0])
             index = job_id("indexseal-"+str(wave))
             dependencies = [] if (ROOT/f"audit/scored{wave}.json").exists() else ["--dependency=afterok:"+index]
-            add(f"prepare-{wave}","prepare",["--cpus-per-task=6","--mem=48G","--time=00:50:00",
+            add(f"prepare6-{wave}","prepare",["--cpus-per-task=6","--mem=48G","--time=00:50:00",
                 *dependencies],"prepare",wave)
         elif op == "launch":
             protocol = sha(ROOT/"protocol.json")

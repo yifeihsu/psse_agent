@@ -36,6 +36,9 @@ def snapshot(root=ROOT, live=True):
         result["index"][wave] = dict(raw=x["generated"], eligible=x["size"], overlap=x["dedup_dropped"],
             scored=sum(f.name!="identity.json" for f in parts.glob("*.json") if not f.name.startswith(".")),
             published=read(audit) if audit.exists() else None)
+    fallback = root/"jobs/no-l40s.json"
+    if fallback.is_file():
+        result["fallback"] = read(fallback)
     protocol = root/"protocol.json"
     if protocol.is_file():
         code = sha(protocol)
