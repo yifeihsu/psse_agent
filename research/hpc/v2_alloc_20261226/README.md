@@ -1,7 +1,8 @@
 # Full-spectrum RL arm on adaptive rollout allocation
 
-**State (2026-12-26): built and checked locally. Not deployed. Nothing of it is on the cluster and no job has
-been submitted.** Every cluster step below (deploy, preflight, launch) needs the user's word.
+**State (2026-12-26, 05:15 UTC): on torch at `ec1f95e`, on the user's word. The preflight (the check, the smoke
+of `plain`) and the smoke of `forks` are submitted on checkpoint-1408 of the SFT-v2.1 pass. No run is launched.**
+The record is section 11. The launch, like every later cluster step, needs the user's word.
 
 ## 1. What the arm is
 
@@ -62,6 +63,9 @@ time it is drawn, without result (about 2 of a round's 32 cases).
 Not chosen here. `submit.sh preflight NAME ADAPTER` names it: the stage copies the adapter's files into
 `frozen/NAME` (a supervised pass that is still running rotates its checkpoints away), writes the three arms'
 configs and `out/anchor.json`. From then on every phase refuses another adapter, roster or config.
+
+A folder is bound to one adapter. A run from another checkpoint takes a folder of its own: deploy again with
+`V2AL_HOME=/scratch/yx3882/<another folder>` and run that folder's `submit.sh` with the same variable set.
 
 ## 5. No rule and no truth in the training path
 
@@ -179,3 +183,25 @@ only been parsed), the deploy against torch itself, and what a fork branch costs
 | `status.sh` | read-only: the cell's jobs and each arm's place |
 | `deploy_from_windows.sh`, `deploy_remote.sh` | the source at a commit and the roster, to torch |
 | `test_arm.py` | the tests above |
+
+## 11. On torch (record)
+
+2026-12-26, on the user's word ("Please proceed with your suggestions.", to the question whether to copy the cell
+to torch and submit its shake-down on the step-1,408 checkpoint, with no eight-round run started):
+
+- **Deployed** 05:07 to 05:14 UTC to `/scratch/yx3882/v2_alloc_20261226`: the source at
+  `ec1f95e62ca699ed6d4af5964ffc1d0f23120ad0` (a bundle of 0.5 MB on a clone of the supervised pass's clone, which
+  stood at `6ed788b`), the roster's 34 files checked there against their digests.
+- **The starting adapter of this folder**, named `c1408`:
+  `/scratch/yx3882/minimal_v2_1_sft_20261220/out/pass_base/training/checkpoint-1408`. Step 1,408 of 13,642 (10.3%
+  of the pass), validation loss 0.1528, LoRA of rank 16 on `google/gemma-4-12B-it`. The pass kept it (a multiple
+  of 128); it stood at step 1,432 and was not running. The check job copies it into `frozen/c1408`.
+- **Submitted** 05:14:44 UTC:
+
+  | Job | Id | What | Limit |
+  | --- | --- | --- | --- |
+  | `v2al-check` | 28080025 | no card: the tests, the pin, the driver's check of every arm | 1 h 30 min |
+  | `v2al-smoke-plain` | 28080026 | one card, after the check: a round in small without forks | 1 h 45 min |
+  | `v2al-smoke-forks` | 28080027 | one card, after the check: a round in small with forks | 1 h 45 min |
+
+- **Not started**: the run (`submit.sh launch`), the old 300 cases, the smoke of `looks`.
