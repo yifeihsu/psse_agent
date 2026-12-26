@@ -983,6 +983,39 @@ def _install_resume_save_interval(trainer: Any) -> None:
     trainer.add_callback(_ResumeSaveInterval())
 
 
+STOP_AFTER_STEP_ENV = "PSSE_SFT_STOP_AFTER_STEP"
+
+
+def _install_stop_after_step(trainer: Any) -> int | None:
+    """Let a cell end a pass at a step before its last (a pilot that is the opening of a whole pass).
+
+    With ``PSSE_SFT_STOP_AFTER_STEP`` naming a step, training stops once that step is done, with a checkpoint
+    saved at it.  The learning-rate schedule is not touched: it is still laid out over the whole pass, so the
+    stopped run is that pass's first steps, and a later start without the variable goes on from the checkpoint.
+    Every rank reads the same variable and stops at the same step.  Returns the step, or ``None`` when unset.
+    """
+    raw = os.environ.get(STOP_AFTER_STEP_ENV, "").strip()
+    if not raw:
+        return None
+    if not raw.isdigit() or int(raw) < 1:
+        raise GateError(f"{STOP_AFTER_STEP_ENV} must be a positive step number, got {raw!r}")
+    stop_step = int(raw)
+    from transformers import TrainerCallback
+
+    class _StopAfterStep(TrainerCallback):
+        def on_train_begin(self, args: Any, state: Any, control: Any, **kwargs: Any) -> None:
+            if state.global_step >= stop_step:  # resumed at or past the step: there is nothing left to train
+                control.should_training_stop = True
+
+        def on_step_end(self, args: Any, state: Any, control: Any, **kwargs: Any) -> None:
+            if state.global_step >= stop_step:
+                control.should_save = True
+                control.should_training_stop = True
+
+    trainer.add_callback(_StopAfterStep())
+    return stop_step
+
+
 def _install_rank_telemetry(
     trainer: Any,
     *,
@@ -1620,6 +1653,7 @@ def run_research_training(
     if settings.resume_from_checkpoint is not None:
         _install_resume_save_interval(trainer)
         train_kwargs["resume_from_checkpoint"] = settings.resume_from_checkpoint
+    stopped_after_step = _install_stop_after_step(trainer)
     result = trainer.train(**train_kwargs)
     if hasattr(trainer, "save_state"):
         trainer.save_state()
@@ -1663,6 +1697,9 @@ def run_research_training(
     if supervised_logits is not None:
         # How the forward was called over the whole run: a refused or ignored span means the saving was not real.
         training_stage["supervised_logits"] = dict(supervised_logits)
+    if stopped_after_step is not None:
+        # The pass was ended on purpose at this step (PSSE_SFT_STOP_AFTER_STEP); its schedule runs to max_steps.
+        training_stage["stopped_after_step"] = int(stopped_after_step)
     training_stage["rank0_telemetry_path"] = str(rank_telemetry_path)
     training_stage["rank0_memory_phases"] = _jsonable(rank_telemetry.get("memory_phases", {}))
 

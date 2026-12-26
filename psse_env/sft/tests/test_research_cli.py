@@ -61,6 +61,38 @@ class ResearchSettingsTests(unittest.TestCase):
                 callback.on_train_begin(args, state, types.SimpleNamespace())
                 self.assertEqual(vars(state), dict(before, save_steps=requested))
 
+    def test_a_pass_can_be_ended_at_a_named_step_with_a_checkpoint_there(self) -> None:
+        callbacks = []
+        trainer = types.SimpleNamespace(add_callback=callbacks.append)
+        flag = research_cli.STOP_AFTER_STEP_ENV
+        with patch.dict(os.environ, {flag: ""}):
+            self.assertIsNone(research_cli._install_stop_after_step(trainer))
+        self.assertFalse(callbacks)
+        for bad in ("0", "-3", "3.5", "soon"):
+            with patch.dict(os.environ, {flag: bad}), self.assertRaises(GateError):
+                research_cli._install_stop_after_step(trainer)
+        self.assertFalse(callbacks)
+
+        fake_transformers = types.SimpleNamespace(TrainerCallback=object)
+        with patch.dict(sys.modules, {"transformers": fake_transformers}), patch.dict(os.environ, {flag: " 384 "}):
+            self.assertEqual(research_cli._install_stop_after_step(trainer), 384)
+        callback, = callbacks
+        args = types.SimpleNamespace(max_steps=11514, save_steps=8, eval_steps=128, learning_rate=1e-4)
+        for step, stops in ((1, False), (383, False), (384, True), (390, True)):
+            # The trainer clears the save flag before the callbacks of a step; the flow callback may have set it.
+            for already_saving in (False, True):
+                state = types.SimpleNamespace(global_step=step, max_steps=11514)
+                control = types.SimpleNamespace(should_save=already_saving, should_evaluate=False, should_training_stop=False)
+                self.assertIsNone(callback.on_step_end(args, state, control))
+                self.assertEqual((control.should_training_stop, control.should_save), (stops, stops or already_saving))
+                self.assertFalse(control.should_evaluate)                     # validation keeps its own interval
+                self.assertEqual(vars(state), {"global_step": step, "max_steps": 11514})  # the schedule's length is not touched
+        # A start that resumes from the checkpoint of that step has nothing left to train.
+        for step, stops in ((376, False), (384, True)):
+            control = types.SimpleNamespace(should_save=False, should_training_stop=False)
+            callback.on_train_begin(args, types.SimpleNamespace(global_step=step), control)
+            self.assertEqual((control.should_training_stop, control.should_save), (stops, False))
+
     def test_cli_selects_12b_atomically_by_default(self) -> None:
         args = research_cli.parser().parse_args(
             [

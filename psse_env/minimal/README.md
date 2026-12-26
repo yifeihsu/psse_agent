@@ -89,6 +89,23 @@ their tables are one `inspect` away. `MinimalDiagnosisEnv(table_versions=None)` 
 (169 rows from 28 development cases, two per class; system and user turns; counted with the local
 `unsloth/Gemma-4-26B-A4B-it` tokenizer file, an estimate for the 12B model.)
 
+**A shorter way of writing the same tables** (`compact_format.py`, 2026-12-26).
+`observation.messages(observation, prompt_format)` writes the prompt in one of four formats. Each is a rewrite of the
+classic text above, by the one function the rows of that format are made with, so training and acting still read the
+same layout. A model reads the format it was trained on and no other: a training folder records it
+(`prompt_format.json`), and the policy refuses an adapter prompted in another.
+
+| Format | What changes | Reads back as the classic text |
+| --- | --- | --- |
+| `classic` | nothing (the default) | |
+| `joined_v1` | each meter stands in the bus or line table, as `index:reading` beside its residual; no meters table | byte for byte |
+| `joined_scaled_v1` | and the numbers of the bus, line and breaker tables are whole numbers of a unit per column | byte for byte |
+| `compact_v1` | and the phasor and spectra magnitudes are whole numbers of a unit per column | rounded to that unit |
+
+On the SFT-v2.1 rows `compact_v1` holds 29% fewer tokens a row (9,159 against 12,978 in the mean). Whether a model
+learns as well from it is what `research/hpc/sft_v22_format_20261226` is prepared to measure. The RL drivers render
+classic prompts only.
+
 ## Scoring and reward
 
 `scoring.score_env(root, env)` scores a finished episode against the scenario's audit part. It reports:

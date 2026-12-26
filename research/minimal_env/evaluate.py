@@ -48,6 +48,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from psse_env.minimal import compact_format  # noqa: E402
 from psse_env.minimal.actions import INSPECT, VIEW_BREAKERS, VIEW_PHASORS, VIEW_SPECTRA  # noqa: E402
 from psse_env.minimal.env import (  # noqa: E402
     CONTRACT,
@@ -303,14 +304,15 @@ class ForcedOpeningViewPolicy:
 
 
 def model_policy_factory(adapter: str, *, model_choice: str, load_in_4bit: bool,
-                         force_opening_view: str | None = None) -> Callable[[], Any]:
+                         force_opening_view: str | None = None, prompt_format: str | None = None) -> Callable[[], Any]:
     def factory() -> Any:
         from psse_env.minimal.policy import minimal_policy_factory
         from psse_env.research_models import get_research_model_spec
 
         spec = get_research_model_spec(model_choice)
         policy = minimal_policy_factory(adapter, base_model=spec.model_id, base_revision=spec.revision,
-                                        load_in_4bit=load_in_4bit, local_files_only=True, architecture=spec.architecture)
+                                        load_in_4bit=load_in_4bit, local_files_only=True, architecture=spec.architecture,
+                                        prompt_format=prompt_format)
         return ForcedOpeningViewPolicy(policy, force_opening_view) if force_opening_view else policy
 
     return factory
@@ -338,9 +340,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="where the numerical tools keep the network files they derive (default: the provider's own folder)")
     parser.add_argument("--force-opening-view", choices=(VIEW_PHASORS, VIEW_SPECTRA), default=None,
                         help="offline forced-exposure diagnostic: inspect phasors or spectra at opening before delegating")
+    parser.add_argument("--prompt-format", choices=compact_format.FORMATS, default=None,
+                        help="how the prompt is written (psse_env.minimal.compact_format); must be the format recorded "
+                             "beside the adapter, which is also the default (the classic one where none is recorded)")
     args = parser.parse_args(argv)
     if args.force_opening_view is not None and args.contract != CONTRACT_V2:
         raise SystemExit(f"--force-opening-view requires --contract {CONTRACT_V2}")
+    try:
+        prompt_format = compact_format.resolve_prompt_format(args.adapter, args.prompt_format)
+    except compact_format.CompactFormatError as error:
+        raise SystemExit(str(error)) from error
 
     shard = parse_shard(args.shard)
     roots = load_suite(args.suite)
@@ -361,7 +370,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         roots,
         policy_factory=model_policy_factory(str(args.adapter), model_choice=args.model_choice,
                                             load_in_4bit=args.load_in_4bit,
-                                            force_opening_view=args.force_opening_view),
+                                            force_opening_view=args.force_opening_view, prompt_format=prompt_format),
         env_factory=environment_factory(max_actions=int(args.max_actions), table_versions=table_versions,
                                         contract=args.contract, derived_case_dir=args.derived_case_dir),
         episodes_dir=episodes_dir, shard=shard, progress=progress,
@@ -381,7 +390,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                   "max_new_tokens": os.environ.get("RESEARCH_MAX_NEW_TOKENS"),
                   # Named only when it is not the first contract, so an evaluation made before reads as it did.
                   **({"contract": str(args.contract)} if args.contract != CONTRACT else {}),
-                  **({"force_opening_view": str(args.force_opening_view)} if args.force_opening_view else {})})
+                  **({"force_opening_view": str(args.force_opening_view)} if args.force_opening_view else {}),
+                  # Named only when it is not the classic format, for the same reason.
+                  **({"prompt_format": prompt_format} if prompt_format != compact_format.CLASSIC else {})})
     summary = payload["summary"]
     _write_json(args.output_dir / "evaluation.json", payload)
     print(json.dumps({**summary["totals"], "mean_actions": summary["mean_actions"], "mean_reward": summary["mean_reward"],

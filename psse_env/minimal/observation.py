@@ -27,6 +27,10 @@ paragraph on physical disturbances, a line under every version with what
 that version records of them, and the tables of the phasors and of the
 spectra once the model has asked for them.  An observation of ``v1`` renders
 as it always did.
+
+``messages(observation, prompt_format)`` can write the same prompt in a
+shorter form (``psse_env.minimal.compact_format``): a rewrite of the text
+rendered here, never a second renderer.
 """
 from __future__ import annotations
 
@@ -351,10 +355,21 @@ def user_text(observation: Mapping[str, Any]) -> str:
     return "\n".join(out)
 
 
-def messages(observation: Mapping[str, Any]) -> list[dict[str, str]]:
-    """The system and user turns of an observation: the prompt of training rows and of the run-time policy alike."""
-    return [{"role": "system", "content": system_prompt(observation)},
-            {"role": "user", "content": user_text(observation)}]
+def messages(observation: Mapping[str, Any], prompt_format: str = "classic") -> list[dict[str, str]]:
+    """The system and user turns of an observation: the prompt of training rows and of the run-time policy alike.
+
+    ``prompt_format`` other than ``"classic"`` writes the same two turns in a shorter form
+    (``psse_env.minimal.compact_format``).  That form is a rewrite of the classic text, by the one function the
+    rows of that format were made with, so the two cannot drift apart either.  A model reads the format it was
+    trained on and no other.
+    """
+    turns = [{"role": "system", "content": system_prompt(observation)},
+             {"role": "user", "content": user_text(observation)}]
+    if prompt_format != "classic":
+        from psse_env.minimal import compact_format
+
+        return compact_format.compress_messages(turns, prompt_format)
+    return turns
 
 
 def target_call(action: Mapping[str, Any]) -> dict[str, Any]:

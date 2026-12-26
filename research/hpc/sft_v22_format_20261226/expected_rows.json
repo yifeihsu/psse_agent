@@ -1,0 +1,21 @@
+{
+ "note": "What research.minimal_env.format_rows writes from the SFT-v2.1 rows (local build of 2026-12-26). The rows built on the cluster must be these, or the two arms would not hold the samples that were measured.",
+ "prompt_format": "compact_v1",
+ "source": {
+  "train_sha256": "4c091a840b18f0db88d4bdc99cd903fdf5b866d5cd8de9cef22a153af6bffa0c",
+  "validation_sha256": "ca7ea61dba80a71c2b464a42dd52ef4473fe99977544acea6bca0d160c3aba7d",
+  "train_rows": 54566
+ },
+ "selection": {"protected": 35276, "restored": 584, "copies": 10194, "kept": 46054, "decisions": 27061},
+ "kept_examples_sha256": "31e0143a6cd66f75555daba1e7cab397511852ffe587e80f34603462c74c7339",
+ "files": {
+  "train": {
+   "classic": {"rows": 46054, "sha256": "610067c6ec786525d553563d6033a9ecceddad727af4aff77b0ef95efc8fe071"},
+   "compact_v1": {"rows": 46054, "sha256": "121d90dfdc1ca7b36fd5a6ff9fb903af8c6a843013db9a024e01d6b698609d30"}
+  },
+  "validation": {
+   "classic": {"rows": 256, "sha256": "ca7ea61dba80a71c2b464a42dd52ef4473fe99977544acea6bca0d160c3aba7d"},
+   "compact_v1": {"rows": 256, "sha256": "befd486da48ecb1bb91c06071139a26786d23c39972f0d39e13a7825be4ed3be"}
+  }
+ }
+}
