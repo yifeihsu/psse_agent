@@ -5,12 +5,13 @@
 # imports nothing (py_compile reads the files and runs none of them).
 set -euo pipefail
 umask 077
+# (No apostrophe inside a ${N:?word}: it opens a quoted string that swallows the lines after it.)
 SHA=${1:?sha256 of the pack}
 COMMIT=${2:?commit}
 BRANCH=${3:?branch}
-CELL=${4:?the cell's folder}
+CELL=${4:?cell folder}
 BASE=${5:?the base clone}
-PY=${6:?the jobs' python}
+PY=${6:?python of the jobs}
 SHORT=${COMMIT:0:7}
 REL=research/hpc/v2_alloc_20261226
 cd "$CELL"

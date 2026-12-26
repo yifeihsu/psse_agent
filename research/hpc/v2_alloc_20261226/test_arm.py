@@ -13,6 +13,7 @@ import contextlib
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -371,9 +372,16 @@ class JobLoopTests(unittest.TestCase):
         if bash is None:
             self.skipTest("no bash on this machine")
         for name in ("stage.sh", "submit.sh", "status.sh", "deploy_from_windows.sh", "deploy_remote.sh"):
-            self.assertNotIn(b"\r", (HERE / name).read_bytes().replace(b"\r\n", b"\n"), name)
+            text = (HERE / name).read_bytes().replace(b"\r\n", b"\n")
+            self.assertNotIn(b"\r", text, name)
             done = subprocess.run([bash, "-n", str(HERE / name)], capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
+            # An apostrophe inside a ${N:?word} opens a quoted string: the lines up to the next apostrophe are
+            # swallowed and the script still parses (the deploy's dry run found two assignments lost that way).
+            for number, line in enumerate(text.decode("utf-8").splitlines(), 1):
+                if line.lstrip().startswith("#"):
+                    continue
+                self.assertIsNone(re.search(r"\$\{[^}]*'", line), f"{name}:{number}: {line}")
 
     def _run(self, bash: str, home: Path, *stage: str, **extra: str) -> subprocess.CompletedProcess:
         env = {**os.environ, "V2AL_HOME": home.as_posix(), "V2AL_SOURCE": (home / "source").as_posix(),
