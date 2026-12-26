@@ -204,4 +204,9 @@ to torch and submit its shake-down on the step-1,408 checkpoint, with no eight-r
   | `v2al-smoke-plain` | 28080026 | one card, after the check: a round in small without forks | 1 h 45 min |
   | `v2al-smoke-forks` | 28080027 | one card, after the check: a round in small with forks | 1 h 45 min |
 
+- **The check** (28080025) started two seconds after it was submitted on a CPU node (`cs641`) and completed at
+  05:20:07 UTC, 5 min 21 s: the 44 tests passed under the jobs' interpreter in 146 s; checkpoint-1408 was copied
+  into `frozen/c1408` (six files) and the folder bound to it; the driver's check of `forks`, `looks`, `plain` and
+  of a smoke config found no problem (512 training cases, 32 drawn for the first round, 767 development cases,
+  128 screen episodes a round and at most 256). The two smokes then waited for a card.
 - **Not started**: the run (`submit.sh launch`), the old 300 cases, the smoke of `looks`.
