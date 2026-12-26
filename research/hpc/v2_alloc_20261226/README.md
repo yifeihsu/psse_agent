@@ -1,9 +1,10 @@
 # Full-spectrum RL arm on adaptive rollout allocation
 
-**State (2026-12-26, 10:48 UTC): on torch at `3525b4d`, on the user's word. The first smokes of `plain` and of
-`forks` failed at their first model load (the job read a model cache without the model; fixed in `3525b4d`). The
-check and both smokes are submitted again on checkpoint-1408 of the SFT-v2.1 pass; the check has passed and the
-smokes wait for a card. No run is launched.**
+**State (2026-12-26, 12:46 UTC): on torch at `3525b4d`, on the user's word. The shake-down has run on
+checkpoint-1408 of the SFT-v2.1 pass. The check passed. The smoke of `plain` completed a round in small
+(sampling, update, evaluation) through one preemption. The smoke of `forks` used up its time box inside the fork
+search: its update and its evaluation were not reached. No sampled episode and no fork branch repaired its case.
+No job of the cell is queued. No run is launched.**
 The record is section 11. The launch, like every later cluster step, needs the user's word.
 
 ## 1. What the arm is
@@ -98,6 +99,39 @@ A round is therefore about 15 to 21 card-hours for `forks`, 11 to 14 for `looks`
 rounds about 130 to 180, 95 to 120 and 85 to 110, with the baseline and two evaluations. The smoke measures the
 first three lines on the real model before a run is launched.
 
+### Measured by the two smokes (2026-12-26, checkpoint-1408; the record is section 11)
+
+| What | Measured | On |
+| --- | --- | --- |
+| A model call while sampling | about 6.8 s | B200, four workers on the card; 136 calls |
+| A model call inside a fork branch | 10.4 s | RTX PRO 6000, two workers on the card; 714 calls |
+| A sampled episode | 8.5 calls, about 58 s of one worker | B200; a worker's start-up about 4 min |
+| A fork branch | 57 s on average (median 43, longest 229), 5.4 calls | RTX PRO 6000; 133 branches |
+| The forks of one state | 12.7 branches, 9.6 min of one worker | RTX PRO 6000; the one case searched whole |
+| An update row | about 16 s | B200; 95 rows |
+| An evaluated case | 73 s of one worker (49 to 102), 8 actions | B200, four workers; 4 cases |
+
+The basis of the estimates holds: 10.95 s a call and 24 s a row were read on an RTX PRO 6000, and a case of
+eight states comes to about 550 calls. Two things differ at this checkpoint. No sampled episode repaired its
+case, so nearly all 32 cases of a round would be forked where the estimate took about 12; and an evaluated case
+took 8 actions. For a start like this one (256 episodes a round, 1,000 to 1,600 update rows, about 29 forked
+cases of 6 to 9 states), my corrected estimates in card-hours are:
+
+| Part | B200 (four workers) | RTX PRO 6000 (two workers) |
+| --- | --- | --- |
+| Rollouts, 256 episodes | about 1 | about 3 |
+| Forks, `forks` | 4.5 to 7 | 14 to 21 |
+| Update | 4.5 to 7 | 7 to 11 |
+| Evaluation of the 767 cases | about 4 | about 10 |
+| A round of `plain` | 5.5 to 8 | 10 to 14 |
+| A round of `forks` | 10 to 15 | 24 to 35 |
+| Eight rounds with three evaluations, `plain` | 56 to 76 | 109 to 141 |
+| Eight rounds with three evaluations, `forks` | 92 to 132 | 221 to 309 |
+
+These rest on little: one case searched whole (three states), four evaluated cases, and an update whose rows
+were timed across a preemption. The B200 column scales the fork time by the two cards' seconds a call. A run
+takes whichever card the queue gives it.
+
 ## 7. Order of work (each step on the user's word)
 
 On this machine, with a live SSH master:
@@ -145,9 +179,12 @@ Checked on this machine:
   stand-in for the login node (section 9).
 - The new and changed Python files compile under Python 3.12 (the jobs' interpreter is 3.12; this machine's 3.13).
 
-Not checked: the real model (first met by the smoke), the cluster's scheduler and file system (`submit.sh` has
-only been parsed), the deploy against torch itself, and what a fork branch costs on the real model (the smoke of
-`forks` or `looks` measures it).
+Not checked on this machine: the real model, the cluster's scheduler and file system, the deploy against torch
+itself, and what a fork branch costs on the real model. The shake-down on torch has since covered these (section
+11): the deploy, the scheduler and the job loop; on the real model the sampling, the update with a preemption in
+its middle, the evaluation, and the fork search with a file for every branch. Still not checked on the real
+model: the close of a round that holds fork records, the update on fork rows, the `looks` arm, a round at full
+size, and a run's 12-hour links.
 
 ## 9. Local dry runs (2026-12-26)
 
@@ -256,4 +293,45 @@ to torch and submit its shake-down on the step-1,408 checkpoint, with no eight-r
   smoke config the base model was found at
   `/scratch/yx3882/.cache/huggingface/hub/models--google--gemma-4-12B-it/snapshots/707f0a3b8a3c7ad586ed01e27eafbad8a27dd0f7`
   with `model.safetensors`. The two smokes then waited for a card.
-- **Not started**: the run (`submit.sh launch`), the old 300 cases, the smoke of `looks`.
+- **The smoke of `plain` completed** (28109590, 0.73 card-hours over two starts). It started at 11:09:59 UTC on
+  `gb007` (an NVIDIA B200, 183,359 MiB: four workers) after 29 min in the queue. Sampling took 9 min 46 s: 16
+  episodes on 4 cases (2 each, then 2 more each because none was solved), 136 model calls. The update began at
+  11:20:42 and the job was **preempted at 11:45:55** with 88 of its 95 rows done and saved. It started again at
+  12:36:05 on `gb006` (a B200) after 50 min, went on from row 88 and took the one optimizer step: 95 rows (85
+  policy, 10 preservation), gradient norm 4.47, 7 rows clipped, every row once, integrity ok. The adapter, the
+  optimizer and the gradient log (82 rows sketched) were written. It then evaluated 4 development cases (none
+  solved, all 4 declared resolved) and ended at 12:43:47 (7 min 42 s) with the manifest at "1 rollout".
+- **The smoke of `forks` used up its time box inside the fork search** (28109592, 1.34 card-hours). It started at
+  11:18:07 UTC on `gr104` (an RTX PRO 6000 Blackwell: two workers) after 37 min and ended at 12:38:43 (1 h 20 min
+  36 s, exit 0), cut by the 4,800 s box as designed. It sampled 16 episodes on the same 4 cases in about 14 min
+  (none solved), then ran 133 fork branches in 64 min of both workers (7,642 s of branches, 7,400 s of them in
+  the model). One case was searched whole (`r0_d40744857860`, class `rx_hif_distant`: 3 states, 38 branches, 29
+  min); two were cut at 55 and 40 branches with states left; the fourth was not begun. **Not reached: the close
+  of the phase with its fork records, the update on fork rows, the evaluation.** Every finished branch is a file
+  under `out/smoke_forks/fork_audit/`, so a later smoke job in this folder would go on from them. I sized this
+  smoke too large for its box: four cases, all of them forked, at 38 or more branches each.
+- **What the 133 branches found: no repair.** 19 were the harness's own `finish` (10 "unresolved", 9 "resolved")
+  and 25 were ended by the harness after the forced call (23 calls the environment refused, 2 looks that showed
+  nothing new). In the other 89 the policy went on by itself: it claimed success in 76 and ran out of actions in
+  13, and it declared "unresolved" in none. Returns run from -2.01 to -0.01, median -0.82. At every state the
+  best branch was `finish` with "unresolved" (-0.01 to -0.28 by state); every branch that ended in a claim of
+  success returned -0.51 or less. By forced tool: `inspect` 25 (104 s each on average), `reduce_readings` 21,
+  `finish` 19, `correct_measurements` 11, `correct_parameters` 11, the three locating tools 10 each,
+  `correct_topology` 8, `undo` 8.
+- **What the fork rows would teach.** On the case searched whole the own episode returned -0.78 (a look at the
+  breakers, a line correction that the reward counts as damage, a claim of success). The two branches kept as
+  better both declare "unresolved": after the look (-0.02, gain 0.76) and after the correction (-0.28, gain
+  0.50). So with the pinned settings (`min_gain` 0.1, no floor on a kept branch's return) the fork rows of a
+  case that no branch repairs teach an earlier "unresolved", not a repair. `forks.min_target_return` at the
+  solved line (0.55) would keep only branches that repair; it is not set, and this folder's configs are sealed.
+- **Reading of the start, from 8 cases only.** Checkpoint-1408 repaired none of the 4 training cases in 32
+  sampled episodes and 133 branches, and none of the 4 development cases, all of which it declared resolved.
+  Eight cases are not a rate. It agrees with the first half of the evaluation of step 384 of the same pass (5 of
+  62 cases repaired; another session's cell, array 28061415).
+- **Measured costs and the corrected estimates**: section 6.
+- **My reading (the launch is the user's decision).** `plain` is ready to run. `forks` is not shown end to end,
+  and from this start it would fork nearly every case, cost 24 to 35 card-hours a round on the usual card, and
+  train mostly on "unresolved". A start that repairs few cases gives one-step forks nothing to find, because the
+  same policy continues every branch.
+- **Not started**: the run (`submit.sh launch`), the old 300 cases, the smoke of `looks`, a second smoke of
+  `forks`. No job of the cell is queued (12:46 UTC).
