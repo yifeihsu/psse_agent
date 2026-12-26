@@ -2,18 +2,23 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from psse_env.minimal import scoring
 from psse_env.minimal.env import CONTRACT_V2
 from psse_env.research_models import GEMMA4_12B
+from psse_env.sft import research_cli
+from psse_env.sft.compact_rows import COMPACT_ROWS_ENV, gate_cache_of
 from psse_env.sft.gates import GateError
 from psse_env.sft.research_cli import ResearchTrainerSettings, _find_best_eval_checkpoint
-from research.minimal_env import audit_sft_v2_1, build_sft_v2_1, evaluate
+from research.minimal_env import audit_sft_v2_1, build_sft_v2_1, evaluate, train_sft
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CELL_DIR = REPO_ROOT / "research" / "hpc" / "minimal_v2_1_sft_20261220"
@@ -395,6 +400,56 @@ class CellSpeedTests(unittest.TestCase):
             refused, calls = self._dry_submit(folder, 'export QUEUED="27729939"$\'\\n\'"27729940" SFT_AFTER_ANY_JOB=27729939;')
             self.assertEqual((refused.returncode, calls), (2, []), refused.stderr)
             self.assertIn("27729940", refused.stderr)
+
+
+class RowTablesFollowTheRowGateTests(unittest.TestCase):
+    """The trainer's kept row tables (psse_env/sft/compact_rows.py) with this cell's entry point installed."""
+
+    def test_the_kept_tables_are_keyed_by_the_row_gates_key_and_cache_file(self) -> None:
+        settings = types.SimpleNamespace(model_name="google/gemma-4-12B-it", revision="0" * 40, max_length=32768,
+                                         allow_prompt_truncation=False, batch_size=1)
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            train, validation, gate = folder / "train.jsonl", folder / "validation.jsonl", folder / "row_gate_cache.pkl"
+            train.write_text('{"row": 1}\n', encoding="utf-8")
+            validation.write_text('{"row": 2}\n', encoding="utf-8")
+
+            def plan():
+                return research_cli._compact_rows_plan(train_file=train, validation_file=validation, settings=settings,
+                                                       smoke_steps=1, reload_canaries=1)
+
+            # As train_sft.install() leaves the trainer, and as stage_train.sbatch and cell.env set the two variables.
+            with patch.object(research_cli, "prepare_research_examples", train_sft.prepare_with_gate_cache), \
+                    patch.object(research_cli, "normalize_research_rows", train_sft.keep_row_tools), \
+                    patch.object(research_cli, "validate_research_splits", train_sft.validate_minimal_splits), \
+                    patch.dict(os.environ, {COMPACT_ROWS_ENV: str(folder / "row_gate_cache.compact"),
+                                            train_sft.GATE_CACHE_ENV: str(gate)}):
+                key_of, gate_file = gate_cache_of(research_cli.prepare_research_examples)
+                self.assertIs(key_of, train_sft.gate_cache_key)
+                self.assertEqual(gate_file, gate)
+                found = plan()
+                self.assertEqual(found.root, folder / "row_gate_cache.compact")
+                self.assertEqual(found.material["gate_key"], train_sft.gate_cache_key(train, validation, settings))
+                self.assertIsNone(found.key())  # until the row gate has written its cache
+                gate.write_bytes(b"gated rows")
+                first = found.key()
+                self.assertEqual(len(first), 64)
+                self.assertEqual(plan().key(), first)
+                # Deleting the gate's cache and gating again is a new cache file, and so new tables.
+                gate.unlink()
+                self.assertIsNone(found.key())
+                gate.write_bytes(b"the rows, gated again")
+                self.assertNotEqual(found.key(), first)
+                # Other rows are another gate key.
+                train.write_text('{"row": 3}\n', encoding="utf-8")
+                self.assertNotEqual(plan().material["gate_key"], found.material["gate_key"])
+                # Without the gate's cache file named, the tables have nothing to follow and are not kept.
+                os.environ.pop(train_sft.GATE_CACHE_ENV)
+                self.assertIsNone(plan())
+        train_text = (CELL_DIR / "stage_train.sbatch").read_text(encoding="utf-8")
+        self.assertIn("export MINIMAL_GATE_CACHE=$OUT/row_gate_cache.pkl", train_text)
+        self.assertIn("export MINIMAL_GATE_CACHE=$STAGE_DIR/row_gate_cache.pkl", train_text)
+        self.assertEqual(train_sft.GATE_CACHE_ENV, "MINIMAL_GATE_CACHE")
 
 
 if __name__ == "__main__":

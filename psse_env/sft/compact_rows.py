@@ -11,11 +11,23 @@ streams and memory-mapped by every later start; the few rows the trainer still n
 optimizer-smoke rows, the reload canaries, the validation rows) and the row-gate report sit beside
 them.  A start that finds the directory for its key opens no row file and unpickles no row.
 
-The key is the caller's.  It must name everything the stored tables depend on: the row files, the
-gate's settings, and the code that prepares, selects and converts the rows.  A directory that is
-missing, incomplete, unreadable or for another key is a miss, never an error; the caller then builds
-the tables as before.  What is written is read back and compared with what was built before any
-start may use it.
+What the tables follow.  They are made from the rows a row preparation hands over, and only a
+preparation that keeps a gate cache can say cheaply which rows those are.  Such a preparation names,
+in its module, ``gate_cache_key(train_file, validation_file, settings)`` and ``GATE_CACHE_ENV`` (the
+environment variable holding its cache file's path); research/minimal_env/train_sft.py does.  The key
+of the tables is then the gate's key, the state of the gate's cache file (size and modification
+time), the rows kept as objects, the code that selects and converts the rows, and the library
+versions.  So the tables are never fresher or staler than the gate's cache: whatever makes the gate
+run again, deleting its cache file included, makes the tables be built again.  With a preparation
+that keeps no gate cache nothing is kept here.
+
+Where they are kept.  The directory named by ``PSSE_SFT_COMPACT_ROW_CACHE`` holds one directory per
+key.  A directory in place is never rewritten, replaced or removed by this module: a start on another
+node may have its tables memory-mapped, and a file removed from another node is gone under the
+reader.  Directories of keys no pass uses any more are therefore left for a person to delete.  A
+directory that is missing, incomplete, damaged or for another key is a miss, never an error; the
+caller then builds the tables as before.  What is written is read back and compared with what was
+built before any start may use it, and every start checks each file against the checksum taken then.
 """
 
 from __future__ import annotations
@@ -31,17 +43,22 @@ import shutil
 import socket
 import sys
 import time
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
 COMPACT_ROWS_ENV = "PSSE_SFT_COMPACT_ROW_CACHE"
-COMPACT_ROWS_CONTRACT = "research_compact_rows_v1"
+COMPACT_ROWS_CONTRACT = "research_compact_rows_v2"
 MANIFEST_NAME = "manifest.json"
 RETAINED_NAME = "retained.pkl"
 SPLITS = ("train", "validation")
-#: Rows of each table that are hashed when it is written and again when it is opened.
+#: Rows of each table that are read through ``datasets`` and hashed when it is written and when it is opened.
 FINGERPRINT_ROWS = 32
+#: Leading characters of a key that name its directory.
+KEY_DIRECTORY_CHARS = 24
+#: A temporary directory this old belongs to a start that was killed while it wrote (a write takes minutes).
+ABANDONED_AFTER_SECONDS = 24 * 3600
 
 
 @dataclass
@@ -72,6 +89,24 @@ def file_sha256(path: str | Path) -> str:
     return digest.hexdigest()
 
 
+def file_crc32(path: str | Path) -> int:
+    """CRC-32 of a whole file, read in pieces (the tables are several GB)."""
+    value = 0
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 24), b""):
+            value = zlib.crc32(chunk, value)
+    return value & 0xFFFFFFFF
+
+
+def file_identity(path: str | Path) -> list[int] | None:
+    """Size and modification time of a file, which change when it is written again; None when there is none."""
+    try:
+        status = Path(path).stat()
+    except OSError:
+        return None
+    return [int(status.st_size), int(status.st_mtime_ns)]
+
+
 def source_sha256(function: Callable[..., Any]) -> str:
     """SHA-256 of a function's own source text."""
     return hashlib.sha256(inspect.getsource(function).encode("utf-8")).hexdigest()
@@ -95,6 +130,24 @@ def code_identity(
     return sorted(identity)
 
 
+def gate_cache_of(prepare: Callable[..., Any]) -> tuple[Callable[..., Any], Path] | None:
+    """The gate key function and the gate cache file of a row preparation that keeps one, else None.
+
+    Read from the module the preparation is written in: ``gate_cache_key`` and the file that the
+    environment variable named by ``GATE_CACHE_ENV`` points to.
+    """
+    scope = getattr(prepare, "__globals__", None)
+    if not isinstance(scope, Mapping):
+        return None
+    key_function, variable = scope.get("gate_cache_key"), scope.get("GATE_CACHE_ENV")
+    if not callable(key_function) or not isinstance(variable, str) or not variable:
+        return None
+    target = os.environ.get(variable)
+    if not target:
+        return None
+    return key_function, Path(target)
+
+
 def _library_versions() -> dict[str, str]:
     import datasets
     import pyarrow
@@ -104,16 +157,17 @@ def _library_versions() -> dict[str, str]:
 
 def compact_rows_key(
     *,
-    train_file: str | Path,
-    validation_file: str | Path,
+    gate_key: str,
+    gate_file: Any,
     settings: Any,
     selection: Mapping[str, Any],
     code: Any,
 ) -> str:
-    """The key of the stored tables: the row files, the gate's settings, the rows kept as objects, the code."""
+    """The key of the stored tables: the gate's key and cache file, the rows kept as objects, the code."""
     payload = {
         "contract": COMPACT_ROWS_CONTRACT,
-        "rows": [file_sha256(train_file), file_sha256(validation_file)],
+        "gate_key": str(gate_key),
+        "gate_file": gate_file,
         "settings": [
             settings.model_name,
             settings.revision,
@@ -127,6 +181,12 @@ def compact_rows_key(
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
 
+def key_directory(root: str | Path, key: str) -> Path:
+    """The directory of one key under the directory that holds them all."""
+    name = "".join(character for character in str(key)[:KEY_DIRECTORY_CHARS] if character.isalnum() or character in "-_")
+    return Path(root) / (name or "key")
+
+
 def _arrow_table(dataset: Any) -> Any:
     """The ``pyarrow.Table`` under a ``datasets.Dataset``."""
     data = dataset.data
@@ -134,7 +194,7 @@ def _arrow_table(dataset: Any) -> Any:
 
 
 def _fingerprint(dataset: Any) -> str:
-    """SHA-256 over evenly spaced rows of a table, all columns: tells another table, or a damaged one, apart."""
+    """SHA-256 over evenly spaced rows of a table, all columns, read the way the trainer reads them."""
     count = len(dataset)
     names = list(dataset.column_names)
     digest = hashlib.sha256(f"{count}|{','.join(names)}".encode("utf-8"))
@@ -174,10 +234,18 @@ def _read(directory: Path, key: str) -> CompactRows:
         raise _Miss("is not of this contract")
     if manifest.get("key") != key:
         raise _Miss("is for other rows, settings or code")
-    for name, size in dict(manifest.get("files") or {}).items():
+    files = manifest.get("files")
+    expected = {f"{split}.arrow" for split in SPLITS} | {RETAINED_NAME}
+    if not isinstance(files, Mapping) or set(files) != expected:
+        raise _Miss("names other files than these rows are kept in")
+    for name in sorted(files):
         path = directory / name
-        if not path.is_file() or path.stat().st_size != int(size):
+        if not path.is_file() or path.stat().st_size != int(files[name]["size"]):
             raise _Miss(f"holds a missing or resized {name}")
+    # Every byte, at every start: a file that is no longer what was written must be a miss, not training rows.
+    for name in sorted(files):
+        if file_crc32(directory / name) != int(files[name]["crc32"]):
+            raise _Miss(f"holds a {name} that is no longer what was written")
     from datasets import Dataset
 
     tables: dict[str, Any] = {}
@@ -206,13 +274,40 @@ def _read(directory: Path, key: str) -> CompactRows:
     )
 
 
-def load_compact_rows(directory: str | Path, key: str) -> CompactRows | None:
-    """The stored rows for ``key``, or None when ``directory`` does not hold them (never an error)."""
-    directory = Path(directory)
-    if not (directory / MANIFEST_NAME).is_file():
-        return None
-    started = time.perf_counter()
+def _holds(directory: Path, key: str) -> bool:
+    """Whether ``directory`` holds usable rows for ``key`` (checked in full, then let go)."""
     try:
+        _read(directory, key)
+    except Exception:
+        return False
+    finally:
+        gc.collect()
+    return True
+
+
+def _remove_abandoned_temporaries(root: Path) -> None:
+    """Remove what a start left when it was killed while it wrote.  Only its writer ever opens a temporary."""
+    try:
+        candidates = [path for path in root.iterdir() if path.name.startswith(".tmp-")]
+    except OSError:
+        return
+    now = time.time()
+    for path in candidates:
+        try:
+            if now - path.stat().st_mtime > ABANDONED_AFTER_SECONDS:
+                shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            continue
+
+
+def load_compact_rows(root: str | Path, key: str) -> CompactRows | None:
+    """The stored rows for ``key`` under ``root``, or None when they are not there (never an error)."""
+    started = time.perf_counter()
+    directory = key_directory(root, key)
+    try:
+        _remove_abandoned_temporaries(Path(root))
+        if not (directory / MANIFEST_NAME).is_file():
+            return None
         rows = _read(directory, key)
     except _Miss as miss:
         _say(f"{directory} {miss}; building the rows again")
@@ -227,29 +322,51 @@ def load_compact_rows(directory: str | Path, key: str) -> CompactRows | None:
     return rows
 
 
-def _publish(temporary: Path, directory: Path) -> None:
-    """Put the finished directory in place: a reader sees the old rows, no rows or the new rows, never a part."""
-    if not directory.exists():
-        os.replace(temporary, directory)
-        return
-    stale = directory.with_name(f"{temporary.name}.old")
-    shutil.rmtree(stale, ignore_errors=True)
-    os.replace(directory, stale)
-    os.replace(temporary, directory)
-    # A trainer that still maps the replaced tables keeps them until it ends: they are unlinked, never rewritten.
-    shutil.rmtree(stale, ignore_errors=True)
+def _publish(temporary: Path, directory: Path, key: str) -> bool:
+    """Move the finished directory to its place; False when usable rows for the key are there already.
+
+    Nothing in place is replaced or removed.  A directory found there that is not usable for the key
+    is moved aside under a name of its own and left: a rename takes no file from a start that has it
+    open, a removal would.
+    """
+    for _ in range(2):
+        try:
+            os.rename(temporary, directory)
+            return True
+        except OSError:
+            if not os.path.lexists(directory):
+                raise
+        if _holds(directory, key):
+            shutil.rmtree(temporary, ignore_errors=True)
+            return False
+        aside = directory.with_name(
+            f".unusable-{directory.name}-{socket.gethostname()}-{os.getpid()}-{time.time_ns()}"
+        )
+        os.rename(directory, aside)
+        _say(f"{directory} held rows that cannot be used; they are left in {aside}")
+    raise _Miss("its place stays taken")
 
 
-def store_compact_rows(directory: str | Path, key: str, rows: CompactRows) -> bool:
-    """Write ``rows`` for later starts; True when they are in place and read back equal to what was built."""
+def store_compact_rows(root: str | Path, key: str, rows: CompactRows) -> bool:
+    """Keep ``rows`` for later starts; True when rows for ``key`` are in place under ``root``.
+
+    They are the ones built here, read back equal to what was built, unless another start put its
+    rows for the same key there first: those stay, since a start may already have them mapped.
+    """
     if rows.train_dataset is None or rows.eval_dataset is None:
         return False
-    directory = Path(directory)
-    temporary = directory.with_name(f"{directory.name}.tmp-{socket.gethostname()}-{os.getpid()}")
+    root = Path(root)
+    directory = key_directory(root, key)
+    temporary = root / f".tmp-{directory.name}-{socket.gethostname()}-{os.getpid()}"
     started = time.perf_counter()
     try:
+        root.mkdir(parents=True, exist_ok=True)
+        _remove_abandoned_temporaries(root)
+        if (directory / MANIFEST_NAME).is_file() and _holds(directory, key):
+            _say(f"{directory} already holds these rows; they are left as they are")
+            return True
         shutil.rmtree(temporary, ignore_errors=True)
-        temporary.mkdir(parents=True)
+        temporary.mkdir()
         built = {"train": rows.train_dataset, "validation": rows.eval_dataset}
         manifest: dict[str, Any] = {
             "contract": COMPACT_ROWS_CONTRACT,
@@ -267,7 +384,7 @@ def store_compact_rows(directory: str | Path, key: str, rows: CompactRows) -> bo
                 "columns": list(dataset.column_names),
                 "fingerprint": _fingerprint(dataset),
             }
-            manifest["files"][path.name] = path.stat().st_size
+            manifest["files"][path.name] = {"size": path.stat().st_size, "crc32": file_crc32(path)}
         retained_path = temporary / RETAINED_NAME
         with retained_path.open("wb") as stream:
             pickle.dump(
@@ -283,7 +400,10 @@ def store_compact_rows(directory: str | Path, key: str, rows: CompactRows) -> bo
             )
             stream.flush()
             os.fsync(stream.fileno())
-        manifest["files"][RETAINED_NAME] = retained_path.stat().st_size
+        manifest["files"][RETAINED_NAME] = {
+            "size": retained_path.stat().st_size,
+            "crc32": file_crc32(retained_path),
+        }
         manifest_path = temporary / MANIFEST_NAME
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         _fsync(manifest_path)
@@ -301,13 +421,17 @@ def store_compact_rows(directory: str | Path, key: str, rows: CompactRows) -> bo
             raise _Miss("the retained rows read back differ from the ones built")
         del stored, dataset
         gc.collect()
-        _publish(temporary, directory)
+        ours = _publish(temporary, directory, key)
     except Exception as exc:
         _say(f"not kept in {directory} ({type(exc).__name__}: {exc}); this start trains on the rows it built")
+        gc.collect()
         shutil.rmtree(temporary, ignore_errors=True)
         return False
-    _say(
-        f"{len(rows.train_dataset)} + {len(rows.eval_dataset)} rows kept in {directory} "
-        f"in {time.perf_counter() - started:.1f} s; later starts memory-map them"
-    )
+    if ours:
+        _say(
+            f"{len(rows.train_dataset)} + {len(rows.eval_dataset)} rows kept in {directory} "
+            f"in {time.perf_counter() - started:.1f} s; later starts memory-map them"
+        )
+    else:
+        _say(f"{directory} was filled by another start meanwhile; its rows are left as they are")
     return True

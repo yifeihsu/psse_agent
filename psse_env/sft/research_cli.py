@@ -39,6 +39,8 @@ from .compact_rows import (
     code_identity,
     compact_rows_key,
     defining_file,
+    file_identity,
+    gate_cache_of,
     load_compact_rows,
     store_compact_rows,
 )
@@ -1172,42 +1174,69 @@ def _load_research_processor(settings: ResearchTrainerSettings) -> Any:
     return processor
 
 
-def _compact_rows_location(
+@dataclass(frozen=True)
+class _CompactRowsPlan:
+    """Where a start's compact rows are kept, and all of their key but the state of the gate's cache file."""
+
+    root: Path
+    gate_file: Path
+    material: Mapping[str, Any]
+
+    def key(self) -> str | None:
+        """The key for the gate's cache file as it is now; None while there is no such file (never an error)."""
+        identity = file_identity(self.gate_file)
+        if identity is None:
+            return None
+        try:
+            return compact_rows_key(**self.material, gate_file=identity)
+        except Exception as exc:
+            print(f"[compact rows] not used ({type(exc).__name__}: {exc})", file=sys.stderr, flush=True)
+            return None
+
+
+def _compact_rows_plan(
     *,
     train_file: str | Path,
     validation_file: str | Path,
     settings: ResearchTrainerSettings,
     smoke_steps: int,
     reload_canaries: int,
-) -> tuple[Path, str] | None:
-    """Where this start's compact rows are kept and under which key; None when no directory is named.
+) -> _CompactRowsPlan | None:
+    """Where this start's compact rows are kept and what their key is made of; None when they are not used.
 
-    The key names the row files, the gate's settings, the rows kept as objects and the code the tables
-    come from: the gate's two modules, the files that hold the installed row preparation (an entry point
-    such as research/minimal_env/train_sft.py replaces it), and the two functions that select and
-    convert the rows.  If any of that cannot be read, no compact rows are used.
+    They are used when a directory is named (PSSE_SFT_COMPACT_ROW_CACHE) and the installed row
+    preparation keeps a gate cache (an entry point such as research/minimal_env/train_sft.py installs
+    one).  The key then names the gate's own key (the row files, the gate's settings and code), the
+    state of the gate's cache file, the rows kept as objects, and the code the tables come from: this
+    store, the row objects' module, the files that hold the installed preparation, and the two
+    functions that select and convert the rows.  If any of that cannot be read, no compact rows are used.
     """
     target = os.environ.get(COMPACT_ROWS_ENV)
     if not target:
         return None
     try:
+        gate = gate_cache_of(prepare_research_examples)
+        if gate is None:
+            raise LookupError("the installed row preparation keeps no gate cache for them to follow")
+        gate_key_of, gate_file = gate
         sft = Path(__file__).resolve().parent
         installed = (prepare_research_examples, normalize_research_rows, validate_research_splits)
         code = code_identity(
-            files=[sft / "gates.py", sft / "gemma_text.py", *(defining_file(item) for item in installed)],
+            files=[sft / "compact_rows.py", sft / "gates.py", *(defining_file(item) for item in installed)],
             functions=[_records_dataset, _select_retained_train_examples],
         )
-        key = compact_rows_key(
-            train_file=train_file,
-            validation_file=validation_file,
-            settings=settings,
-            selection={
+        material = {
+            "gate_key": str(gate_key_of(train_file, validation_file, settings)),
+            "settings": settings,
+            "selection": {
                 "batch_size": int(settings.batch_size),
                 "smoke_steps": int(smoke_steps),
                 "reload_canaries": int(reload_canaries),
             },
-            code=code,
-        )
+            "code": code,
+        }
+        compact_rows_key(**material, gate_file=[0, 0])  # what the key is made of can be put together
+        plan = _CompactRowsPlan(root=Path(target).expanduser(), gate_file=gate_file, material=material)
     except Exception as exc:
         print(
             f"[compact rows] not used ({type(exc).__name__}: {exc}); building the rows",
@@ -1215,7 +1244,7 @@ def _compact_rows_location(
             flush=True,
         )
         return None
-    return Path(target).expanduser(), key
+    return plan
 
 
 def _prepare_training_rows(
@@ -1235,7 +1264,7 @@ def _prepare_training_rows(
     Building is serialized across the ranks of a node (it holds every row as Python objects).  The first
     rank through keeps what it built, so the others, and every later start, read it from disk instead.
     """
-    location = _compact_rows_location(
+    plan = _compact_rows_plan(
         train_file=train_file,
         validation_file=validation_file,
         settings=settings,
@@ -1245,9 +1274,10 @@ def _prepare_training_rows(
     started = time.perf_counter()
 
     def kept_rows() -> CompactRows | None:
-        if location is None:
+        key = plan.key() if plan is not None else None
+        if key is None:
             return None
-        kept = load_compact_rows(*location)
+        kept = load_compact_rows(plan.root, key)
         if kept is not None and not build_datasets:
             kept.train_dataset = kept.eval_dataset = None
         return kept
@@ -1286,8 +1316,12 @@ def _prepare_training_rows(
                     validation_examples=validation_examples,
                     data_report=data_report,
                 )
-                if location is not None and build_datasets:
-                    store_compact_rows(*location, rows)
+                if plan is not None and build_datasets:
+                    # Under the key of the gate's cache file as the preparation left it (it writes that
+                    # file when it has to gate the rows again).
+                    key = plan.key()
+                    if key is not None:
+                        store_compact_rows(plan.root, key, rows)
                 return processor, rows
     processor = _load_research_processor(settings)
     gate_cache = rows.data_report.get("row_gate_cache")

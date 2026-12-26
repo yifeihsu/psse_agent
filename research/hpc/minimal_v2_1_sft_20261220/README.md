@@ -48,10 +48,15 @@ running time for each kept step, of which 44.5 s is the step itself, and 64% of 
 
 - **Starts.** Each start rebuilt the trainer's row tables from the row gate's 13.9 GB pickle, one rank after the other
   (five minutes a rank, 9 to 14 minutes a start, cards idle), and a pass on preemptible nodes starts again every one to
-  four hours. `psse_env/sft/compact_rows.py` keeps the two tables on disk (`out/row_gate_cache.compact`, about 6 GB) and
-  later starts memory-map them. The first start after a change of rows, settings or code builds them as before, writes
-  them, reads them back and compares them with what it built; anything that does not fit is a miss, never an error.
-  `SFT_COMPACT_ROWS=0` turns this off. It is set in `cell.env`, so links already queued take it up at their next start.
+  four hours. `psse_env/sft/compact_rows.py` keeps the two tables on disk (`out/row_gate_cache.compact`, about 6 GB a
+  set) and later starts memory-map them. The first start builds them as before, writes them, reads them back and
+  compares them with what it built; every start checks each file against the checksum taken then, and anything that
+  does not fit is a miss, never an error. The tables follow the row gate's cache: they are keyed by the gate's own key
+  and by the state of `out/row_gate_cache.pkl`, so whatever makes the gate run again, deleting that file included,
+  makes them be built again. Each key has its own directory, and a directory in place is never rewritten or removed (a
+  start on another node may have it mapped): after a change of rows or code the old one stays until someone deletes
+  it, with no pass running. `SFT_COMPACT_ROWS=0` turns all of this off. It is set in `cell.env`, so links already
+  queued take it up at their next start.
 - **Cores.** A link asks for 4 cores a card (`SFT_TRAIN_CPUS`), where it asked for 8: the two ranks kept 1.7 to 3.6
   cores of their 16 busy (sacct, nine starts), and this cluster charges fair-share usage by the cores requested, so
   the pass is charged half. This is accounting, not speed: the request itself counts a little toward the job's place
