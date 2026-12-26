@@ -1,7 +1,9 @@
 # Full-spectrum RL arm on adaptive rollout allocation
 
-**State (2026-12-26, 05:15 UTC): on torch at `ec1f95e`, on the user's word. The preflight (the check, the smoke
-of `plain`) and the smoke of `forks` are submitted on checkpoint-1408 of the SFT-v2.1 pass. No run is launched.**
+**State (2026-12-26, 10:48 UTC): on torch at `3525b4d`, on the user's word. The first smokes of `plain` and of
+`forks` failed at their first model load (the job read a model cache without the model; fixed in `3525b4d`). The
+check and both smokes are submitted again on checkpoint-1408 of the SFT-v2.1 pass; the check has passed and the
+smokes wait for a card. No run is launched.**
 The record is section 11. The launch, like every later cluster step, needs the user's word.
 
 ## 1. What the arm is
@@ -180,6 +182,12 @@ only been parsed), the deploy against torch itself, and what a fork branch costs
   compile, 44 tests run from the deployed clone, the pin (the adapter copied, six configs, the anchor), and the
   driver's check of the three arms and of a smoke config, each without a problem. The `smoke` and `run` stages
   need the model; their loops ran with a stand-in for `arm.py` (section 8).
+- **The fix of the model cache** (`3525b4d`), before it went to torch: the commit deployed onto that stand-in
+  folder as it stood, pinned and two commits behind (the roster found in place, the source moved by the bundle,
+  the pinned configs untouched); then `stage.sh check` there with a stand-in model cache named by `V2AL_HF_HOME`
+  and another folder in `HF_HOME`, as a job on torch gets one: 47 tests, the second pin accepted, the base
+  model's files found for the three arms and the smoke config. `arm.py check` with the other folder as the
+  cache is refused and names the model, the revision and the cache it looked in.
 
 ## 10. Files
 
@@ -218,4 +226,34 @@ to torch and submit its shake-down on the step-1,408 checkpoint, with no eight-r
   into `frozen/c1408` (six files) and the folder bound to it; the driver's check of `forks`, `looks`, `plain` and
   of a smoke config found no problem (512 training cases, 32 drawn for the first round, 767 development cases,
   128 screen episodes a round and at most 256). The two smokes then waited for a card.
+- **Both smokes failed at their first model load.** `v2al-smoke-plain` (28080026) started at 10:16:12 UTC on
+  `gr101` (an RTX PRO 6000 Blackwell, 97,887 MiB: two workers) after 5 h 01 min in the queue and ended at
+  10:18:25 (2 min 13 s, exit 1). `v2al-smoke-forks` (28080027) took the same card at 10:19:37 and ended at
+  10:21:22 (1 min 45 s, exit 1). In both, each rollout worker read the processor from `frozen/c1408` and then
+  failed on the base model: "couldn't find them in the cached files". No episode was sampled; `out/smoke_plain`
+  and `out/smoke_forks` held empty folders only. About four minutes of one card were used.
+- **Cause.** `stage.sh` set `HF_HOME` only when its environment had none. `submit.sh` hands a job the variables
+  of the shell that submits, and the login shell on torch has `HF_HOME=/scratch/yx3882/.huggingface`, a folder
+  without a model hub. The model (`google/gemma-4-12B-it` at `707f0a3b`) is under
+  `/scratch/yx3882/.cache/huggingface`, which every other cell names outright. The check had passed because
+  nothing in it read the model cache.
+- **Fix** (`3525b4d`): `stage.sh` names the cache itself; the check looks up the base model's config and weights
+  in the cache the job's environment names; the check's digest list names its seven files; tests for the first
+  two (section 8), a local dry run (section 9).
+- **Deployed again** 10:37:44 to 10:39:50 UTC at `3525b4dccf27d07b6769de5265b652ae73cfd635`: the roster was in
+  place, the pinned configs and the adapter unchanged. The three id files of the first submission were removed
+  and the same three stages **submitted again** at 10:40:33 UTC:
+
+  | Job | Id | What | Limit |
+  | --- | --- | --- | --- |
+  | `v2al-check` | 28109588 | no card: the tests, the pin again, the driver's check, the model look-up | 1 h 30 min |
+  | `v2al-smoke-plain` | 28109590 | one card, after the check: a round in small without forks | 1 h 45 min |
+  | `v2al-smoke-forks` | 28109592 | one card, after the check: a round in small with forks | 1 h 45 min |
+
+- **The second check** (28109588) ran on `cs632` from 10:40:38 to 10:47:22 UTC (6 min 44 s, exit 0): 47 tests
+  passed under the jobs' interpreter in 169 s; the second pin of the same adapter changed nothing; the driver's
+  check found no problem (32 cases drawn for the first round, 4 for a smoke); and for the three arms and the
+  smoke config the base model was found at
+  `/scratch/yx3882/.cache/huggingface/hub/models--google--gemma-4-12B-it/snapshots/707f0a3b8a3c7ad586ed01e27eafbad8a27dd0f7`
+  with `model.safetensors`. The two smokes then waited for a card.
 - **Not started**: the run (`submit.sh launch`), the old 300 cases, the smoke of `looks`.
