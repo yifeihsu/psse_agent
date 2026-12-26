@@ -118,19 +118,21 @@ continues the same run. A failed stage is submitted again after removing `jobs/<
 
 Checked on this machine:
 
-- `test_arm.py` (9 tests): the roster's choice and its refusals; the three configs; a pinned smoke round of the
+- `test_arm.py` (10 tests): the roster's choice and its refusals; the three configs; a pinned smoke round of the
   `forks` arm through the real driver with the driver's stand-ins for the model (shards, the closing call, forks
   on the unsolved cases, the update under the arm's own settings, the evaluation); the `looks` arm forcing looks
   only; the job loop of `stage.sh` with a stand-in for `arm.py` (the order of the calls for the baseline and three
-  rounds, a failed shard, a changed source).
+  rounds, a failed shard, a changed source; the smoke's round, its time box and a failing phase).
 - The driver's own tests for the pieces this cell leans on (`psse_env/rl/test_allocation.py`,
   `psse_env/minimal/test_forks.py`, `research/minimal_env/test_allocation_training.py`).
-- The real roster through the driver's check with the real development suite, and a smoke round of the `forks`
-  and of the `looks` arm on real roster cases with stand-in policies (section 9).
+- The real roster through the driver's check with the real development suite, a smoke round of the `forks` and
+  of the `looks` arm on real roster cases with stand-in policies, and the two deploy scripts against a local
+  stand-in for the login node (section 9).
 - The new and changed Python files compile under Python 3.12 (the jobs' interpreter is 3.12; this machine's 3.13).
 
-Not checked: the real model (first met by the smoke), the cluster's scheduler and file system, the deploy against
-torch, and what a fork branch costs on the real model (the smoke of `forks` or `looks` measures it).
+Not checked: the real model (first met by the smoke), the cluster's scheduler and file system (`submit.sh` has
+only been parsed), the deploy against torch itself, and what a fork branch costs on the real model (the smoke of
+`forks` or `looks` measures it).
 
 ## 9. Local dry runs (2026-12-26)
 
@@ -151,6 +153,14 @@ torch, and what a fork branch costs on the real model (the smoke of `forks` or `
   sequence and leaves its last correction out, the fork code plans 12.1 branches a state when every other tool is
   forced and 2.0 when only looks are. 1,258 of the 3,206 planned calls are given whole (both outcomes of
   `finish`, both reductions, the two auxiliary looks) and need no model call for the forced step.
+
+- **Deploy.** `deploy_from_windows.sh` with `deploy_remote.sh` against a local stand-in (a folder for the cell,
+  a clone at the commit the supervised pass's source stands at for the base, a shell for `ssh`): a pack of 83 MB
+  (bundle 0.5 MB, roster 82.6 MB packed), the source cloned and moved to the commit by the bundle, the roster's
+  34 checksums passed, the scripts parsed and the Python files compiled; a second deploy of the same commit
+  found the roster in place and changed nothing. The first run stopped at the clone: an apostrophe inside a
+  `${4:?...}` message had swallowed two assignments while the script still parsed. Fixed, and `test_arm.py` now
+  refuses an apostrophe in such a word.
 
 ## 10. Files
 

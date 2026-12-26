@@ -43,7 +43,7 @@ else
     echo "roster: $(grep -c . data/SHA256SUMS) files"
 fi
 # The source: a clone of the base clone, moved to the commit by the bundle of what the base lacks.
-if [[ ! -d source/.git ]]; then git clone -q "$BASE" source; fi
+if [[ ! -d source/.git ]]; then git -c advice.detachedHead=false clone -q "$BASE" source; fi
 if [[ "$(git -C source rev-parse HEAD)" != "$COMMIT" ]]; then
     [[ -z "$(git -C source status --porcelain --untracked-files=no)" ]] || { echo "the source on torch has local changes" >&2; exit 3; }
     if [[ -s deploy.tmp/source.bundle ]]; then
