@@ -372,12 +372,47 @@ def phase(home: Path, arm: str, operation: str, *, shard: str | None = None, smo
     return rt.run_phase(config, operation, shard=rt.parse_shard(shard), progress=rt._print_progress)
 
 
-def check(home: Path, arm: str, *, smoke: bool = False) -> dict[str, Any]:
+def model_files(config: Any, *, cache_dir: str | Path | None = None) -> dict[str, Any]:
+    """Where a process of this environment finds the base model: its config and its weights, in a folder or in the
+    model cache's snapshot at the pinned revision.  The loader's own look-up, with nothing loaded.
+
+    A job reads the cache its environment names.  Both smokes of 2026-12-26 ended at their first model load:
+    that cache was not the one that holds the model, and no check before a card was asked for had looked.
+    """
+    from transformers.utils import cached_file
+
+    source = str(config.base_model)
+    options: dict[str, Any] = {"local_files_only": bool(config.local_files_only)}
+    named = source
+    if not Path(source).is_dir():
+        options["revision"] = str(config.base_revision)
+        cache = cache_dir or os.environ.get("HF_HUB_CACHE") or os.environ.get("HF_HOME") or "the library's default"
+        named = f"{source} at {options['revision']} in the model cache {cache}"
+    if cache_dir is not None:
+        options["cache_dir"] = str(cache_dir)
+    try:
+        found = cached_file(source, "config.json", **options)
+    except OSError as exc:
+        raise RuntimeError(f"the base model is not where this job reads it: {named}") from exc
+    require(found, f"the base model is not where this job reads it: {named}")
+    folder = Path(found).parent
+    architecture = read(found).get("model_type")
+    require(architecture == config.architecture, f"{found} is a {architecture!r} model: the run's is {config.architecture!r}")
+    weights = sorted(path.name for path in folder.glob("*.safetensors") if path.is_file())
+    require(weights, f"no weights beside {found}")
+    return {"model": source, "revision": options.get("revision"), "folder": str(folder), "weights": weights}
+
+
+def check(home: Path, arm: str, *, smoke: bool = False, cache_dir: str | Path | None = None) -> dict[str, Any]:
+    """The driver's own check of the arm, and the base model's files where this environment reads them
+    (``cache_dir`` names another model cache than the environment's: the tests' stand-in)."""
     from research.minimal_env import rl_train as rt
 
     verify_data(home / "data")
-    found = rt.check(load_config(home, arm, smoke=smoke))
+    config = load_config(home, arm, smoke=smoke)
+    found = rt.check(config)
     require(found["environment"].get("contract") == "minimal_env_v2", "the run is not in the second contract")
+    found["base_model_files"] = model_files(config, cache_dir=cache_dir)
     return found
 
 

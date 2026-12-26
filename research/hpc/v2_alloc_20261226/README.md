@@ -118,15 +118,24 @@ bash $C/submit.sh old300 forks baseline               # the old cases, for the s
 A link goes on from the run's manifest; one that finds the rounds done exits at once. `launch forks 12` later
 continues the same run. A failed stage is submitted again after removing `jobs/<name>.id`.
 
+The check stage needs no card and starts within seconds. Besides the tests, the pin and the driver's check it
+looks up the base model's config and weights the way the loader does, in the model cache the job's environment
+names (`arm.py`, `model_files`), so a card job is not the first to find that the model is out of reach. The
+cache is `/scratch/yx3882/.cache/huggingface`, set by `stage.sh` itself (`V2AL_HF_HOME` names another for a dry
+run); an `HF_HOME` in the environment of the shell that submits is not used.
+
 ## 8. What was checked, and what was not
 
 Checked on this machine:
 
-- `test_arm.py` (10 tests): the roster's choice and its refusals; the three configs; a pinned smoke round of the
+- `test_arm.py` (13 tests): the roster's choice and its refusals; the three configs; the look-up of the base
+  model's files (found at the pinned revision; a cache without the model, a snapshot without weights and one of
+  another model refused); a pinned smoke round of the
   `forks` arm through the real driver with the driver's stand-ins for the model (shards, the closing call, forks
   on the unsolved cases, the update under the arm's own settings, the evaluation); the `looks` arm forcing looks
   only; the job loop of `stage.sh` with a stand-in for `arm.py` (the order of the calls for the baseline and three
-  rounds, a failed shard, a changed source; the smoke's round, its time box and a failing phase).
+  rounds, a failed shard, a changed source; the smoke's round, its time box and a failing phase; every process
+  of a job reading the model cache the cell names, whatever `HF_HOME` the job's environment came with).
 - The driver's own tests for the pieces this cell leans on (`psse_env/rl/test_allocation.py`,
   `psse_env/minimal/test_forks.py`, `research/minimal_env/test_allocation_training.py`).
 - The real roster through the driver's check with the real development suite, a smoke round of the `forks` and

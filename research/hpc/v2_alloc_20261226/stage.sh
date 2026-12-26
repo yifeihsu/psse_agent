@@ -26,7 +26,10 @@ ARM_PY=${V2AL_ARM_PY:-$CODE/arm.py}
 export PY=${V2AL_PY:-/scratch/yx3882/.conda/envs/gemma4_research_5104/bin/python}
 OLD300=${V2AL_OLD300:-/scratch/yx3882/compound_rl_20261107/data/suites/ieee14_dev300.json}
 export PATH="$(dirname "$PY"):$PATH" PYTHONPATH="$SRC" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONNOUSERSITE=1
-export HF_HOME=${HF_HOME:-/scratch/yx3882/.cache/huggingface}
+# The model cache is named here and never taken from the job's environment: sbatch hands a job the variables
+# of the shell that submitted it, and the login shell has an HF_HOME of its own, which holds no model.
+export HF_HOME=${V2AL_HF_HOME:-/scratch/yx3882/.cache/huggingface}
+unset HUGGINGFACE_HUB_CACHE TRANSFORMERS_CACHE
 export HF_HUB_CACHE="$HF_HOME/hub" HF_DATASETS_CACHE="$HF_HOME/datasets" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 export TOKENIZERS_PARALLELISM=false WANDB_MODE=offline PSSE_LOCAL_DIAGNOSTIC_BUILD=1 PSSE_EXPERT_VARIANT=baseline_compare
 export RESEARCH_MAX_INPUT_TOKENS=32768 RESEARCH_MAX_NEW_TOKENS=256 PYTORCH_ALLOC_CONF=expandable_segments:True
@@ -115,7 +118,8 @@ drive() {
 case "$stage" in
  check)
     # No card.  The receipts, the changed code under the jobs' interpreter, its tests, then the pin and the
-    # driver's own check of every arm (it loads both suites and draws the first round).
+    # driver's own check of every arm (it loads both suites and draws the first round) with the look-up of
+    # the base model's files in the cache this environment names, which is the one a card job reads.
     export CUDA_VISIBLE_DEVICES=''
     name=${1:?a name for the starting adapter}
     adapter=${2:?the starting adapter folder}
@@ -131,7 +135,8 @@ case "$stage" in
     else
         arm pin --adapter "$adapter" --name "$name"
     fi
-    sha256sum out/*.json >audit/pinned.sha256
+    # The anchor and the six configs by name: a smoke leaves read-outs beside them that are not pinned.
+    sha256sum out/anchor.json out/{forks,looks,plain}.json out/smoke_{forks,looks,plain}.json >audit/pinned.sha256
     for one in forks looks plain; do arm check "$one" >"audit/check-$one.json"; done
     arm check plain --smoke >audit/check-smoke.json
     echo "pinned: $(cat out/anchor.json | head -c 400)"
@@ -144,7 +149,7 @@ case "$stage" in
     receipts
     sha256sum --quiet -c audit/pinned.sha256
     gpu_setup
-    deadline=$((SECONDS + ${SMOKE_SECONDS:-4800}))
+    deadline=$((SECONDS + ${V2AL_SMOKE_SECONDS:-4800}))
     while true; do
         state=$(arm status "$name" --smoke)
         read -r it operation <<<"$state"

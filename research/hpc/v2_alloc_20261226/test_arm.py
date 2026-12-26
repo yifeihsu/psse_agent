@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -29,6 +30,7 @@ if str(REPO) not in sys.path:
 
 from psse_env.minimal.env import CONTRACT_V2, MinimalDiagnosisEnv  # noqa: E402
 from psse_env.minimal.forks import ForkStore  # noqa: E402
+from psse_env.research_models import GEMMA4_12B  # noqa: E402
 from psse_env.rl.rollout import TrajectoryStore, sample_seed  # noqa: E402
 from psse_env.rl.train import iteration_dir  # noqa: E402
 from research.hpc.v2_alloc_20261226 import arm  # noqa: E402
@@ -43,6 +45,17 @@ def _fake_case(name: str, klass: str, *, readings: float, solved: bool = True) -
     return {"execution": {"scenario_id": name, "measurements": {"values": [readings, readings + 1.0]}},
             "grouping": {"physical_root_fingerprint": f"physical_{name}"},
             "audit": {"compound": {"class": klass, "truth_pass": {"solved": solved}}}}
+
+
+def _fake_model_cache(folder: Path, *, model_type: str = GEMMA4_12B.architecture, weights: bool = True) -> Path:
+    """A model cache that holds the base model's snapshot at the pinned revision: its config and, unless told
+    otherwise, a file of weights (a few bytes: the check looks the files up and loads nothing)."""
+    snapshot = folder / ("models--" + GEMMA4_12B.model_id.replace("/", "--")) / "snapshots" / GEMMA4_12B.revision
+    snapshot.mkdir(parents=True)
+    (snapshot / "config.json").write_text(json.dumps({"model_type": model_type}), encoding="utf-8")
+    if weights:
+        (snapshot / "model.safetensors").write_bytes(b"weights")
+    return folder
 
 
 def _fake_suite(folder: Path, classes: dict[str, list[dict]]) -> Path:
@@ -166,6 +179,36 @@ class ConfigTests(unittest.TestCase):
 
 
 @unittest.skipIf(torch is None, "local torch needed")
+class ModelFilesTests(unittest.TestCase):
+    """The look-up of the base model's files, as the loader makes it and with nothing loaded."""
+
+    # What the look-up reads of a run's config: the driver's model choice "12b" resolves to these.
+    CONFIG = types.SimpleNamespace(base_model=GEMMA4_12B.model_id, base_revision=GEMMA4_12B.revision,
+                                   architecture=GEMMA4_12B.architecture, local_files_only=True)
+
+    def test_the_base_model_is_found_in_the_cache_at_the_pinned_revision(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            cache = _fake_model_cache(Path(folder) / "cache")
+            found = arm.model_files(self.CONFIG, cache_dir=cache)
+            self.assertEqual((found["model"], found["revision"], found["weights"]),
+                             (GEMMA4_12B.model_id, GEMMA4_12B.revision, ["model.safetensors"]))
+            self.assertEqual(Path(found["folder"]).name, GEMMA4_12B.revision)
+
+    def test_a_cache_without_the_model_is_refused_and_named(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            empty = Path(folder) / "login_shell_cache"
+            empty.mkdir()
+            with self.assertRaisesRegex(RuntimeError, "not where this job reads it.*login_shell_cache"):
+                arm.model_files(self.CONFIG, cache_dir=empty)
+
+    def test_a_snapshot_without_weights_or_of_another_model_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(RuntimeError, "no weights beside"):
+                arm.model_files(self.CONFIG, cache_dir=_fake_model_cache(Path(folder) / "a", weights=False))
+            with self.assertRaisesRegex(RuntimeError, "is a 'gemma4' model"):
+                arm.model_files(self.CONFIG, cache_dir=_fake_model_cache(Path(folder) / "b", model_type="gemma4"))
+
+
 class RunTests(unittest.TestCase):
     """A pinned run of the forks arm's smoke config, phase by phase, with the driver's stand-ins for the model."""
 
@@ -260,9 +303,14 @@ class RunTests(unittest.TestCase):
             self.assertEqual(sorted(path.name for path in frozen.iterdir()),
                              ["adapter_config.json", "adapter_model.safetensors", "tokenizer.json"])
             self.assertEqual(sorted(anchor["configs"]), sorted(f"{prefix}{name}.json" for name in arm.ARMS for prefix in ("", "smoke_")))
+            cache = _fake_model_cache(Path(folder) / "cache")
             with self._stand_ins(home), mock.patch("builtins.print"):
-                found = arm.check(home, "forks", smoke=True)
+                found = arm.check(home, "forks", smoke=True, cache_dir=cache)
                 self.assertEqual((found["cases_drawn_for_the_first_iteration"], found["environment"]["contract"]), (4, CONTRACT_V2))
+                self.assertEqual(found["base_model_files"]["weights"], ["model.safetensors"])
+                # The check is what stands between a model cache without the model and a card job.
+                with self.assertRaisesRegex(RuntimeError, "not where this job reads it"):
+                    arm.check(home, "forks", smoke=True, cache_dir=Path(folder) / "another_cache")
                 self.assertEqual(arm.status(home, "forks", smoke=True), "0 rollout")
                 with self.assertRaisesRegex(RuntimeError, "not at update"):
                     arm.phase(home, "forks", "update", smoke=True)
@@ -349,7 +397,7 @@ elif command == "phase":
     shard = args[args.index("--shard") + 1] if "--shard" in args else None
     with calls_file.open("a") as stream:
         stream.write(json.dumps({"arm": name, "operation": operation, "shard": shard, "at": [state["iteration"], state["phase"]],
-                                 "threads": os.environ.get("OMP_NUM_THREADS")}) + "\n")
+                                 "threads": os.environ.get("OMP_NUM_THREADS"), "cache": os.environ.get("HF_HUB_CACHE")}) + "\n")
     if operation != state["phase"]:
         sys.exit(9)
     if os.environ.get("FAKE_FAIL") == f"{operation}:{shard}":
@@ -382,12 +430,20 @@ class JobLoopTests(unittest.TestCase):
                 if line.lstrip().startswith("#"):
                     continue
                 self.assertIsNone(re.search(r"\$\{[^}]*'", line), f"{name}:{number}: {line}")
+                # A job gets the variables of the shell that submitted it, so what runs in one falls back on its
+                # own default only for a name that is this cell's or the scheduler's: an HF_HOME the login shell
+                # had sent both first smokes to a model cache without the model.
+                if name in ("stage.sh", "submit.sh", "status.sh"):
+                    for found in re.finditer(r"\$\{([A-Za-z_][A-Za-z0-9_]*):-", line):
+                        self.assertRegex(found.group(1), r"^(V2AL_[A-Z0-9_]+|SLURM_[A-Z0-9_]+|TMPDIR|CUDA_VISIBLE_DEVICES)$",
+                                         f"{name}:{number}: {line}")
 
     def _run(self, bash: str, home: Path, *stage: str, **extra: str) -> subprocess.CompletedProcess:
         env = {**os.environ, "V2AL_HOME": home.as_posix(), "V2AL_SOURCE": (home / "source").as_posix(),
                "V2AL_ARM_PY": str(home / "fake_arm.py"), "V2AL_PY": sys.executable, "CUDA_VISIBLE_DEVICES": "0",
                "TMPDIR": (home / "tmp").as_posix(), "PATH": (home / "bin").as_posix() + os.pathsep + os.environ["PATH"],
-               "HF_HOME": (home / "hf").as_posix(), **extra}
+               # The cell names its model cache; the one the submitting shell has is not the job's.
+               "V2AL_HF_HOME": (home / "hf").as_posix(), "HF_HOME": (home / "login_shell_cache").as_posix(), **extra}
         for name in ("SLURM_JOB_ID", "SLURM_RESTART_COUNT", "SLURM_TMPDIR"):
             env.pop(name, None)
         script = home / "stage.sh"
@@ -424,7 +480,7 @@ class JobLoopTests(unittest.TestCase):
             self._deployed(bash, home)
             (home / "fake_state.json").write_text(json.dumps({"iteration": 0, "phase": "rollout"}), encoding="utf-8")
             # No time left for a phase: the smoke says so, calls none, and still writes its read-outs.
-            short = self._run(bash, home, "smoke", "forks", SMOKE_SECONDS="60")
+            short = self._run(bash, home, "smoke", "forks", V2AL_SMOKE_SECONDS="60")
             self.assertEqual(short.returncode, 0, short.stdout[-2000:] + short.stderr[-2000:])
             self.assertIn("the smoke's time is over at 0 rollout", short.stdout)
             self.assertFalse((home / "fake_calls.jsonl").exists())
@@ -433,6 +489,9 @@ class JobLoopTests(unittest.TestCase):
             found = [json.loads(line) for line in (home / "fake_calls.jsonl").read_text().splitlines()]
             self.assertEqual([item["operation"] for item in found if item["shard"] is None], ["rollout", "update", "evaluate"])
             self.assertEqual(len(found), 3 + 2 + 2)
+            # Every process of the job read the cell's model cache, not the one its environment came with.
+            self.assertEqual({os.path.normcase(os.path.normpath(item["cache"])) for item in found},
+                             {os.path.normcase(os.path.normpath(str(home / "hf" / "hub")))})
             self.assertEqual(json.loads((home / "fake_state.json").read_text()), {"iteration": 1, "phase": "rollout"})
             for name in ("smoke_forks.report.jsonl", "smoke_forks.branches.json"):
                 self.assertTrue((home / "out" / name).is_file(), name)
