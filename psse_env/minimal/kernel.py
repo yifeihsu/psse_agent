@@ -21,6 +21,12 @@ judgement of the diagnosis.
 
 ``CostMeter`` counts what the calls cost, so an interface that needs fewer
 model calls is not mistaken for one that computes less.
+
+For ``minimal_env_v2`` the kernel also computes the terms of a state's
+disturbance model and the two views of the auxiliary data
+(``psse_env.minimal.disturbances``).  The estimator, the measurement repair
+and the line fit are the same routines; under ``v2`` the environment hands
+them the readings minus the terms.
 """
 from __future__ import annotations
 
@@ -262,6 +268,57 @@ class NumericalKernel:
             return _failure(output, "topology_correction_failure")
         report = {key: output[key] for key in ("breaker_effect", "affected_planning_buses") if key in output}
         return {"ok": True, "modification": output["modification"], "report": report}
+
+    # ------------------------------------------- physical disturbances (minimal_env_v2)
+
+    def disturbance_terms(self, state: Mapping[str, Any], auxiliary: Any, model: Mapping[str, Any] | None = None) -> Any:
+        """The terms of a disturbance model on ``state``: the state's own record unless ``model`` is given."""
+        from psse_env.minimal import disturbances as _disturbances
+
+        model = _disturbances.model_of(state.get("metadata")) if model is None else model
+        if _disturbances.is_empty(model):
+            import numpy as np
+
+            return _disturbances.Terms(total=np.zeros(len(state["measurements"])))
+        started = time.perf_counter()
+        try:
+            return _disturbances.compute_terms(
+                _disturbances.Layout(self.providers, state), auxiliary, model, state["measurements"])
+        finally:
+            self.cost.add_time("disturbance_terms", started)
+
+    def reduced_scans(self, state: Mapping[str, Any], auxiliary: Any) -> dict[str, Any]:
+        """The state the line fit reads under the state's disturbance model (``DisturbanceError`` when it cannot)."""
+        from psse_env.minimal import disturbances as _disturbances
+
+        model = _disturbances.model_of(state.get("metadata"))
+        if _disturbances.is_empty(model):
+            return dict(state)
+        started = time.perf_counter()
+        try:
+            return _disturbances.reduced_scans(self.providers, state, auxiliary, model)
+        finally:
+            self.cost.add_time("disturbance_terms", started)
+
+    def phasor_view(self, state: Mapping[str, Any], auxiliary: Any) -> dict[str, Any]:
+        """The table of phase and sequence quantities of every bus and line (``disturbances.phasor_view``)."""
+        from psse_env.minimal import disturbances as _disturbances
+
+        started = time.perf_counter()
+        try:
+            return _disturbances.phasor_view(_disturbances.Layout(self.providers, state), auxiliary)
+        finally:
+            self.cost.add_time("views", started)
+
+    def spectra_view(self, state: Mapping[str, Any], auxiliary: Any) -> dict[str, Any]:
+        """The table of harmonic voltages and one-source fits on the state's network model."""
+        from psse_env.minimal import disturbances as _disturbances
+
+        started = time.perf_counter()
+        try:
+            return _disturbances.spectra_view(_disturbances.Layout(self.providers, state), auxiliary)
+        finally:
+            self.cost.add_time("views", started)
 
 
 __all__ = ["CostMeter", "DEFAULT_PROVIDER_OPTIONS", "MAX_FLIP_TESTS_PER_CALL", "NumericalKernel"]

@@ -1,0 +1,85 @@
+cases: {'hif': 131, 'measurement+hif': 131, 'three_phase_unbalance': 162, 'harmonic': 120, 'no_error': 30, 'measurement': 40, 'multi_measurement': 30, 'parameter': 40, 'topology': 40} | seconds median 1.18
+
+== estimator passes (both tests) after each bus-independent correction
+family                        raw  Vm offs   +power      rms  rms+flow      all
+hif                         0/131    0/131    0/131    0/131     0/131    0/131
+measurement+hif             0/131    0/131    0/131    0/131     0/131    0/131
+three_phase_unbalance       0/162  138/162  154/162    0/162     0/162  154/162
+harmonic                    0/120    0/120    0/120  104/120   113/120  113/120
+no_error                    29/30    29/30    29/30    29/30     29/30    29/30
+measurement                  0/40     0/40     0/40     0/40      0/40     0/40
+multi_measurement            0/30     0/30     0/30     0/30      0/30     0/30
+parameter                    0/40     0/40     0/40     0/40      0/40     0/40
+topology                     0/40     0/40     0/40     0/40      0/40     0/40
+
+== chi-square medians (dof 95, threshold 118.75)
+hif                      raw 208.73 | offsets 192.7 | +power 192.92 | rms 208.73 | rms+flows 208.73
+measurement+hif          raw 562.34 | offsets 542.76 | +power 544.25 | rms 562.34 | rms+flows 562.34
+three_phase_unbalance    raw 256.49 | offsets 99.63 | +power 95.27 | rms 256.49 | rms+flows 256.49
+harmonic                 raw 340.95 | offsets 343.31 | +power 343.31 | rms 99.8 | rms+flows 97.02
+no_error                 raw 98.13 | offsets 97.92 | +power 97.92 | rms 98.13 | rms+flows 98.13
+measurement              raw 162.5 | offsets 162.57 | +power 162.57 | rms 162.5 | rms+flows 162.5
+multi_measurement        raw 371.99 | offsets 373.55 | +power 373.55 | rms 371.99 | rms+flows 371.99
+parameter                raw 380.91 | offsets 381.23 | +power 381.23 | rms 380.91 | rms+flows 380.91
+topology                 raw 2121.25 | offsets 2122.22 | +power 2122.22 | rms 2121.25 | rms+flows 2121.25
+
+== sizes of the corrections, in sigmas of the channel (median / max over cases)
+hif                      offsets (4.63, 17.42) | non-positive-sequence power (0.07, 0.32) | rms (0.0, 0.0) | harmonic flow power (0.0, 0.0)
+measurement+hif          offsets (4.63, 17.42) | non-positive-sequence power (0.07, 0.32) | rms (0.0, 0.0) | harmonic flow power (0.0, 0.0)
+three_phase_unbalance    offsets (24.64, 101.61) | non-positive-sequence power (0.38, 12.2) | rms (0.0, 0.0) | harmonic flow power (0.0, 0.0)
+harmonic                 offsets (0.16, 0.33) | non-positive-sequence power (0.0, 0.0) | rms (25.9, 88.65) | harmonic flow power (0.84, 3.47)
+no_error                 offsets (0.17, 0.29) | non-positive-sequence power (0.0, 0.0) | rms (0.0, 0.0) | harmonic flow power (0.0, 0.0)
+measurement              offsets (0.16, 0.25) | non-positive-sequence power (0.0, 0.0) | rms (0.0, 0.0) | harmonic flow power (0.0, 0.0)
+multi_measurement        offsets (0.15, 0.27) | non-positive-sequence power (0.0, 0.0) | rms (0.0, 0.0) | harmonic flow power (0.0, 0.0)
+parameter                offsets (0.16, 0.26) | non-positive-sequence power (0.0, 0.0) | rms (0.0, 0.0) | harmonic flow power (0.0, 0.0)
+topology                 offsets (0.16, 0.25) | non-positive-sequence power (0.0, 0.0) | rms (0.0, 0.0) | harmonic flow power (0.0, 0.0)
+
+== levels (median / max): max zero-seq of two-terminal sum, max V2, V2 at bus 1, max I2 leaving, max phase power spread
+hif                      zero_sum (0.101, 0.157) | v2 (0.00921, 0.02) | v2_bus1 (6.52e-05, 0.000226) | i2 (0.109, 0.176) | spread (0.232, 0.374)
+measurement+hif          zero_sum (0.101, 0.157) | v2 (0.00921, 0.02) | v2_bus1 (6.52e-05, 0.000226) | i2 (0.109, 0.176) | spread (0.232, 0.374)
+three_phase_unbalance    zero_sum (0.00194, 0.00614) | v2 (0.0237, 0.107) | v2_bus1 (6.67e-05, 0.000185) | i2 (0.12, 0.714) | spread (0.247, 1.43)
+harmonic                 zero_sum (0.000217, 0.00035) | v2 (0.000139, 0.000222) | v2_bus1 (6.4e-05, 0.000154) | i2 (0.000251, 0.000379) | spread (0.000451, 0.000659)
+no_error                 zero_sum (0.000216, 0.000284) | v2 (0.000147, 0.000197) | v2_bus1 (8.75e-05, 0.000176) | i2 (0.000269, 0.000415) | spread (0.000505, 0.000678)
+measurement              zero_sum (0.000214, 0.00031) | v2 (0.000153, 0.000238) | v2_bus1 (6.48e-05, 0.000136) | i2 (0.000255, 0.000424) | spread (0.000481, 0.000667)
+multi_measurement        zero_sum (0.000209, 0.000328) | v2 (0.000133, 0.000213) | v2_bus1 (7.34e-05, 0.000144) | i2 (0.000273, 0.000371) | spread (0.000436, 0.000588)
+parameter                zero_sum (0.000226, 0.000283) | v2 (0.000142, 0.000193) | v2_bus1 (8.07e-05, 0.000122) | i2 (0.000244, 0.000394) | spread (0.000442, 0.000611)
+topology                 zero_sum (0.000221, 0.000312) | v2 (0.000146, 0.00019) | v2_bus1 (7.95e-05, 0.000171) | i2 (0.000243, 0.000337) | spread (0.000438, 0.000568)
+
+== HIF at the true line and phase
+hif | fit ok 131/131 | estimator passes after 122/131 | without voltage offsets 77/131 | chi median after 94.52 | rank of true line by zero-seq sum == 1: 131/131 | phase by deviation right: 131/131
+    |alpha error| median/max 0.002 0.0328 | relative resistance error median/max 0.00033 0.0024
+    failing after: 9 [(125.06, 4.009, [95, 'Pt', 14]), (119.01, 2.883, [88, 'Pt', 7]), (121.93, 3.282, [118, 'Qt', 17]), (123.22, 2.69, [98, 'Pt', 17]), (109.4, 4.671, [8, 'Vm', 9]), (132.95, 3.337, [93, 'Pt', 12]), (119.68, 3.225, [49, 'Pf', 8]), (123.3, 2.768, [95, 'Pt', 14]), (126.94, 3.236, [80, 'Qf', 19])]
+measurement+hif | fit ok 131/131 | estimator passes after 0/131 | without voltage offsets 0/131 | chi median after 433.23 | rank of true line by zero-seq sum == 1: 131/131 | phase by deviation right: 131/131
+    |alpha error| median/max 0.002 0.0328 | relative resistance error median/max 0.00033 0.0024
+    failing after: 131 [(315.15, 14.131, [104, 'Qt', 3]), (401.45, 17.209, [32, 'Qinj', 5]), (787.36, 25.702, [119, 'Qt', 18]), (195.24, 10.845, [16, 'Pinj', 3]), (548.52, 20.41, [77, 'Qf', 16]), (602.21, 22.594, [25, 'Pinj', 12]), (382.73, 16.228, [47, 'Pf', 6]), (400.5, 17.548, [93, 'Pt', 12]), (465.52, 18.798, [73, 'Qf', 12]), (614.66, 23.323, [59, 'Pf', 18]), (739.98, 25.161, [115, 'Qt', 14]), (552.53, 21.77, [84, 'Pt', 3])]
+
+== HIF at every other line and phase (wrong candidates)
+hif                      tried 7729 | fit accepted 3256 (42%) | candidates after which the estimator passes 0 in 0/131 cases | lower chi-square 2809
+measurement+hif          tried 7729 | fit accepted 3256 (42%) | candidates after which the estimator passes 0 in 0/131 cases | lower chi-square 2719
+three_phase_unbalance    tried 9720 | fit accepted 4171 (43%) | candidates after which the estimator passes 3558 in 139/162 cases | lower chi-square 4169
+      example: None None [[1, 'A', 2579.0, 94.61], [1, 'C', 532.89, 94.61], [2, 'B', 3498.68, 94.96], [3, 'A', 7204.99, 94.61], [3, 'B', 53877.9, 94.61], [4, 'A', 8962.54, 94.44]]
+harmonic                 tried 7200 | fit accepted 3055 (42%) | candidates after which the estimator passes 0 in 0/120 cases | lower chi-square 667
+no_error                 tried 1800 | fit accepted 754 (42%) | candidates after which the estimator passes 727 in 29/30 cases | lower chi-square 5
+measurement              tried 2400 | fit accepted 968 (40%) | candidates after which the estimator passes 0 in 0/40 cases | lower chi-square 3
+multi_measurement        tried 1800 | fit accepted 792 (44%) | candidates after which the estimator passes 0 in 0/30 cases | lower chi-square 36
+parameter                tried 2400 | fit accepted 1018 (42%) | candidates after which the estimator passes 0 in 0/40 cases | lower chi-square 221
+topology                 tried 2400 | fit accepted 1013 (42%) | candidates after which the estimator passes 0 in 0/40 cases | lower chi-square 334
+   hif cases: passing wrong candidates on the true line (other phase) 0 in 0 cases; on another line 0 in 0 cases
+   unbalance cases: fitted resistance (pu) of passing HIF candidates: median 3917.9 min 10.69 | share above 100 pu: 0.99
+
+== unbalance: rank of the true bus
+   rank_v2 first: 137 second: 2 third or lower: 23 of 162
+   rank_i2_leaving first: 0 second: 162 third or lower: 0 of 162
+   rank_phase_power_spread first: 0 second: 162 third or lower: 0 of 162
+   spread ratio first/second: median 1.38 min 1.11
+   by bus (rank by phase power spread == 1): {2: '0/12', 3: '0/35', 4: '0/13', 6: '0/13', 9: '0/32', 10: '0/14', 12: '0/5', 13: '0/15', 14: '0/23'}
+
+== harmonic
+   scan rank of the true bus == 1: 120 of 120 | largest-distortion bus is the source: 23 | bus of largest distortion: {9: 96, 3: 24}
+   score ratio second/best: median 4572.67 min 641.1
+   estimator passes: rms only 104/120 | rms + flows 113/120 | measured + source injection 115/120 | fit at true bus 115/120
+   fit at a wrong bus: estimator passes for 653 of 1440 wrong buses; 111 of 120 cases have at least one; cases where every wrong bus fails and the true one passes: 5
+   chi-square at true bus is the smallest of all buses: 73 of 120
+   by source bus: rms+flows passes {2: '8/8', 3: '14/16', 4: '18/19', 5: '14/14', 9: '5/7', 10: '10/10', 11: '8/9', 12: '15/15', 13: '11/11', 14: '10/11'}
+   scan on non-harmonic cases: best score median 136.66 second/best median 1.01
+   scan on harmonic cases: best score median 144.8

@@ -22,6 +22,14 @@ rule expert solves, the ones only the truth-built sequence repairs, and the rest
 ``RESEARCH_MAX_INPUT_TOKENS`` must hold the prompts (about 9,000 tokens at the median,
 14,000 and more late in a long episode); a prompt over it ends the episode undeclared
 (``prompt_limit``), which the summary counts.
+
+``--suite`` is a suite file or a suite folder (``research.minimal_env.suites``).
+``--contract minimal_env_v2`` evaluates in the environment with physical disturbances:
+its four further tools and two views, and prompts that reach 21,000 tokens on the true
+path of a case (more when the model looks at every view and both versions' breakers).
+The adapter must have been trained on rows of that contract.  A case that holds no
+phasors or spectra (a suite of ``minimal_env_v1``) runs there too: a look at such a view
+is then a refused call.
 """
 from __future__ import annotations
 
@@ -40,27 +48,48 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from psse_env.minimal.env import DEFAULT_MAX_ACTIONS, DEFAULT_TABLE_VERSIONS, MinimalDiagnosisEnv  # noqa: E402
+from psse_env.minimal.actions import INSPECT, VIEW_BREAKERS, VIEW_PHASORS, VIEW_SPECTRA  # noqa: E402
+from psse_env.minimal.env import (  # noqa: E402
+    CONTRACT,
+    CONTRACT_V2,
+    CONTRACTS,
+    DEFAULT_MAX_ACTIONS,
+    DEFAULT_TABLE_VERSIONS,
+    MinimalDiagnosisEnv,
+)
 from psse_env.minimal.episode import OUTCOME_PROMPT_LIMIT, compact, run_episode  # noqa: E402
-from research.minimal_env import repair_breakdown  # noqa: E402
+from research.minimal_env import repair_breakdown, suites  # noqa: E402
 
 EVALUATION_CONTRACT = "minimal_model_evaluation_v1"
 REFERENCE_GROUPS = repair_breakdown.REFERENCE_GROUPS
 
 
 def load_suite(path: Path) -> list[dict[str, Any]]:
-    payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    if isinstance(payload, Mapping):
-        payload = payload.get("scenarios") or payload.get("roots") or []
-    return [dict(item) for item in payload]
+    """The cases of a suite file or of a suite folder (``research.minimal_env.suites``)."""
+    return suites.load_suite(path)
 
 
 def case_id(root: Mapping[str, Any]) -> str:
-    return str((root.get("execution") or {}).get("scenario_id") or "")
+    return suites.case_id(root)
 
 
 def class_of(root: Mapping[str, Any]) -> str:
-    return str(((root.get("audit") or {}).get("compound") or {}).get("class") or (root.get("grouping") or {}).get("scenario_family") or "")
+    return suites.class_of(root)
+
+
+def environment_factory(*, max_actions: int, table_versions: int | None, contract: str = CONTRACT,
+                        derived_case_dir: str | Path | None = None) -> Callable[[], MinimalDiagnosisEnv]:
+    """The environment an evaluation runs in: the default numerical kernel unless a folder for its files is named."""
+    def factory() -> MinimalDiagnosisEnv:
+        kernel = None
+        if derived_case_dir is not None:
+            from psse_env.minimal.kernel import NumericalKernel
+
+            Path(derived_case_dir).mkdir(parents=True, exist_ok=True)
+            kernel = NumericalKernel(derived_case_dir=str(derived_case_dir))
+        return MinimalDiagnosisEnv(kernel, max_actions=int(max_actions), table_versions=table_versions, contract=str(contract))
+
+    return factory
 
 
 def keep_cases(roots: Sequence[Mapping[str, Any]], path: Path) -> list[dict[str, Any]]:
@@ -239,14 +268,50 @@ def evaluation_payload(records: Sequence[Mapping[str, Any]], *, suite: str, adap
     }
 
 
-def model_policy_factory(adapter: str, *, model_choice: str, load_in_4bit: bool) -> Callable[[], Any]:
+class ForcedOpeningViewPolicy:
+    """Offline diagnostic wrapper: inspects ``view`` at the opening state before delegating to ``inner``.
+
+    Used solely for paired forced-exposure hallucination audits under ``minimal_env_v2``; off by default.
+    """
+
+    def __init__(self, inner: Any, view: str) -> None:
+        if view not in (VIEW_PHASORS, VIEW_SPECTRA):
+            raise ValueError(f"force_opening_view must be {VIEW_PHASORS!r} or {VIEW_SPECTRA!r}, got {view!r}")
+        self.inner = inner
+        self.view = str(view)
+        self._delegated = False
+
+    @property
+    def last_action_metrics(self) -> Any:
+        return getattr(self.inner, "last_action_metrics", None) if self._delegated else None
+
+    def act(self, observation: Mapping[str, Any]) -> Any:
+        history = observation.get("history") or []
+        if observation.get("breaker_model") and not history:
+            self._delegated = False
+            return {"tool": INSPECT, "arguments": {"view": VIEW_BREAKERS}}
+        already = any(
+            (event.get("action") or {}).get("tool") == INSPECT
+            and ((event.get("action") or {}).get("arguments") or {}).get("view") == self.view
+            for event in history
+        )
+        if self.view not in (observation.get("views") or {}) and not already:
+            self._delegated = False
+            return {"tool": INSPECT, "arguments": {"view": self.view}}
+        self._delegated = True
+        return self.inner.act(observation)
+
+
+def model_policy_factory(adapter: str, *, model_choice: str, load_in_4bit: bool,
+                         force_opening_view: str | None = None) -> Callable[[], Any]:
     def factory() -> Any:
         from psse_env.minimal.policy import minimal_policy_factory
         from psse_env.research_models import get_research_model_spec
 
         spec = get_research_model_spec(model_choice)
-        return minimal_policy_factory(adapter, base_model=spec.model_id, base_revision=spec.revision,
-                                      load_in_4bit=load_in_4bit, local_files_only=True, architecture=spec.architecture)
+        policy = minimal_policy_factory(adapter, base_model=spec.model_id, base_revision=spec.revision,
+                                        load_in_4bit=load_in_4bit, local_files_only=True, architecture=spec.architecture)
+        return ForcedOpeningViewPolicy(policy, force_opening_view) if force_opening_view else policy
 
     return factory
 
@@ -267,7 +332,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--cases", type=Path, default=None,
                         help="evaluate these cases of the suite only: a JSON list of case ids, an object keyed by them, or a "
                              "file of research.minimal_env.truth_sequences")
+    parser.add_argument("--contract", choices=CONTRACTS, default=CONTRACT,
+                        help="the environment's contract; must be the one the adapter's rows were built in")
+    parser.add_argument("--derived-case-dir", type=Path, default=None,
+                        help="where the numerical tools keep the network files they derive (default: the provider's own folder)")
+    parser.add_argument("--force-opening-view", choices=(VIEW_PHASORS, VIEW_SPECTRA), default=None,
+                        help="offline forced-exposure diagnostic: inspect phasors or spectra at opening before delegating")
     args = parser.parse_args(argv)
+    if args.force_opening_view is not None and args.contract != CONTRACT_V2:
+        raise SystemExit(f"--force-opening-view requires --contract {CONTRACT_V2}")
 
     shard = parse_shard(args.shard)
     roots = load_suite(args.suite)
@@ -286,8 +359,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     ran = evaluate_cases(
         roots,
-        policy_factory=model_policy_factory(str(args.adapter), model_choice=args.model_choice, load_in_4bit=args.load_in_4bit),
-        env_factory=lambda: MinimalDiagnosisEnv(max_actions=int(args.max_actions), table_versions=table_versions),
+        policy_factory=model_policy_factory(str(args.adapter), model_choice=args.model_choice,
+                                            load_in_4bit=args.load_in_4bit,
+                                            force_opening_view=args.force_opening_view),
+        env_factory=environment_factory(max_actions=int(args.max_actions), table_versions=table_versions,
+                                        contract=args.contract, derived_case_dir=args.derived_case_dir),
         episodes_dir=episodes_dir, shard=shard, progress=progress,
     )
     if shard is not None:
@@ -302,7 +378,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         settings={"model_choice": args.model_choice, "load_in_4bit": bool(args.load_in_4bit), "decoding": "greedy",
                   "max_actions": int(args.max_actions), "table_versions": table_versions,
                   "max_input_tokens": os.environ.get("RESEARCH_MAX_INPUT_TOKENS"),
-                  "max_new_tokens": os.environ.get("RESEARCH_MAX_NEW_TOKENS")})
+                  "max_new_tokens": os.environ.get("RESEARCH_MAX_NEW_TOKENS"),
+                  # Named only when it is not the first contract, so an evaluation made before reads as it did.
+                  **({"contract": str(args.contract)} if args.contract != CONTRACT else {}),
+                  **({"force_opening_view": str(args.force_opening_view)} if args.force_opening_view else {})})
     summary = payload["summary"]
     _write_json(args.output_dir / "evaluation.json", payload)
     print(json.dumps({**summary["totals"], "mean_actions": summary["mean_actions"], "mean_reward": summary["mean_reward"],

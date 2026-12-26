@@ -119,8 +119,16 @@ def harmonic_source_hse_single_source_scan(
       - ranking: list of dicts [{bus_1based, score}, ...]
       - I_source_hat: dict h -> complex injection at best bus
       - Vhat_by_h: dict h -> complex bus voltages (nb,) with slack harmonic voltage fixed to 0
+
+    ``candidate_buses_1based``, ``best_bus_1based`` and the ranking's ``bus_1based`` are bus numbers (the bus
+    table's first column), resolved through ``bus_index_map`` as ``build_ybus_harmonic`` resolves the branch
+    endpoints; on a case numbered 1..nb in row order they are the 1-based rows the names say.  ``slack_bus`` and
+    the buses of ``Vh_meas_by_h`` are rows of the bus table.  A candidate number the case does not hold is left
+    out.
     """
     nb = bus.shape[0]
+    index_of = bus_index_map(bus)
+    number_of = [int(round(float(value))) for value in np.asarray(bus)[:, 0]]
     u = [i for i in range(nb) if i != slack_bus]  # unknown buses (non-slack)
     nu = len(u)
     bus_to_u = {bus_i: k for k, bus_i in enumerate(u)}
@@ -128,7 +136,8 @@ def harmonic_source_hse_single_source_scan(
     if candidate_buses_1based is None:
         candidate0 = [i for i in range(nb) if i != slack_bus]
     else:
-        candidate0 = [b - 1 for b in candidate_buses_1based if (b - 1) != slack_bus]
+        candidate0 = [index_of[int(b)] for b in candidate_buses_1based
+                      if int(b) in index_of and index_of[int(b)] != slack_bus]
 
     candidate_u = [bus_to_u[i] for i in candidate0 if i in bus_to_u]
 
@@ -179,11 +188,11 @@ def harmonic_source_hse_single_source_scan(
         
     best_cu = min(score, key=score.get)
     best_bus0 = u[best_cu]
-    best_bus_1based = best_bus0 + 1
+    best_bus_1based = number_of[best_bus0]
 
     # ranking
     ranking = sorted(
-        [{"bus_1based": (u[cu] + 1), "score": float(score[cu])} for cu in candidate_u],
+        [{"bus_1based": number_of[u[cu]], "score": float(score[cu])} for cu in candidate_u],
         key=lambda d: d["score"]
     )
 

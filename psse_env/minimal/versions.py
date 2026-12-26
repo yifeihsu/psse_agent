@@ -177,6 +177,11 @@ def state_changes(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[d
         for index, (old, new) in enumerate(zip(old_z, new_z)):
             if old != new:
                 changes.append({"object": "meter", "meter": index, "before": _number(old), "after": _number(new)})
+    if before.get("metadata") or after.get("metadata"):
+        # ``minimal_env_v2``: a reduction of the readings or a location is a record on the state, not an edit of it.
+        from psse_env.minimal.disturbances import model_changes
+
+        changes += model_changes(before.get("metadata"), after.get("metadata"))
     return changes
 
 

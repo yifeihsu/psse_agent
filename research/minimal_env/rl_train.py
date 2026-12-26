@@ -62,6 +62,14 @@ The older ``counterfactual`` block selects the physical-label A/D/E/G design. It
 separate from frozen candidate groups. Only the first rollout may be shared across arms. Omit the
 block to use the original driver, including its legacy supervised fork and deterrence rows.
 
+``contract`` (2026-12-13) names the environment every phase of a run is made in (``psse_env.minimal.env``).  The
+default is the first contract; ``minimal_env_v2`` is the environment with physical disturbances: ten tools, two
+more views, and forks that also give the two reductions of the readings and the looks at the two auxiliary views
+whole (``psse_env.minimal.forks``).  The starting adapter must have been trained on rows of that contract, and a
+finished evaluation is taken as the baseline or as the pass a focused run draws by only if it was made in it.
+Nothing else in the driver depends on the contract: the prompt, the tool list and the rendered targets come from
+the observation, and the reward from ``psse_env.minimal.scoring``.
+
 Settings that carry what the earlier RL arms measured (``rl_config_example.json`` beside this file sets them;
 docs/minimal_env_20261115.md, section 12, has the reasons):
 
@@ -88,7 +96,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from psse_env.minimal.env import DEFAULT_MAX_ACTIONS, DEFAULT_TABLE_VERSIONS, MinimalDiagnosisEnv  # noqa: E402
+from psse_env.minimal.env import (  # noqa: E402
+    CONTRACT,
+    CONTRACTS,
+    DEFAULT_MAX_ACTIONS,
+    DEFAULT_TABLE_VERSIONS,
+    MinimalDiagnosisEnv,
+)
 from psse_env.minimal import rollout as minimal_rollout  # noqa: E402
 from psse_env.minimal.episode import OUTCOME_PROMPT_LIMIT, run_episode  # noqa: E402
 from psse_env.minimal.forks import (  # noqa: E402
@@ -230,6 +244,11 @@ class MinimalRLConfig:
     max_actions: int = DEFAULT_MAX_ACTIONS
     #: Versions whose tables the prompt shows (0: every version).
     table_versions: int = DEFAULT_TABLE_VERSIONS
+    #: The environment's contract (``psse_env.minimal.env.CONTRACTS``): the one the starting adapter's rows were
+    #: built in.  Every rollout, fork, truth-built replay and evaluation of the run is made in it.
+    contract: str = CONTRACT
+    #: Where the numerical tools keep the network files they derive (null: the provider's own folder).
+    derived_case_dir: str | None = None
     samples_per_root: int = 4
     seed: int = 20261116
     #: The sampling temperature; the update takes its log-probabilities at the same one.  No nucleus or top-k
@@ -318,6 +337,10 @@ class MinimalRLConfig:
             raise ValueError("samples_per_root must be at least 2: an advantage is relative to the case's other samples")
         if int(self.max_actions) < 1 or int(self.max_length) < 1 or int(self.table_versions) < 0:
             raise ValueError("max_actions and max_length must be positive, table_versions nonnegative (0: every version)")
+        if self.contract not in CONTRACTS:
+            raise ValueError(f"contract must be one of {CONTRACTS}, got {self.contract!r}")
+        if self.derived_case_dir is not None and (not isinstance(self.derived_case_dir, str) or not self.derived_case_dir.strip()):
+            raise ValueError("derived_case_dir must be a non-empty path when set")
         if self.max_input_tokens is not None:
             if isinstance(self.max_input_tokens, bool) or not isinstance(self.max_input_tokens, int) or self.max_input_tokens <= 0:
                 raise ValueError("max_input_tokens must be a positive integer (null: the process's own input limit)")
@@ -429,7 +452,11 @@ def evaluation_differences(config: MinimalRLConfig, found: Mapping[str, Any]) ->
     mine = {**{key: value for key, value in environment_record(config).items() if key != "precision"},
             "load_in_4bit": bool(config.load_in_4bit), "max_input_tokens": int(limits["max_input_tokens"]),
             "max_new_tokens": int(limits["max_new_tokens"])}
+    # An evaluation names its contract only when it is not the first (``research.minimal_env.evaluate``); a run's
+    # record does the same.  Compared for every run, so that neither side can leave it out.
+    mine["contract"] = str(config.contract)
     theirs = {key: settings.get(key) for key in mine}
+    theirs["contract"] = str(settings.get("contract") or CONTRACT)
     for key in ("max_input_tokens", "max_new_tokens"):
         theirs[key] = int(theirs[key]) if theirs[key] is not None else None
     different = {key: {"evaluation": theirs[key], "run": mine[key]} for key in mine if theirs[key] != mine[key]}
@@ -500,12 +527,22 @@ def select_iteration_roots(config: MinimalRLConfig, scenarios: Sequence[Mapping[
 
 
 def environment(config: MinimalRLConfig) -> MinimalDiagnosisEnv:
-    return MinimalDiagnosisEnv(max_actions=int(config.max_actions), table_versions=int(config.table_versions) or None)
+    """The environment of the run's contract: the default numerical kernel unless the config names a folder for its files."""
+    kernel = None
+    if config.derived_case_dir is not None:
+        from psse_env.minimal.kernel import NumericalKernel
+
+        Path(config.derived_case_dir).mkdir(parents=True, exist_ok=True)
+        kernel = NumericalKernel(derived_case_dir=str(config.derived_case_dir))
+    return MinimalDiagnosisEnv(kernel, max_actions=int(config.max_actions), table_versions=int(config.table_versions) or None,
+                               contract=str(config.contract))
 
 
 def environment_record(config: MinimalRLConfig) -> dict[str, Any]:
     return {"max_actions": int(config.max_actions), "table_versions": int(config.table_versions) or None,
-            "precision": "4bit" if config.load_in_4bit else "bf16", "model_choice": config.model_choice}
+            "precision": "4bit" if config.load_in_4bit else "bf16", "model_choice": config.model_choice,
+            # Named only when it is not the first contract, so a run made before reads as it did.
+            **({"contract": str(config.contract)} if config.contract != CONTRACT else {})}
 
 
 # ------------------------------------------------------------------ the model's side
@@ -828,7 +865,7 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
     result.update(
         store=scalar_training.summary(store) if config.scalar_training else rollout_summary(store),
         sampling={"temperature": float(config.temperature), "top_p": 1.0, "top_k": None},
-        environment=environment_record(config), prompt_limits=limits, reward_weights=asdict(weights))
+        environment=environment_record(config), prompt_limits=limits, reward_weights=weights.as_dict())
     if sampling.mode == "stratified":
         strata = Counter(root_stratum(root, sampling.key) for root in drawn)
         result["root_sampling"] = {"mode": sampling.mode, "key": sampling.key, "strata": dict(sorted(strata.items()))}

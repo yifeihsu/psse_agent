@@ -187,6 +187,8 @@ _AUXILIARY_FIELDS = frozenset({
     "three_phase_summary", "three_phase_context_status", "anomaly_explanation",
     "diagnostic_acceptance", "physical_fault_still_present", "conditional_meter_scores",
     "op_point", "initial_states", "load_profile", "load_profiles", "label", "labels",
+    # The phasors and spectra of the repeated scans: auxiliary streams like the snapshot's.
+    "auxiliary_scans",
     # Learned screens and the triage classifier's report: no scada_only provider
     # produces them, and none may ride into a scada_only observation.
     "gnn_screen", "triage",
@@ -225,6 +227,11 @@ _GATED_WINDOW_FIELDS = frozenset({
     "topology_id",
 })
 _MEASUREMENT_CONVENTION_FIELDS = frozenset({"schema", "shunt_convention", "wls_model_convention"})
+#: What one entry of ``auxiliary_scans`` may hold: the measured phasors and spectra of that scan,
+#: aligned with ``parameter_scans.z_scans``.  No clean copy, operating point or label.
+_AUXILIARY_SCAN_FIELDS = frozenset({
+    "three_phase_voltages", "three_phase_branch_currents", "harmonic_measurements",
+})
 #: Truth, labels and precomputed diagnoses that never enter a
 #: wls_gated_diagnostics observation or provider payload.  Diagnostic outputs
 #: the agent earned through an admitted tool (nlm_summary, explanations,
@@ -497,6 +504,12 @@ def sanitize_gated_metadata(
         result["hif_runtime"] = runtime
     if "hif_scan_window" in metadata:
         result["hif_scan_window"] = _sanitize_scan_window(metadata["hif_scan_window"])
+    if "auxiliary_scans" in metadata:
+        raw = metadata["auxiliary_scans"]
+        result["auxiliary_scans"] = (
+            [_selected(scan, _AUXILIARY_SCAN_FIELDS) for scan in raw]
+            if isinstance(raw, (list, tuple)) else deepcopy(raw)
+        )
     for key in PRECOMPUTED_DIAGNOSIS_FIELDS:
         result.pop(key, None)
     result["evidence_profile"] = profile

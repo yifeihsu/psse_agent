@@ -6,11 +6,14 @@ ignored, the mean over the supervised tokens) and takes ``logits_to_keep``.
 from __future__ import annotations
 
 import inspect
+import types
 import unittest
 
 import torch
 from transformers.modeling_outputs import CausalLMOutput
 
+from psse_env.sft.collator import AssistantOnlyCollator
+from psse_env.sft.gates import GateError
 from psse_env.sft.research_cli import ResearchTrainerSettings, parser
 from psse_env.sft.supervised_logits import (
     IGNORE_INDEX,
@@ -38,7 +41,10 @@ class _Causal(torch.nn.Module):
         if "logits_to_keep" in kwargs and not self.takes_span:
             raise TypeError("forward() got an unexpected keyword argument 'logits_to_keep'")
         keep = int(kwargs.get("logits_to_keep") or 0)
-        hidden = torch.tanh(self.embedding(input_ids).cumsum(dim=1))
+        embedded = self.embedding(input_ids)
+        if attention_mask is not None:
+            embedded = embedded * attention_mask.unsqueeze(-1).to(embedded.dtype)
+        hidden = torch.tanh(embedded.cumsum(dim=1))
         if keep and self.honours_span:
             hidden = hidden[:, -keep:, :]
         logits = self.head(hidden)
@@ -147,6 +153,58 @@ class SupervisedLogitsTests(unittest.TestCase):
         self.assertFalse(parser().parse_args(base).supervised_logits_only)
         self.assertTrue(parser().parse_args([*base, "--supervised-logits-only"]).supervised_logits_only)
 
+    def test_left_padding_and_row_reduction_bound_the_span_and_match_four_single_rows(self) -> None:
+        processor = types.SimpleNamespace(pad_token_id=0)
+        with self.assertRaises(GateError):
+            AssistantOnlyCollator(processor, padding_side="middle")
+        with self.assertRaises(ValueError):
+            keep_supervised_logits(_Causal(), reduction="sum")
+
+        generator = torch.Generator().manual_seed(23)
+        lengths = (120, 19, 64, 41)
+        targets = (5, 7, 3, 9)
+        features = []
+        for length, target in zip(lengths, targets):
+            tokens = torch.randint(1, VOCABULARY, (length,), generator=generator).tolist()
+            row_labels = [IGNORE_INDEX] * (length - target) + tokens[length - target:]
+            features.append(
+                {
+                    "input_ids": tokens,
+                    "attention_mask": [1] * length,
+                    "labels": row_labels,
+                    "mm_token_type_ids": [0] * length,
+                }
+            )
+
+        right_batch = AssistantOnlyCollator(processor, padding_side="right")(features)
+        left_batch = AssistantOnlyCollator(processor, padding_side="left")(features)
+        # Right-padding starts at the shortest row's target (19 - 7 = 12 -> keep = 120 - 12 + 1 = 109);
+        # left-padding aligns every target at the right edge (start = 120 - 9 = 111 -> keep = 10).
+        self.assertEqual(supervised_start(right_batch["labels"]), 12)
+        self.assertEqual(supervised_start(left_batch["labels"]), max(lengths) - max(targets))
+
+        batched = _Causal()
+        batched_counts = keep_supervised_logits(batched, reduction="row")
+        batched_loss, batched_grads, batched_out = _gradients(batched, left_batch)
+        self.assertEqual(batched_counts["reduction"], "row")
+        self.assertEqual(batched_counts["largest_kept"], max(targets) + 1)
+        self.assertEqual(tuple(batched_out.logits.shape), (4, max(targets) + 1, VOCABULARY))
+
+        # Accumulating 4 single-row steps (1x4) must give the exact same scalar loss and gradients as 1 left-padded 4x1 step.
+        accumulated = _Causal()
+        keep_supervised_logits(accumulated)
+        single_collator = AssistantOnlyCollator(processor)
+        accumulated.zero_grad(set_to_none=True)
+        total_loss = 0.0
+        for row in features:
+            one = single_collator([row])
+            out = accumulated(**one)
+            (out.loss / len(features)).backward()
+            total_loss += float(out.loss.detach()) / len(features)
+        self.assertAlmostEqual(batched_loss, total_loss, places=5)
+        for mine, theirs in zip(batched_grads, [p.grad.clone() for p in accumulated.parameters()]):
+            self.assertTrue(torch.allclose(mine, theirs, atol=1e-6))
+
 
 class _StockTrainer:
     """What the span trainer needs of TRL's: a model, the log's two stores, and a compute_loss that reads every logit."""
@@ -212,6 +270,46 @@ class SpanTrainerTests(unittest.TestCase):
         self.assertNotIn("entropy", trainer._metrics["train"])
         self.assertAlmostEqual(trainer._metrics["train"]["mean_token_accuracy"][0],
                                span_token_accuracy(outputs.logits, batch["labels"]), places=9)
+
+    def test_span_trainer_gathers_token_counts_and_accuracy_across_ddp_ranks(self) -> None:
+        from unittest import mock
+
+        import transformers
+        from psse_env.sft.supervised_logits import span_token_counts
+
+        wrapped = _Causal()
+        keep_supervised_logits(wrapped)
+        batch = _batch((40, 28), (5, 6))
+
+        def stock(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+            outputs = model(**{name: value for name, value in inputs.items() if name != "use_cache"})
+            return (outputs["loss"], outputs) if return_outputs else outputs["loss"]
+
+        # Simulate peer rank contributing 50 attention tokens and 3/10 correct supervised tokens.
+        def fake_all_reduce(tensor, op=None):
+            tensor[0] += 50
+            tensor[1] += 3
+            tensor[2] += 10
+
+        trainer = supervised_span_trainer(_StockTrainer)(wrapped)
+        with mock.patch.object(transformers.Trainer, "compute_loss", stock), mock.patch.object(
+            torch.distributed, "is_available", return_value=True
+        ), mock.patch.object(
+            torch.distributed, "is_initialized", return_value=True
+        ), mock.patch.object(
+            torch.distributed, "all_reduce", side_effect=fake_all_reduce
+        ):
+            wrapped.train()
+            _, outputs = trainer.compute_loss(wrapped, dict(batch), return_outputs=True)
+            wrapped.eval()
+            trainer.compute_loss(wrapped, dict(batch))
+
+        local_tokens = int(batch["attention_mask"].sum())
+        local_correct, local_total = span_token_counts(outputs.logits, batch["labels"])
+        expected_acc = float(local_correct + 3) / (local_total + 10)
+        self.assertEqual(trainer._metrics["train"]["num_tokens"], [local_tokens + 50])
+        self.assertAlmostEqual(trainer._metrics["train"]["mean_token_accuracy"][0], expected_acc, places=9)
+        self.assertAlmostEqual(trainer._metrics["eval"]["mean_token_accuracy"][0], expected_acc, places=9)
 
 
 if __name__ == "__main__":

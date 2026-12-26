@@ -854,6 +854,13 @@ class Round0ScenarioGenerator:
         if self.compound_physics == "bus_branch" and any(spec.has_breakers for spec in self.compound_classes):
             raise ValueError("breaker atoms need the node/breaker model (IEEE 14)")
         self.compound_solo_effects = bool(compound_solo_effects)
+        # minimal_env_v2 (psse_env.providers.disturbance_cases): a callable that lays a physical disturbance
+        # over the true network's noise-free telemetry before any noise is drawn.  It is given the drawn class,
+        # atoms, true network and telemetry, and returns ``telemetry`` and two flags: ``present`` (the case holds
+        # a disturbance: the corrected model must still alarm with it and be clean without it) and ``healthy``
+        # (the case holds nothing, so the reported model must not alarm).  ``None``: every class is drawn
+        # exactly as before.
+        self.compound_disturbance: Any = None
         # Each atom admitted only at this effect ratio on its own (its
         # noiseless chi-square excess over the alarm threshold's excess,
         # research.classifier_triage.effect_sampler), so a silent atom is
@@ -4625,6 +4632,16 @@ class Round0ScenarioGenerator:
         reference = self._scaled_case14(load_scale)
         true_reference = self._with_impedances(reference, parameter_atoms)
         telemetry_mean, info = self._compound_physics(true_reference, true_map, tag=tag)
+        undisturbed_mean = telemetry_mean
+        disturbance = None
+        if self.compound_disturbance is not None:
+            disturbance = self.compound_disturbance(
+                spec=spec, tag=tag, load_scale=load_scale, true_reference=true_reference, true_map=true_map,
+                parameter_atoms=parameter_atoms, breaker_atoms=breaker_atoms, telemetry_mean=telemetry_mean, info=info,
+            )
+            telemetry_mean = disturbance["telemetry"]
+        healthy = bool(disturbance and disturbance.get("healthy"))
+        present = bool(disturbance and disturbance.get("present"))
         telemetry = _canonicalize_telemetry(add_telemetry_noise(telemetry_mean, rng, scale=self.topology_noise_scale))
         meter_nodes = main_section_nodes(model, info["node_to_bus"], [])
         clean_case14 = self._clean_case()
@@ -4679,21 +4696,38 @@ class Round0ScenarioGenerator:
             spec, meter_count, parameter_atoms, breaker_atoms, z_clean, sigma, structural_zero, tag
         )
 
-        # Physical admission: the reported model alarms, the true model is clean.
+        # Physical admission: the reported model alarms, the true model is clean.  With a physical disturbance
+        # (``compound_disturbance``) the true model must still alarm: a disturbance that is silent once every
+        # error is corrected is outside the suites.  The same readings without the disturbance's footprint must
+        # leave the true model clean, as a case without a disturbance must.  A healthy case must not alarm at all.
         alarmed, reported_detail = self._compound_detection(self.case_path, z_obs, **noise_options)
-        if not alarmed:
+        if alarmed == healthy:
             raise ScenarioRejected(
-                "compound_not_alarmed_on_reported_model",
+                "healthy_case_alarms" if healthy else "compound_not_alarmed_on_reported_model",
                 f"{tag}: chi2 {reported_detail['chi_square']:.1f} vs {reported_detail['chi_square_threshold']:.1f}, "
                 f"max|r| {reported_detail['max_normalized_residual']:.2f}",
             )
         true_alarmed, true_detail = self._compound_detection(corrected_case, clean_measurements, **corrected_options)
-        if true_alarmed:
+        if true_alarmed != present:
             raise ScenarioRejected(
-                "compound_true_model_not_clean",
+                "disturbance_silent_beside_the_errors" if present else "compound_true_model_not_clean",
                 f"{tag}: chi2 {true_detail['chi_square']:.1f} vs {true_detail['chi_square_threshold']:.1f}, "
                 f"max|r| {true_detail['max_normalized_residual']:.2f}",
             )
+        base_detail = None
+        if present:
+            layout = corrected_layout if corrected_layout is not None else normal_layout
+            footprint = (np.asarray(operator_vector_for_layout(telemetry_mean, layout), dtype=float)
+                         - np.asarray(operator_vector_for_layout(undisturbed_mean, layout), dtype=float))
+            without = _canonicalize_synthesized_measurement_vector(
+                (np.asarray(clean_measurements, dtype=float) - footprint).tolist())
+            base_alarmed, base_detail = self._compound_detection(corrected_case, without, **corrected_options)
+            if base_alarmed:
+                raise ScenarioRejected(
+                    "compound_true_model_not_clean",
+                    f"{tag}: without the disturbance chi2 {base_detail['chi_square']:.1f} vs "
+                    f"{base_detail['chi_square_threshold']:.1f}, max|r| {base_detail['max_normalized_residual']:.2f}",
+                )
 
         atom_summary = [
             *[("parameter", atom["line_index1"], round(atom["r_factor"], 6), round(atom["x_factor"], 6)) for atom in parameter_atoms],
@@ -4819,7 +4853,8 @@ class Round0ScenarioGenerator:
             "relations": relations,
             "meters_on_faulted_elements": sum(1 for atom in meter_atoms if atom["on_faulted_element"]),
             "not_applicable_lines": sorted(int(row0) + 1 for row0 in isolating_breaker if any(int(a["branch_row0"]) == int(row0) for a in parameter_atoms)),
-            "detection": {"reported_model": reported_detail, "true_model": true_detail},
+            "detection": {"reported_model": reported_detail, "true_model": true_detail,
+                          **({"true_model_without_disturbance": base_detail} if base_detail is not None else {})},
             "solo_effects": solo_effects,
             "parameter_ranking": parameter_ranking,
             "breaker_ranking": breaker_ranking,

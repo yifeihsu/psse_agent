@@ -458,6 +458,10 @@ _EXECUTION_METADATA_KEYS = frozenset(
         "three_phase_voltages",
         "three_phase_branch_currents",
         "branch_current_sigma_pu",
+        # The same measured auxiliary streams once per repeated scan, aligned
+        # with ``parameter_scans.z_scans`` (minimal_env_v2: a line fit beside a
+        # recorded disturbance reads every scan with its own phasors and spectra).
+        "auxiliary_scans",
         # Node/breaker topology route (Transmission/ieee14_full_*): the
         # operator's reported breaker map, the substation telemetry the agent
         # requests, the rendered operator-model layout, the operator voltage

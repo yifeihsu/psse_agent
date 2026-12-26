@@ -28,11 +28,19 @@ Outputs under ``--output-dir``:
 
 A held-out suite may be run with ``--no-rows`` for reference numbers; its rows must never
 be trained on.
+
+``--suite`` is a suite file or a suite folder (``research.minimal_env.suites``).
+``--contract minimal_env_v2`` builds the demonstrations of the cases with physical
+disturbances (``psse_env.minimal.truth``, "Physical disturbances"): the true reductions
+and locations beside the corrections, in the order the truth pass's search ends repaired
+in, with a look at a view only before the first action that reads its data, plus optional
+``--negative-views``, ``--refusals`` and ``--breakers-last`` de-biasing paths.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -46,10 +54,18 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from psse_env.minimal import truth  # noqa: E402
-from psse_env.minimal.env import DEFAULT_MAX_ACTIONS, DEFAULT_TABLE_VERSIONS, MinimalDiagnosisEnv  # noqa: E402
+from psse_env.minimal.env import (  # noqa: E402
+    CONTRACT,
+    CONTRACT_V2,
+    CONTRACTS,
+    DEFAULT_MAX_ACTIONS,
+    DEFAULT_TABLE_VERSIONS,
+    MinimalDiagnosisEnv,
+)
 from psse_env.minimal.episode import compact  # noqa: E402
 from psse_env.minimal.kernel import DEFAULT_PROVIDER_OPTIONS, NumericalKernel  # noqa: E402
 from psse_env.minimal.rows import demonstration_rows, validate_row  # noqa: E402
+from research.minimal_env import suites  # noqa: E402
 
 BUILD_CONTRACT = "minimal_demonstration_build_v1"
 _ENV: MinimalDiagnosisEnv | None = None
@@ -57,21 +73,19 @@ _SETTINGS: dict[str, Any] = {}
 
 
 def load_suite(path: Path) -> list[dict[str, Any]]:
-    payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    if isinstance(payload, Mapping):
-        payload = payload.get("scenarios") or payload.get("roots") or []
-    return [dict(item) for item in payload]
+    """The cases of a suite file or of a suite folder (``research.minimal_env.suites``)."""
+    return suites.load_suite(path)
 
 
 def class_of(root: Mapping[str, Any]) -> str:
-    return str(((root.get("audit") or {}).get("compound") or {}).get("class") or (root.get("grouping") or {}).get("scenario_family") or "")
+    return suites.class_of(root)
 
 
 def _init_worker(settings: Mapping[str, Any]) -> None:
     global _ENV, _SETTINGS
     _SETTINGS = dict(settings)
     _ENV = MinimalDiagnosisEnv(NumericalKernel(**settings["provider_options"]), max_actions=int(settings["max_actions"]),
-                               table_versions=settings["table_versions"])
+                               table_versions=settings["table_versions"], contract=str(settings.get("contract") or CONTRACT))
 
 
 def _prompt_chars(rows: Sequence[Mapping[str, Any]]) -> list[int]:
@@ -86,12 +100,34 @@ def _run_root(root: Mapping[str, Any]) -> dict[str, Any]:
     success = truth.build_success(root, _ENV, max_orders=int(_SETTINGS["max_orders"]), opening_inspection=opening, looks=looks)
     sequences = [("success", success)]
     if success["solved"]:
-        plan = truth.recovery_plan(root, success["order"], seed=int(_SETTINGS["seed"]), count=int(_SETTINGS["recoveries"]))
+        contract = str(_SETTINGS.get("contract") or CONTRACT)
+        plan = truth.recovery_plan(root, success["order"], seed=int(_SETTINGS["seed"]),
+                                   count=int(_SETTINGS["recoveries"]), contract=contract)
         for number, item in enumerate(plan):
-            built = truth.build_recovery(root, _ENV, success["order"], after=item["after"], family=item["family"],
-                                         opening_inspection=opening, looks=looks)
-            if built is not None:
-                sequences.append((f"recovery{number}", built))
+            families = [item["family"], *(item.get("fallbacks") or ())]
+            requested_delay = int(item.get("delay") or 0)
+            delays = [requested_delay, 0] if requested_delay > 0 else [0]
+            placed = False
+            for delay in delays:
+                for candidate_family in families:
+                    built = truth.build_recovery(root, _ENV, success["order"], after=item["after"],
+                                                 family=candidate_family, delay=delay,
+                                                 opening_inspection=opening, looks=looks)
+                    if built is not None and (contract != CONTRACT_V2
+                                              or (built["solved"] and built["score"]["strict"]["solved"])):
+                        sequences.append((f"recovery{number}", built))
+                        placed = True
+                        break
+                if placed:
+                    break
+        neg_count = int(_SETTINGS.get("negative_views") or 0)
+        if neg_count > 0:
+            nv_plan = truth.negative_view_plan(root, success["order"], seed=int(_SETTINGS["seed"]), count=neg_count)
+            for number, item in enumerate(nv_plan):
+                built = truth.build_negative_view(root, _ENV, success["order"], after=item["after"], view=item["view"],
+                                                  opening_inspection=opening, looks=looks)
+                if built is not None:
+                    sequences.append((f"negview{number}", built))
         if _SETTINGS.get("refusals"):
             built = truth.build_refusal(root, _ENV, success["order"], opening_inspection=opening, looks=looks)
             if built is not None:
@@ -182,11 +218,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--refusals", action="store_true", help="a refusal path for every case whose success path repairs it")
     parser.add_argument("--breakers-last", action="store_true",
                         help="a breakers-last path for every repaired case with a breaker error and another one")
+    parser.add_argument("--negative-views", type=int, default=0,
+                        help="unsupervised quiet-view context paths per solved case (minimal_env_v2 only)")
     parser.add_argument("--no-rows", action="store_true")
     parser.add_argument("--seed", type=int, default=20261115)
     parser.add_argument("--roots", nargs="*", help="scenario ids to run (default: all)")
     parser.add_argument("--limit", type=int, default=None, help="run the first N cases only")
+    parser.add_argument("--contract", choices=CONTRACTS, default=CONTRACT,
+                        help="the environment's contract (minimal_env_v2: physical disturbances, their four tools and two views)")
+    parser.add_argument("--derived-case-dir", type=Path, default=None,
+                        help="where the numerical tools keep the network files they derive (default: the provider's own folder)")
     args = parser.parse_args(argv)
+    if int(args.negative_views) < 0:
+        raise SystemExit(f"--negative-views must be >= 0, got {args.negative_views}")
+    if int(args.negative_views) > 0 and args.contract != CONTRACT_V2:
+        raise SystemExit(f"--negative-views is an option of {CONTRACT_V2} only")
 
     roots = load_suite(args.suite)
     if args.roots:
@@ -212,7 +258,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.looks != truth.LOOK_NEEDED or args.refusals or args.breakers_last:
         # Recorded only when used, so the first build's settings read as they did.
         settings.update(looks=args.looks, refusals=bool(args.refusals), breakers_last=bool(args.breakers_last))
+    if int(args.negative_views) > 0:
+        settings["negative_views"] = int(args.negative_views)
+    if args.contract != CONTRACT:
+        settings["contract"] = str(args.contract)  # recorded only when it is not the first build's, for the same reason
+    if args.derived_case_dir is not None:
+        args.derived_case_dir.mkdir(parents=True, exist_ok=True)
+        settings["provider_options"]["derived_case_dir"] = str(args.derived_case_dir.resolve())
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    if int(args.workers) > 1:
+        for thread_var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+            os.environ.setdefault(thread_var, "1")
     started = time.time()
     episodes: list[dict[str, Any]] = []
     row_count = 0

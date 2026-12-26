@@ -20,7 +20,7 @@ from unittest import mock
 
 from psse_env.minimal import observation as view
 from psse_env.minimal import truth
-from psse_env.minimal.env import MinimalDiagnosisEnv
+from psse_env.minimal.env import CONTRACT, CONTRACT_V2, MinimalDiagnosisEnv
 from psse_env.minimal.episode import ScriptedPolicy, run_episode
 from psse_env.minimal.forks import FORK_SAMPLE, ForkStore
 from psse_env.minimal.kernel import NumericalKernel
@@ -380,6 +380,50 @@ class ConfigTests(unittest.TestCase):
 
 
 @unittest.skipIf(torch is None, "torch is not installed")
+class EnvironmentContractTests(unittest.TestCase):
+    """``contract``: the environment every phase of a run is made in, and which stored evaluations a run takes."""
+
+    def test_the_default_is_the_first_contract_and_its_record_does_not_name_it(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            config = _config(folder)
+            self.assertEqual(config.contract, CONTRACT)
+            self.assertNotIn("contract", rl_train.environment_record(config))
+            self.assertEqual(rl_train.environment(config).contract, CONTRACT)
+
+    def test_a_run_of_the_second_contract_makes_its_environment_in_it_and_says_so(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            derived = Path(folder) / "derived"
+            config = _config(folder, contract=CONTRACT_V2, derived_case_dir=str(derived))
+            self.assertEqual(rl_train.environment_record(config)["contract"], CONTRACT_V2)
+            env = rl_train.environment(config)
+            self.assertEqual(env.contract, CONTRACT_V2)
+            self.assertTrue(derived.is_dir())
+            self.assertEqual(rl_train.check(config)["environment"]["contract"], CONTRACT_V2)
+
+    def test_an_unknown_contract_and_an_empty_folder_name_are_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(ValueError, "contract must be one of"):
+                _config(folder, contract="minimal_env_v3")
+            with self.assertRaisesRegex(ValueError, "derived_case_dir"):
+                _config(folder, derived_case_dir=" ")
+
+    def test_an_evaluation_made_in_another_contract_is_not_this_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            first, second = _config(folder), _config(folder, contract=CONTRACT_V2)
+            limits = rl_train.apply_prompt_limits(first)
+            settings = {"model_choice": "12b", "load_in_4bit": False, "max_actions": 16, "table_versions": 2,
+                        "max_input_tokens": str(limits["max_input_tokens"]), "max_new_tokens": str(limits["max_new_tokens"])}
+            # An evaluation names its contract only when it is not the first.
+            unnamed = {"adapter": first.initial_adapter, "settings": dict(settings)}
+            named = {"adapter": first.initial_adapter, "settings": {**settings, "contract": CONTRACT_V2}}
+            self.assertEqual(rl_train.evaluation_differences(first, unnamed), {})
+            self.assertEqual(rl_train.evaluation_differences(second, named), {})
+            self.assertEqual(rl_train.evaluation_differences(second, unnamed),
+                             {"contract": {"evaluation": CONTRACT, "run": CONTRACT_V2}})
+            self.assertEqual(rl_train.evaluation_differences(first, named),
+                             {"contract": {"evaluation": CONTRACT_V2, "run": CONTRACT}})
+
+
 class PromptTests(unittest.TestCase):
     """The update's prompt is the policy's: the minimal environment's messages and six tools, from the stored step."""
 

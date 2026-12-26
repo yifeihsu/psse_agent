@@ -19,7 +19,7 @@ from psse_env.minimal import observation as view
 from psse_env.minimal.actions import validate
 from psse_env.sft import research_cli
 from psse_env.sft.gates import GateError, ParsedToolCall, parse_tool_call
-from research.minimal_env import evaluate, row_gate, train_sft, truth_sequences
+from research.minimal_env import evaluate, row_gate, select_rows, train_sft, truth_sequences
 
 #: The six actions as Gemma 4's chat template writes a tool call: bare keys, ``<|"|>`` around strings.
 WIRE_CALLS = (
@@ -296,6 +296,41 @@ class TruthSequenceTests(unittest.TestCase):
             self.assertTrue({action["tool"] for action in actions} <= names, case)
             for action in actions:
                 validate(action, breakers=True)
+
+
+    def test_repeat_class_expands_presets_and_leaves_validation_untouched(self) -> None:
+        expanded = select_rows.parse_class_repeats(["v1_compound=2", "rx2_adjacent=3", "hif=2"])
+        self.assertEqual(expanded["rx2_adjacent"], 3)
+        self.assertEqual(expanded["meter_rx2"], 2)
+        self.assertEqual(expanded["hif"], 2)
+        self.assertNotIn("control_meter", expanded)
+        with tempfile.TemporaryDirectory() as folder:
+            demo = Path(folder) / "demo"
+            demo.mkdir()
+            episodes = []
+            rows = []
+            for idx in range(5):
+                sid = f"c_rx2_{idx}"
+                episodes.append({"scenario_id": sid, "demonstration": "success", "tag": "success",
+                                 "compound_class": "rx2_adjacent", "solved": True,
+                                 "score": {"strict": {"solved": True}}})
+                rows.append({"example_id": f"{sid}:success:01", "scenario_id": sid,
+                             "messages": [{"role": "system", "content": "s"}, {"role": "user", "content": "u"},
+                                          {"role": "assistant", "content": "", "tool_calls": []}],
+                             "minimal": {"demonstration": "success", "kind": "finish", "tool": "finish",
+                                         "sequence_solved": True, "estimator_passes_at_end": True}})
+            (demo / "episodes.jsonl").write_text("".join(json.dumps(e) + "\n" for e in episodes), encoding="utf-8")
+            (demo / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+            out_dir = Path(folder) / "sel"
+            rc = select_rows.main(["--demonstrations", str(demo), "--output-dir", str(out_dir),
+                                   "--validation-share", "0.2", "--repeat-class", "v1_compound=2"])
+            self.assertEqual(rc, 0)
+            report = json.loads((out_dir / "selection_report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["cases"]["train"], 4)
+            self.assertEqual(report["cases"]["validation"], 1)
+            self.assertEqual(report["train_rows"], 8)
+            self.assertEqual(report["validation_rows"], 1)
+            self.assertEqual(report["repeated_class_rows"], {"rx2_adjacent": 4})
 
 
 if __name__ == "__main__":

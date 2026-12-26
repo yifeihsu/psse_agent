@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import types
@@ -19,6 +20,7 @@ from psse_env.sft.research_cli import (
 )
 from psse_env.sft.training import (
     LoraSettings,
+    resolve_gradient_checkpointing,
     resolve_language_lora_targets,
     trl_config_kwargs,
 )
@@ -36,6 +38,29 @@ def _chat_row(root: str) -> dict:
 
 
 class ResearchSettingsTests(unittest.TestCase):
+    def test_resume_save_interval_is_opt_in_and_changes_only_save_steps_on_each_rank(self) -> None:
+        callbacks = []
+        trainer = types.SimpleNamespace(add_callback=callbacks.append)
+        flag = "PSSE_SFT_RESUME_SAVE_STEPS_FROM_ARGS"
+        with patch.dict(os.environ, {flag: "0"}):
+            research_cli._install_resume_save_interval(trainer)
+        self.assertFalse(callbacks)
+
+        # Each rank reads the same legacy Trainer state. This also covers a second
+        # restart after the new interval was already persisted and an explicit override.
+        fake_transformers = types.SimpleNamespace(TrainerCallback=object)
+        with patch.dict(sys.modules, {"transformers": fake_transformers}), patch.dict(os.environ, {flag: "1"}):
+            research_cli._install_resume_save_interval(trainer)
+        callback, = callbacks
+        for rank in (0, 1):
+            for saved, requested in ((32, 8), (8, 8), (32, 16)):
+                state = types.SimpleNamespace(global_step=1216, save_steps=saved, eval_steps=128,
+                                              logging_steps=1, is_world_process_zero=rank == 0)
+                before = vars(state).copy()
+                args = types.SimpleNamespace(save_steps=requested)
+                callback.on_train_begin(args, state, types.SimpleNamespace())
+                self.assertEqual(vars(state), dict(before, save_steps=requested))
+
     def test_cli_selects_12b_atomically_by_default(self) -> None:
         args = research_cli.parser().parse_args(
             [
@@ -142,6 +167,142 @@ class ResearchSettingsTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(GateError, "adapter/base mismatch"):
                 settings.validate()
+
+    def test_gradient_checkpointing_auto_gates_on_card_memory(self) -> None:
+        self.assertEqual(resolve_gradient_checkpointing("on", gpu_total_mib=183359), (True, 183359))
+        self.assertEqual(resolve_gradient_checkpointing("off", gpu_total_mib=81559), (False, 81559))
+        # CPU/unknown (0), H100 80 GB, RTX PRO 6000 96 GB, H200 141 GB -> keep checkpointing on; B200 180 GB -> off.
+        for mib, expected in ((0, True), (81559, True), (97887, True), (143771, True), (183359, False)):
+            self.assertEqual(resolve_gradient_checkpointing("auto", gpu_total_mib=mib), (expected, mib))
+        with self.assertRaises(GateError):
+            resolve_gradient_checkpointing("invalid")
+        with self.assertRaisesRegex(GateError, "gradient_checkpointing"):
+            ResearchTrainerSettings(
+                model_name=GEMMA4_12B.model_id,
+                revision=GEMMA4_12B.revision,
+                architecture=GEMMA4_12B.architecture,
+                output_dir="output",
+                gradient_checkpointing="invalid",
+            ).validate()
+        settings = ResearchTrainerSettings(
+            model_name=GEMMA4_12B.model_id,
+            revision=GEMMA4_12B.revision,
+            architecture=GEMMA4_12B.architecture,
+            output_dir="output",
+            gradient_checkpointing="auto",
+        )
+        settings.validate()
+        self.assertNotIn("gradient_checkpointing", trl_config_kwargs(settings, has_validation=True))
+        self.assertFalse(trl_config_kwargs(settings, has_validation=True, gradient_checkpointing=False)["gradient_checkpointing"])
+        self.assertTrue(trl_config_kwargs(settings, has_validation=True, gradient_checkpointing=True)["gradient_checkpointing"])
+
+    def test_fast_kernel_and_ddp_settings_forward_to_trl_and_loader(self) -> None:
+        fast = ResearchTrainerSettings(
+            model_name=GEMMA4_12B.model_id,
+            revision=GEMMA4_12B.revision,
+            architecture=GEMMA4_12B.architecture,
+            output_dir="output",
+            optimizer="adamw_torch_fused",
+            load_in_4bit=False,
+            gradient_checkpointing="off",
+            tf32=True,
+            bf16_full_eval=True,
+            dataloader_num_workers=2,
+            attn_implementation="sdpa",
+        )
+        fast.validate()
+        kwargs = trl_config_kwargs(fast, has_validation=True, gradient_checkpointing=False, world_size=4)
+        self.assertEqual(kwargs["optim"], "adamw_torch_fused")
+        self.assertTrue(kwargs["tf32"])
+        self.assertTrue(kwargs["bf16_full_eval"])
+        self.assertEqual(kwargs["dataloader_num_workers"], 2)
+        self.assertTrue(kwargs["dataloader_pin_memory"])
+        self.assertFalse(kwargs["ddp_find_unused_parameters"])
+        self.assertFalse(kwargs["gradient_checkpointing"])
+
+        with self.assertRaises(GateError):
+            ResearchTrainerSettings(
+                model_name=GEMMA4_12B.model_id,
+                revision=GEMMA4_12B.revision,
+                architecture=GEMMA4_12B.architecture,
+                output_dir="output",
+                attn_implementation="unknown_attn",
+            ).validate()
+
+    def test_attach_adapter_honours_checkpointing_in_4bit_and_bf16(self) -> None:
+        calls: list[tuple[str, object]] = []
+
+        class Parameter:
+            requires_grad = True
+
+        class FakeModel:
+            config = types.SimpleNamespace(use_cache=True)
+
+            def named_modules(self):
+                return iter([("model.language_model.layers.0.self_attn.q_proj", object())])
+
+            def named_parameters(self):
+                return iter([("lora_A", Parameter())])
+
+            def gradient_checkpointing_disable(self):
+                calls.append(("disable_gc", True))
+
+            def gradient_checkpointing_enable(self, gradient_checkpointing_kwargs=None):
+                calls.append(("enable_gc", gradient_checkpointing_kwargs))
+
+            def enable_input_require_grads(self):
+                calls.append(("input_grads", True))
+
+        def prepare_kbit(model, use_gradient_checkpointing=True):
+            calls.append(("prepare_kbit", use_gradient_checkpointing))
+            return model
+
+        peft = types.ModuleType("peft")
+        peft.PeftModel = object()
+        peft.get_peft_model = lambda model, _cfg: model
+        peft.prepare_model_for_kbit_training = prepare_kbit
+        peft.LoraConfig = lambda **kwargs: kwargs
+
+        with patch.dict(sys.modules, {"peft": peft}):
+            calls.clear()
+            _, att_4bit_off = research_cli.attach_research_adapter(
+                FakeModel(),
+                settings=ResearchTrainerSettings(
+                    model_name=GEMMA4_12B.model_id,
+                    revision=GEMMA4_12B.revision,
+                    architecture=GEMMA4_12B.architecture,
+                    output_dir="output",
+                    load_in_4bit=True,
+                    gradient_checkpointing="auto",
+                ),
+                lora=LoraSettings(),
+                use_gradient_checkpointing=False,
+                gpu_total_mib=183359,
+            )
+            self.assertEqual(calls, [("prepare_kbit", False), ("disable_gc", True)])
+            self.assertFalse(att_4bit_off["gradient_checkpointing"])
+            self.assertEqual(att_4bit_off["gpu_total_mib"], 183359)
+
+            calls.clear()
+            _, att_bf16_on = research_cli.attach_research_adapter(
+                FakeModel(),
+                settings=ResearchTrainerSettings(
+                    model_name=GEMMA4_12B.model_id,
+                    revision=GEMMA4_12B.revision,
+                    architecture=GEMMA4_12B.architecture,
+                    output_dir="output",
+                    load_in_4bit=False,
+                    gradient_checkpointing="auto",
+                ),
+                lora=LoraSettings(),
+                use_gradient_checkpointing=True,
+                gpu_total_mib=81559,
+            )
+            self.assertEqual(
+                calls,
+                [("enable_gc", {"use_reentrant": False}), ("input_grads", True)],
+            )
+            self.assertTrue(att_bf16_on["gradient_checkpointing"])
 
 
 class ResearchModelLoaderTests(unittest.TestCase):
@@ -373,6 +534,31 @@ class ResearchReloadTests(unittest.TestCase):
         self.assertFalse(malformed["canaries"][0]["passed"])
         self.assertIn("no parseable tool call", malformed["canaries"][0]["error"])
 
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            research_cli, "_load_research_base", return_value=object()
+        ), patch.object(
+            research_cli,
+            "generate_single_tool_call",
+            side_effect=[GateError("unquoted enum on 4-step base"), generated],
+        ) as pooled_gen, patch.dict(sys.modules, {"peft": peft}):
+            pooled = _reload_saved_adapter(
+                ResearchTrainerSettings(
+                    model_name="unsloth/gemma-4-E2B-it",
+                    revision=REVISION,
+                    output_dir=directory,
+                ),
+                object(),
+                Path(directory),
+                [example, example, example],
+                canary_count=1,
+                canary_pool=3,
+            )
+        self.assertTrue(pooled["generation_canary_pass"])
+        self.assertEqual(pooled["canary_pool"], 3)
+        self.assertEqual(pooled["canaries_passed"], 1)
+        self.assertEqual(len(pooled["canaries"]), 2)
+        self.assertEqual(pooled_gen.call_count, 2)
+
     def test_complete_saved_adapter_can_finalize_without_retraining(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
@@ -436,6 +622,387 @@ class ResearchReloadTests(unittest.TestCase):
         self.assertIsNone(report["settings"]["resume_from_checkpoint"])
         reload_adapter.assert_called_once()
         load_base.assert_not_called()
+
+    def test_saved_adapter_finalizes_across_gradient_checkpointing_requeue_or_legacy_stage(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            settings = ResearchTrainerSettings(
+                model_name="unsloth/gemma-4-E2B-it",
+                revision=REVISION,
+                output_dir=directory,
+                gradient_checkpointing="auto",
+            )
+            data_report = {"splits": "checked"}
+            legacy_stage_settings = asdict(settings)
+            legacy_stage_settings.pop("gradient_checkpointing", None)
+            adapter = output / "lora"
+            adapter.mkdir()
+            (adapter / "adapter_config.json").write_text(
+                json.dumps({"peft_type": "LORA"}), encoding="utf-8"
+            )
+            (adapter / "adapter_model.safetensors").write_bytes(b"weights")
+            (output / "training_stage.json").write_text(
+                json.dumps(
+                    {
+                        "training_metrics": {"train_loss": 0.25},
+                        "adapter_delta": {"changed_tensors": 2},
+                        "settings": legacy_stage_settings,
+                        "lora": asdict(LoraSettings()),
+                        "inputs": {
+                            "train": str(Path("train.jsonl").resolve()),
+                            "validation": str(Path("validation.jsonl").resolve()),
+                        },
+                        "data": data_report,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.object(
+                research_cli,
+                "prepare_research_examples",
+                return_value=(object(), [], [], data_report),
+            ), patch.object(
+                research_cli,
+                "_reload_saved_adapter",
+                return_value={"adapter_reloaded": True, "generation_canary_pass": True},
+            ):
+                report = run_research_training(
+                    train_file="train.jsonl",
+                    validation_file="validation.jsonl",
+                    settings=settings,
+                    reload_canaries=1,
+                )
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["completion_errors"], [])
+
+    def test_configure_cuda_runtime_rejects_missing_devices_under_ddp(self) -> None:
+        from psse_env.sft.training import configure_cuda_runtime
+
+        fake_cuda_one = types.SimpleNamespace(
+            is_available=lambda: True,
+            device_count=lambda: 1,
+            set_device=lambda _idx: None,
+        )
+        fake_torch_one = types.SimpleNamespace(
+            cuda=fake_cuda_one,
+            backends=types.SimpleNamespace(
+                cuda=types.SimpleNamespace(matmul=types.SimpleNamespace(allow_tf32=False)),
+                cudnn=types.SimpleNamespace(allow_tf32=False),
+            ),
+        )
+        with patch.dict(sys.modules, {"torch": fake_torch_one}), patch.dict(
+            "os.environ", {"LOCAL_WORLD_SIZE": "2"}, clear=False
+        ):
+            with self.assertRaisesRegex(GateError, "at least 2 visible CUDA devices"):
+                configure_cuda_runtime(local_rank=1, world_size=2)
+
+    def test_saved_adapter_finalization_ignores_row_gate_cache_timing_jitter(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            settings = ResearchTrainerSettings(
+                model_name="unsloth/gemma-4-E2B-it",
+                revision=REVISION,
+                output_dir=directory,
+            )
+            initial_data = {
+                "splits": "checked",
+                "row_gate_cache": {"hit": False, "key": "abc123", "seconds": 412.5},
+            }
+            resumed_data = {
+                "splits": "checked",
+                "row_gate_cache": {"hit": True, "key": "abc123", "seconds": 98.2},
+            }
+            changed_key_data = {
+                "splits": "checked",
+                "row_gate_cache": {"hit": True, "key": "different", "seconds": 98.2},
+            }
+            adapter = output / "lora"
+            adapter.mkdir()
+            (adapter / "adapter_config.json").write_text(
+                json.dumps({"peft_type": "LORA"}), encoding="utf-8"
+            )
+            (adapter / "adapter_model.safetensors").write_bytes(b"weights")
+            (output / "training_stage.json").write_text(
+                json.dumps(
+                    {
+                        "training_metrics": {"train_loss": 0.25},
+                        "adapter_delta": {"changed_tensors": 2},
+                        "settings": asdict(settings),
+                        "lora": asdict(LoraSettings()),
+                        "inputs": {
+                            "train": str(Path("train.jsonl").resolve()),
+                            "validation": str(Path("validation.jsonl").resolve()),
+                        },
+                        "data": initial_data,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.object(
+                research_cli,
+                "prepare_research_examples",
+                return_value=(object(), [], [], resumed_data),
+            ), patch.object(
+                research_cli,
+                "_reload_saved_adapter",
+                return_value={"adapter_reloaded": True, "generation_canary_pass": True},
+            ):
+                ok_report = run_research_training(
+                    train_file="train.jsonl",
+                    validation_file="validation.jsonl",
+                    settings=settings,
+                    reload_canaries=1,
+                )
+            self.assertTrue(ok_report["passed"])
+            self.assertEqual(ok_report["completion_errors"], [])
+
+            with patch.object(
+                research_cli,
+                "prepare_research_examples",
+                return_value=(object(), [], [], changed_key_data),
+            ), patch.object(
+                research_cli,
+                "_reload_saved_adapter",
+                return_value={"adapter_reloaded": True, "generation_canary_pass": True},
+            ):
+                bad_report = run_research_training(
+                    train_file="train.jsonl",
+                    validation_file="validation.jsonl",
+                    settings=settings,
+                    reload_canaries=1,
+                )
+            self.assertFalse(bad_report["passed"])
+            self.assertIn("training_stage_data_mismatch", bad_report["completion_errors"])
+
+
+class MultiGpuAdapterAndMemoryTests(unittest.TestCase):
+    def test_safe_adapter_load_device_prevents_bare_cuda_p2p_on_resume_and_warm_start(self) -> None:
+        load_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+        class Parameter:
+            requires_grad = True
+
+        class FakePeftInstance:
+            config = types.SimpleNamespace(use_cache=True)
+
+            def named_modules(self):
+                return iter([("model.language_model.layers.0.self_attn.q_proj", object())])
+
+            def named_parameters(self):
+                return iter([("lora_A", Parameter())])
+
+            def gradient_checkpointing_enable(self, gradient_checkpointing_kwargs=None):
+                return None
+
+            def enable_input_require_grads(self):
+                return None
+
+            def load_adapter(self, model_id, adapter_name, is_trainable=False, torch_device=None, **kwargs):
+                load_calls.append(((model_id, adapter_name, is_trainable, torch_device), dict(kwargs)))
+                return "loaded"
+
+        from_pretrained_calls: list[dict[str, object]] = []
+
+        class FakePeftModelClass:
+            @classmethod
+            def from_pretrained(cls, model, path, **kwargs):
+                from_pretrained_calls.append(dict(kwargs))
+                return FakePeftInstance()
+
+        peft = types.ModuleType("peft")
+        peft.PeftModel = FakePeftModelClass
+        peft.get_peft_model = lambda model, _cfg: model
+        peft.prepare_model_for_kbit_training = lambda model, **_kw: model
+        peft.LoraConfig = lambda **kwargs: kwargs
+
+        with patch.dict(sys.modules, {"peft": peft}):
+            cold_model, _ = research_cli.attach_research_adapter(
+                FakePeftInstance(),
+                settings=ResearchTrainerSettings(
+                    model_name=GEMMA4_12B.model_id,
+                    revision=GEMMA4_12B.revision,
+                    architecture=GEMMA4_12B.architecture,
+                    output_dir="output",
+                    load_in_4bit=False,
+                ),
+                lora=LoraSettings(),
+                use_gradient_checkpointing=True,
+            )
+            cold_model.load_adapter("ckpt-2", "default", is_trainable=True)
+            cold_model.load_adapter("ckpt-2", "default", True)
+            cold_model.load_adapter("ckpt-2", "default", True, None)
+            cold_model.load_adapter("ckpt-2", "default", True, "cuda:1")
+            self.assertEqual(
+                [call[0] for call in load_calls],
+                [
+                    ("ckpt-2", "default", True, "cpu"),
+                    ("ckpt-2", "default", True, "cpu"),
+                    ("ckpt-2", "default", True, "cpu"),
+                    ("ckpt-2", "default", True, "cuda:1"),
+                ],
+            )
+
+            with tempfile.TemporaryDirectory() as directory:
+                adapter = Path(directory) / "warm"
+                adapter.mkdir()
+                (adapter / "adapter_config.json").write_text(
+                    json.dumps({"peft_type": "LORA", "base_model_name_or_path": GEMMA4_12B.model_id}),
+                    encoding="utf-8",
+                )
+                (adapter / "adapter_model.safetensors").write_bytes(b"weights")
+                with patch.dict("os.environ", {"WORLD_SIZE": "2", "RANK": "1", "LOCAL_RANK": "1"}, clear=False):
+                    warm_model, _ = research_cli.attach_research_adapter(
+                        FakePeftInstance(),
+                        settings=ResearchTrainerSettings(
+                            model_name=GEMMA4_12B.model_id,
+                            revision=GEMMA4_12B.revision,
+                            architecture=GEMMA4_12B.architecture,
+                            output_dir=str(Path(directory) / "out"),
+                            load_in_4bit=False,
+                            initial_adapter_path=str(adapter),
+                        ),
+                        lora=LoraSettings(),
+                        use_gradient_checkpointing=True,
+                    )
+                self.assertEqual(from_pretrained_calls[-1].get("torch_device"), "cpu")
+                load_calls.clear()
+                warm_model.load_adapter("ckpt-32", "default", is_trainable=True)
+                self.assertEqual(load_calls[-1][0], ("ckpt-32", "default", True, "cpu"))
+
+    def test_trainable_lora_digest_strips_ddp_module_prefix_and_tracks_lora_b(self) -> None:
+        import torch
+
+        p_a = torch.nn.Parameter(torch.tensor([[1.0, -2.0], [0.5, 3.0]], dtype=torch.bfloat16))
+        p_b = torch.nn.Parameter(torch.tensor([[0.25, -0.5]], dtype=torch.bfloat16))
+        frozen = torch.nn.Parameter(torch.ones((2, 2)), requires_grad=False)
+
+        class PlainModel:
+            def named_parameters(self):
+                return iter([
+                    ("base.layers.0.q_proj.lora_A.default.weight", p_a),
+                    ("base.layers.0.q_proj.lora_B.default.weight", p_b),
+                    ("base.layers.0.q_proj.weight", frozen),
+                ])
+
+        class DdpWrappedModel:
+            def named_parameters(self):
+                return iter([
+                    ("module.base.layers.0.q_proj.lora_B.default.weight", p_b),
+                    ("module.base.layers.0.q_proj.lora_A.default.weight", p_a),
+                    ("module.base.layers.0.q_proj.weight", frozen),
+                ])
+
+        plain_digest = research_cli._trainable_lora_digest(PlainModel())
+        ddp_digest = research_cli._trainable_lora_digest(DdpWrappedModel())
+        self.assertTrue(plain_digest["available"])
+        self.assertEqual(plain_digest["tensor_count"], 2)
+        self.assertEqual(plain_digest["nonzero_lora_b_tensors"], 1)
+        self.assertEqual(plain_digest["nonfinite_tensors"], 0)
+        self.assertEqual(plain_digest["sha256"], ddp_digest["sha256"])
+
+    def test_install_rank_telemetry_records_checkpoint_batches_and_optimizer_state(self) -> None:
+        import torch
+
+        param = torch.nn.Parameter(torch.tensor([[0.5, -0.25]], dtype=torch.float32))
+
+        class FakeModel:
+            def named_parameters(self):
+                return iter([("module.layers.0.lora_B.default.weight", param)])
+
+        class FakeTrainer:
+            def __init__(self) -> None:
+                self.model = FakeModel()
+                self.model_wrapped = self.model
+                self.state = types.SimpleNamespace(global_step=2)
+                self.optimizer = types.SimpleNamespace(state={param: {"step": torch.tensor(2.0)}})
+                self.callbacks = []
+
+            def _load_from_checkpoint(self, resume_path):
+                return resume_path
+
+            def training_step(self, _model, inputs, _num_items=None):
+                return torch.tensor(0.375 * float(inputs["input_ids"].shape[-1]))
+
+            def add_callback(self, cb):
+                self.callbacks.append(cb)
+
+        with tempfile.TemporaryDirectory() as directory:
+            out_dir = Path(directory)
+            trainer = FakeTrainer()
+            model = trainer.model
+            telemetry, path = research_cli._install_rank_telemetry(
+                trainer,
+                model=model,
+                output_dir=out_dir,
+                rank=1,
+                local_rank=1,
+                world_size=2,
+                memory_phases={"startup": {"vm_rss_gib": 1.25}},
+            )
+            self.assertEqual(trainer._load_from_checkpoint("ckpt-2"), "ckpt-2")
+            for cb in trainer.callbacks:
+                cb.on_train_begin(None, trainer.state, None)
+            loss = trainer.training_step(
+                model,
+                {
+                    "input_ids": torch.tensor([[11, 22, 33, 44]], dtype=torch.int64),
+                    "labels": torch.tensor([[-100, -100, 33, 44]], dtype=torch.int64),
+                },
+            )
+            self.assertAlmostEqual(float(loss.item()), 1.5, places=6)
+            trainer.state.global_step = 3
+            for cb in trainer.callbacks:
+                cb.on_train_end(None, trainer.state, None)
+
+            persisted = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(persisted["rank"], 1)
+            self.assertEqual(
+                persisted["after_load_from_checkpoint"]["lora"]["sha256"],
+                persisted["on_train_begin"]["lora"]["sha256"],
+            )
+            self.assertEqual(persisted["on_train_begin"]["optimizer_state_count"], 1)
+            self.assertEqual(persisted["on_train_begin"]["optimizer_steps"], [2.0])
+            self.assertEqual(len(persisted["micro_batches"]), 1)
+            mb0 = persisted["micro_batches"][0]
+            self.assertEqual(mb0["global_step_before"], 2)
+            self.assertEqual(mb0["supervised_tokens"], 2)
+            self.assertAlmostEqual(mb0["local_loss_scaled"], 1.5, places=6)
+            self.assertEqual(len(mb0["input_ids_sha256"]), 64)
+            self.assertEqual(persisted["on_train_end"]["global_step"], 3)
+            self.assertIs(telemetry["rank"], 1)
+
+    def test_canonicalize_module_buffers_sorts_unordered_rope_buffers_for_ddp(self) -> None:
+        import torch
+
+        sliding = torch.linspace(1.0, 1e-4, 128)
+        full = torch.cat([torch.linspace(1.0, 1e-6, 64), torch.zeros(192)])
+
+        def build(order):
+            root = torch.nn.Module()
+            rot = torch.nn.Module()
+            for name in order:
+                buf = full if name == "full_attention" else sliding
+                rot.register_buffer(f"{name}_inv_freq", buf.clone(), persistent=False)
+                rot.register_buffer(f"{name}_original_inv_freq", buf.clone(), persistent=False)
+            root.rotary_emb = rot
+            return root
+
+        rank0_model = build(("full_attention", "sliding_attention"))
+        rank1_model = build(("sliding_attention", "full_attention"))
+        self.assertNotEqual(
+            [name for name, _ in rank0_model.named_buffers()],
+            [name for name, _ in rank1_model.named_buffers()],
+        )
+        self.assertEqual(research_cli._canonicalize_module_buffers(rank0_model), 0)
+        self.assertEqual(research_cli._canonicalize_module_buffers(rank1_model), 1)
+        self.assertEqual(
+            [name for name, _ in rank0_model.named_buffers()],
+            [name for name, _ in rank1_model.named_buffers()],
+        )
+        d0 = research_cli._model_buffers_digest(rank0_model)
+        d1 = research_cli._model_buffers_digest(rank1_model)
+        self.assertEqual(d0["positional_sha256"], d1["positional_sha256"])
+        self.assertEqual(d0["buffer_count"], 4)
 
 
 if __name__ == "__main__":

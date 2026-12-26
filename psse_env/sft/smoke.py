@@ -57,6 +57,7 @@ def run_training_smoke(
     learning_rate: float = 1e-3,
     batch_size: int = 1,
     require_loss_decrease: bool | None = None,
+    padding_side: str = "right",
 ) -> SmokeResult:
     """Run real forward/backward optimizer steps over assistant-only labels.
 
@@ -77,7 +78,7 @@ def run_training_smoke(
         raise GateError("Model has no trainable parameters.")
     optimizer = torch.optim.AdamW(trainable, lr=learning_rate)
     before = [parameter.detach().clone() for parameter in trainable]
-    collator = AssistantOnlyCollator(processor)
+    collator = AssistantOnlyCollator(processor, padding_side=padding_side)
     device = _model_device(model)
     losses: list[float] = []
     gradients_finite = True

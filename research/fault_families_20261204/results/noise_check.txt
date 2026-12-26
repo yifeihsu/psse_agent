@@ -1,0 +1,3 @@
+balanced corpus        n  3500 | Vm 1.001 | Pinj 0.999 | Qinj 1.001 | flows 1.001   (noise std over declared sigma)
+HIF windows, all scans n  1310 | Vm 0.999 | Pinj 0.998 | Qinj 1.004 | flows 1.003   (noise std over declared sigma)
+unbalance snapshots    n   222 | Vm 1.006 | Pinj 0.989 | Qinj 0.999 | flows 1.001   (noise std over declared sigma)

@@ -125,3 +125,79 @@ def test_no_checkpoint_is_a_clean_start(tmp_path: Path) -> None:
         )
         is None
     )
+
+
+def test_distributed_sharded_rng_checkpoints_validate_world_size(tmp_path: Path) -> None:
+    checkpoint = _checkpoint(tmp_path, 32)
+    (checkpoint / "rng_state.pth").unlink()
+    for rank in range(4):
+        (checkpoint / f"rng_state_{rank}.pth").write_bytes(b"complete-marker")
+    with patch.object(research_checkpoint, "_validate_adapter_weights"), patch.object(
+        research_checkpoint, "_load_torch_mapping", return_value={"state": 1}
+    ):
+        selected = research_checkpoint.select_newest_complete_checkpoint(
+            tmp_path, expected_base_model=BASE_MODEL, expected_world_size=4
+        )
+        assert selected == checkpoint.resolve()
+        with pytest.raises(
+            research_checkpoint.IncompleteCheckpointError,
+            match="mismatched distributed rng_state world_size",
+        ):
+            research_checkpoint.select_newest_complete_checkpoint(
+                tmp_path, expected_base_model=BASE_MODEL, expected_world_size=2
+            )
+        # Deliberate world-size change succeeds when the checkpoint itself is complete.
+        deliberate = research_checkpoint.select_newest_complete_checkpoint(
+            tmp_path,
+            expected_base_model=BASE_MODEL,
+            expected_world_size=2,
+            allow_world_size_change=True,
+        )
+        assert deliberate == checkpoint.resolve()
+        # A torn mid-save distributed checkpoint (missing rank 1) is still rejected even with allow_world_size_change.
+        (checkpoint / "rng_state_1.pth").unlink()
+        with pytest.raises(
+            research_checkpoint.IncompleteCheckpointError,
+            match="incomplete or non-contiguous distributed rng_state shards",
+        ):
+            research_checkpoint.select_newest_complete_checkpoint(
+                tmp_path,
+                expected_base_model=BASE_MODEL,
+                expected_world_size=2,
+                allow_world_size_change=True,
+            )
+
+
+def test_single_process_checkpoint_requires_deliberate_flag_to_change_world_size(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    checkpoint = _checkpoint(tmp_path, 16)
+    with patch.object(research_checkpoint, "_validate_adapter_weights"), patch.object(
+        research_checkpoint, "_load_torch_mapping", return_value={"state": 1}
+    ):
+        rc_blocked = research_checkpoint.main(
+            [
+                "--output-dir",
+                str(tmp_path),
+                "--expected-base-model",
+                BASE_MODEL,
+                "--expected-world-size",
+                "2",
+            ]
+        )
+        assert rc_blocked == 2
+        assert "without --allow-world-size-change" in capsys.readouterr().err
+
+        rc_allowed = research_checkpoint.main(
+            [
+                "--output-dir",
+                str(tmp_path),
+                "--expected-base-model",
+                BASE_MODEL,
+                "--expected-world-size",
+                "2",
+                "--allow-world-size-change",
+            ]
+        )
+        assert rc_allowed == 0
+        assert capsys.readouterr().out.strip() == str(checkpoint.resolve())

@@ -9,7 +9,8 @@ row's tool list with the old registry before its row gate.  A row of the minimal
 interface carries its own six tools and its own protocol name, so this entry point calls
 the same trainer with those two steps replaced:
 
-* a row must declare ``metadata.protocol == "minimal_env_v1"``;
+* a row must declare a contract of the minimal environment as its ``metadata.protocol``
+  (``minimal_env_v1``, or ``minimal_env_v2`` for the rows with physical disturbances);
 * a row keeps its own tool list, checked as the schema it is, in the form the run-time
   policy renders (``psse_env.minimal.observation.tools``).
 
@@ -41,12 +42,15 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from psse_env.minimal.env import CONTRACTS  # noqa: E402
 from psse_env.minimal.rows import MINIMAL_PROTOCOL  # noqa: E402
 from psse_env.sft import research_cli  # noqa: E402
 from psse_env.sft.gates import GateError, validate_tool_schemas  # noqa: E402
 from psse_env.sft.gemma_text import sanitize_tool_schemas  # noqa: E402
 
 NORMALIZATION_CONTRACT = "minimal_row_tools_kept_v1"
+#: The protocols a row of the minimal interface may declare: the environment's contracts.
+MINIMAL_PROTOCOLS = tuple(CONTRACTS)
 GATE_CACHE_ENV = "MINIMAL_GATE_CACHE"
 GATE_CACHE_CONTRACT = "minimal_row_gate_cache_v1"
 _STOCK_PREPARE = research_cli.prepare_research_examples
@@ -62,19 +66,25 @@ def validate_minimal_splits(train_rows: Sequence[Mapping[str, Any]], validation_
     if not train_rows or not validation_rows:
         raise GateError("training and validation splits must both be non-empty")
     roots: dict[str, set[str]] = {"train": set(), "validation": set()}
+    protocols: Counter = Counter()
     for split, rows in (("train", train_rows), ("validation", validation_rows)):
         for index, row in enumerate(rows):
             root = str(row.get("physical_root_fingerprint") or "").strip()
             if not root:
                 raise GateError(f"{split}[{index}] lacks physical_root_fingerprint")
             roots[split].add(root)
-            if _protocol(row) != MINIMAL_PROTOCOL:
-                raise GateError(f"{split}[{index}] is not a row of {MINIMAL_PROTOCOL}")
+            if _protocol(row) not in MINIMAL_PROTOCOLS:
+                raise GateError(f"{split}[{index}] is not a row of {' or '.join(MINIMAL_PROTOCOLS)}")
+            protocols[str(_protocol(row))] += 1
     overlap = roots["train"] & roots["validation"]
     if overlap:
         raise GateError("train/validation physical roots overlap: " + ", ".join(sorted(overlap)[:8]))
-    return {"train_rows": len(train_rows), "validation_rows": len(validation_rows), "train_roots": len(roots["train"]),
-            "validation_roots": len(roots["validation"]), "overlap": []}
+    report = {"train_rows": len(train_rows), "validation_rows": len(validation_rows), "train_roots": len(roots["train"]),
+              "validation_roots": len(roots["validation"]), "overlap": []}
+    if set(protocols) != {MINIMAL_PROTOCOL}:
+        # Named only when a row is not of the first contract, so a pass on the first build's rows reports as it did.
+        report["rows_by_protocol"] = dict(sorted(protocols.items()))
+    return report
 
 
 def keep_row_tools(rows: Sequence[Mapping[str, Any]], *, source_label: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:

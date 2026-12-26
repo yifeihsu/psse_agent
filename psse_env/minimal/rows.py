@@ -35,7 +35,8 @@ def step_row(root: Mapping[str, Any], step: Mapping[str, Any], *, example_id: st
         "network_case": str(grouping.get("case_id") or ""),
         "messages": view.messages(observation) + [view.target_call(step["action"])],
         "tools": view.tools(observation),
-        "metadata": {"protocol": MINIMAL_PROTOCOL, "row_contract": ROW_CONTRACT},
+        # The interface the row's prompt and tool call belong to: ``v1``'s name unless the observation is ``v2``'s.
+        "metadata": {"protocol": str(observation.get("contract") or MINIMAL_PROTOCOL), "row_contract": ROW_CONTRACT},
         "minimal": dict(labels),
     }
 
@@ -64,9 +65,19 @@ def demonstration_rows(root: Mapping[str, Any], built: Mapping[str, Any], *, tag
         if built["demonstration"] == "recovery":
             labels["after"] = built.get("after")
             labels["injected_error"] = built.get("injected_error")
+            if built.get("recovery_mode") is not None:
+                labels["recovery_mode"] = built.get("recovery_mode")
+            if built.get("undo_target_version") is not None:
+                labels["undo_target_version"] = built.get("undo_target_version")
         if built["demonstration"] == "refusal":
             labels["after"] = built.get("after")
             labels["refused_call"] = built.get("refused_call")
+            category = (built.get("refusal") or {}).get("category")
+            if category is not None:
+                labels["refusal_category"] = category
+        if built["demonstration"] == "negative_view":
+            labels["after"] = built.get("after")
+            labels["negative_view"] = built.get("negative_view")
         rows.append(step_row(root, step, example_id=f"{scenario_id}:{tag}:{int(step['step']):02d}", labels=labels))
     return rows
 

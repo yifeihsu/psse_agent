@@ -874,14 +874,17 @@ def _run_hse_logic(
         # hse_utils expects: Vh_meas_by_h[h] = (buses0, Vmeas, sigma)
         Vh_meas_by_h = {}
         
-        # Group by harmonic
+        # Group by harmonic.  A measurement names its bus by number; the row is looked up in the bus table.
+        row_of_bus = hse.bus_index_map(bus_mat)
         grouped = {}
         for m in harmonic_measurements:
             h = int(m["h"])
             if h not in grouped:
                 grouped[h] = {"buses": [], "V": [], "sigma": []}
             
-            b_idx = int(m["bus"]) - 1 # to 0-based
+            if int(m["bus"]) not in row_of_bus:
+                raise ValueError(f"harmonic measurement at bus {m['bus']}, which the case does not hold")
+            b_idx = row_of_bus[int(m["bus"])]
             
             if "V_real" in m and "V_imag" in m:
                 v_complex = complex(m["V_real"], m["V_imag"])
@@ -961,7 +964,8 @@ def _run_hse_logic(
             "best_candidate_bus_1based": int(best_bus) if best_bus else None,
             "ranking_top10": ranking[:10] if ranking else [],
             "estimated_injections": {str(h): c2l(val) for h, val in I_source_hat.items()},
-            "estimated_thd_percent": {str(i+1): float(t*100) for i, t in enumerate(thd_est)},
+            "estimated_thd_percent": {str(int(round(float(bus_mat[i, 0])))): float(t*100)
+                                      for i, t in enumerate(thd_est)},
             "fundamental_voltage_source": fundamental_source,
             "null_model_sse": float(null_sse),
             "best_model_sse": best_sse,

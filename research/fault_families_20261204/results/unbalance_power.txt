@@ -1,0 +1,11 @@
+unbalance cases: rank of the true bus by sequence power sent into the network (all 14 buses kept)
+   negative-sequence  {1: 162}
+   zero-sequence      {1: 162}
+   both               {1: 162}
+   unsigned columns, every bus kept: negative-sequence current leaving the bus {2: 162} | negative-sequence voltage {1: 137, 2: 2, 3: 3, 4: 3, 5: 10, 6: 7}
+   negative-sequence current leaving the bus, reference bus left out: {1: 162}
+   negative-sequence power of the true bus, pu: median 5.66e-04 min 4.46e-05 | ratio to the next bus's magnitude: median 36.7 min 12.3
+   (true bus sends, number of other buses that send more than 3e-7): {(True, 7): 20, (True, 6): 27, (True, 5): 31, (True, 2): 6, (True, 3): 29, (True, 4): 44, (True, 8): 5}
+   largest negative-sequence power sent, hif: median 8.99e-06 max 2.83e-05
+   largest negative-sequence power sent, harmonic: median 1.23e-08 max 3.75e-08
+   largest negative-sequence power sent, no_error: median 1.19e-08 max 3.12e-08

@@ -6,6 +6,7 @@ import inspect
 import random
 import re
 from dataclasses import asdict, dataclass, replace
+import os
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -19,6 +20,106 @@ from .gates import (
 
 LORA_TARGET_MODULES = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
 MAX_TRAINING_SEED = (2**32) - 1
+GRADIENT_CHECKPOINTING_MODES = ("on", "off", "auto")
+RESEARCH_OPTIMIZERS = ("adamw_torch", "adamw_torch_fused")
+ATTENTION_IMPLEMENTATIONS = ("sdpa", "flash_attention_2", "flex_attention", "eager")
+#: Measured on Gemma-4 12B at 19k tokens in bf16: full uncheckpointed activations peak at ~140.2 GiB
+#: (434 MiB over an H200's 139.8 GiB), so only >=170,000 MiB cards (B200 180+ GB) disable checkpointing.
+AUTO_NO_CHECKPOINTING_MIN_MIB = 170_000
+
+
+def distributed_context() -> tuple[int, int, int]:
+    """Return ``(rank, local_rank, world_size)`` from ``torchrun`` environment variables."""
+    world_size = int(os.environ.get("WORLD_SIZE") or "1")
+    rank = int(os.environ.get("RANK") or "0")
+    local_rank = int(os.environ.get("LOCAL_RANK") or "0")
+    return rank, local_rank, max(1, world_size)
+
+
+def configure_cuda_runtime(
+    *,
+    local_rank: int = 0,
+    world_size: int = 1,
+    tf32: bool = False,
+    require_visible_devices: bool = True,
+) -> dict[str, Any]:
+    """Bind the local CUDA device under DDP and optionally enable TensorFloat-32 matmuls."""
+    world = int(world_size)
+    local = int(local_rank)
+    local_world = max(1, int(os.environ.get("LOCAL_WORLD_SIZE") or world)) if world > 1 else 1
+    state: dict[str, Any] = {
+        "world_size": world,
+        "local_world_size": local_world,
+        "local_rank": local,
+        "tf32": bool(tf32),
+        "cuda_available": False,
+        "device_count": 0,
+    }
+    try:
+        import torch
+    except Exception as exc:
+        if world > 1 and require_visible_devices:
+            raise GateError(
+                f"Distributed training (world_size={world}) requires PyTorch CUDA support: {exc}"
+            ) from exc
+        return state
+
+    cuda_ok = bool(torch.cuda.is_available())
+    device_count = int(torch.cuda.device_count()) if cuda_ok else 0
+    state["cuda_available"] = cuda_ok
+    state["device_count"] = device_count
+    if world > 1 and require_visible_devices:
+        if not cuda_ok:
+            raise GateError(
+                f"Distributed training (world_size={world}) requires CUDA, but no CUDA device is available."
+            )
+        needed = max(local + 1, local_world)
+        if local < 0 or device_count < needed:
+            raise GateError(
+                f"Distributed training requires at least {needed} visible CUDA devices "
+                f"(world_size={world}, local_world_size={local_world}, local_rank={local}), "
+                f"but torch.cuda.device_count()={device_count}."
+            )
+    if cuda_ok:
+        if world > 1:
+            torch.cuda.set_device(local)
+        if tf32:
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
+    return state
+
+
+def detected_cuda_total_mib(device_index: int | None = None) -> int:
+    """Total MiB of the active CUDA device, or 0 when CUDA is unavailable."""
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            idx = 0 if device_index is None else int(device_index)
+            return int(torch.cuda.get_device_properties(idx).total_memory // (1024 * 1024))
+    except Exception:
+        pass
+    return 0
+
+
+def resolve_gradient_checkpointing(
+    mode: str,
+    *,
+    gpu_total_mib: int | None = None,
+) -> tuple[bool, int | None]:
+    """Resolve ``'on' | 'off' | 'auto'`` into ``(use_gradient_checkpointing, detected_mib)``."""
+    if mode not in GRADIENT_CHECKPOINTING_MODES:
+        raise GateError(
+            f"gradient_checkpointing must be one of {GRADIENT_CHECKPOINTING_MODES}, got {mode!r}."
+        )
+    if mode == "on":
+        return True, gpu_total_mib
+    if mode == "off":
+        return False, gpu_total_mib
+    mib = detected_cuda_total_mib() if gpu_total_mib is None else int(gpu_total_mib)
+    if mib <= 0:
+        return True, mib
+    return mib < AUTO_NO_CHECKPOINTING_MIN_MIB, mib
 TRAINING_RNG_ENGINES = (
     "python_random",
     "numpy_random",
@@ -316,8 +417,14 @@ def ensure_required_side_inputs(
     return enriched
 
 
-def trl_config_kwargs(settings: TrainerSettings, *, has_validation: bool) -> dict[str, Any]:
-    return {
+def trl_config_kwargs(
+    settings: Any,
+    *,
+    has_validation: bool,
+    gradient_checkpointing: bool | None = None,
+    world_size: int = 1,
+) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {
         "output_dir": settings.output_dir,
         "per_device_train_batch_size": settings.batch_size,
         "per_device_eval_batch_size": settings.batch_size,
@@ -337,6 +444,7 @@ def trl_config_kwargs(settings: TrainerSettings, *, has_validation: bool) -> dic
         "eval_strategy": settings.eval_strategy if has_validation else "no",
         "save_strategy": settings.save_strategy,
         "seed": settings.seed,
+        "data_seed": settings.seed,
         "bf16": settings.bf16,
         "fp16": settings.fp16,
         "packing": False,
@@ -354,14 +462,46 @@ def trl_config_kwargs(settings: TrainerSettings, *, has_validation: bool) -> dic
         ),
         "greater_is_better": getattr(settings, "greater_is_better", None),
     }
+    if gradient_checkpointing is not None:
+        kwargs["gradient_checkpointing"] = bool(gradient_checkpointing)
+        if gradient_checkpointing:
+            kwargs["gradient_checkpointing_kwargs"] = {"use_reentrant": False}
+    if getattr(settings, "tf32", False):
+        kwargs["tf32"] = True
+    if getattr(settings, "bf16_full_eval", False):
+        kwargs["bf16_full_eval"] = True
+    workers = int(getattr(settings, "dataloader_num_workers", 0) or 0)
+    if workers > 0:
+        kwargs["dataloader_num_workers"] = workers
+        kwargs["dataloader_pin_memory"] = True
+    if world_size > 1:
+        kwargs["ddp_find_unused_parameters"] = False
+        kwargs["average_tokens_across_devices"] = False
+    return kwargs
 
 
-def build_trl_config(settings: TrainerSettings, *, has_validation: bool) -> Any:
+def build_trl_config(
+    settings: Any,
+    *,
+    has_validation: bool,
+    gradient_checkpointing: bool | None = None,
+    world_size: int = 1,
+) -> Any:
     try:
         from trl import SFTConfig
     except Exception as exc:  # pragma: no cover - depends on training environment.
         raise GateError(f"TRL is required for SFT training: {exc}") from exc
-    return SFTConfig(**_supported_kwargs(SFTConfig.__init__, trl_config_kwargs(settings, has_validation=has_validation)))
+    return SFTConfig(
+        **_supported_kwargs(
+            SFTConfig.__init__,
+            trl_config_kwargs(
+                settings,
+                has_validation=has_validation,
+                gradient_checkpointing=gradient_checkpointing,
+                world_size=world_size,
+            ),
+        )
+    )
 
 
 def _snapshot_trainable_parameters(model: Any) -> dict[str, Any]:
@@ -424,9 +564,77 @@ def _seed_training_rngs(seed: int) -> dict[str, Any]:
     }
 
 
-def _records_dataset(examples: Sequence[PreparedExample]) -> Any:
+def _records_dataset(
+    examples: Sequence[PreparedExample],
+    *,
+    compact: bool = False,
+    consume: bool = False,
+    chunk_size: int = 2048,
+) -> Any:
     try:
         from datasets import Dataset
     except Exception as exc:  # pragma: no cover
         raise GateError(f"datasets is required for TRL training: {exc}") from exc
-    return Dataset.from_list([example.model_record() for example in examples])
+    if not compact:
+        return Dataset.from_list([example.model_record() for example in examples])
+    try:
+        import gc
+        import pyarrow as pa
+    except Exception as exc:  # pragma: no cover
+        raise GateError(f"pyarrow is required for compact TRL dataset construction: {exc}") from exc
+
+    keep_attention = any(
+        len(ex.attention_mask) != len(ex.input_ids) or ex.attention_mask.count(1) != len(ex.input_ids)
+        for ex in examples
+    )
+    nonzero_side_keys = sorted(
+        {
+            key
+            for ex in examples
+            for key, vals in ex.side_inputs.items()
+            if len(vals) != len(ex.input_ids) or vals.count(0) != len(ex.input_ids)
+        }
+    )
+    column_names = ["input_ids", "labels"]
+    if keep_attention:
+        column_names.append("attention_mask")
+    column_names.extend(nonzero_side_keys)
+
+    def _int_list_array(values: list[list[int]]) -> Any:
+        try:
+            return pa.array(values, type=pa.list_(pa.int32()))
+        except OverflowError:
+            return pa.array(values, type=pa.list_(pa.int64()))
+
+    total = len(examples)
+    if total == 0:
+        empty = pa.Table.from_pydict(
+            {name: pa.array([], type=pa.list_(pa.int32())) for name in column_names}
+        )
+        return Dataset(empty)
+
+    step = max(1, int(chunk_size))
+    mutable = examples if (consume and isinstance(examples, list)) else None
+    batches = []
+    for start in range(0, total, step):
+        end = min(total, start + step)
+        chunk = examples[start:end]
+        arrays = [
+            _int_list_array([ex.input_ids for ex in chunk]),
+            _int_list_array([ex.labels for ex in chunk]),
+        ]
+        if keep_attention:
+            arrays.append(_int_list_array([ex.attention_mask for ex in chunk]))
+        for key in nonzero_side_keys:
+            arrays.append(
+                _int_list_array([ex.side_inputs.get(key, [0] * len(ex.input_ids)) for ex in chunk])
+            )
+        batches.append(pa.record_batch(arrays, names=column_names))
+        del chunk, arrays
+        if mutable is not None:
+            for idx in range(start, end):
+                mutable[idx] = None  # type: ignore[call-overload]
+    if mutable is not None:
+        mutable.clear()
+        gc.collect()
+    return Dataset(pa.Table.from_batches(batches))
