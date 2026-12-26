@@ -47,6 +47,7 @@ from .compact_rows import (
 from .gates import GateError, PreparedExample, audit_dataset, load_exact_processor, load_jsonl
 from .research_rows import normalize_research_rows
 from .smoke import generate_single_tool_call, run_training_smoke
+from .windowed_attention import WINDOWED_ATTENTION, register_windowed_attention
 from .training import (
     ATTENTION_IMPLEMENTATIONS,
     GRADIENT_CHECKPOINTING_MODES,
@@ -368,6 +369,8 @@ def _load_research_base(
         "device_map": device_map,
     }
     if settings.attn_implementation is not None:
+        if settings.attn_implementation == WINDOWED_ATTENTION:
+            register_windowed_attention()  # a name Transformers does not know until it is registered
         kwargs["attn_implementation"] = settings.attn_implementation
     if settings.load_in_4bit:
         try:

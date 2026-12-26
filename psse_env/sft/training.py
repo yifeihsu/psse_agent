@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from .windowed_attention import WINDOWED_ATTENTION
 from .gates import (
     TOKEN_TYPE_INPUT_NAMES,
     GateError,
@@ -22,7 +23,9 @@ LORA_TARGET_MODULES = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_
 MAX_TRAINING_SEED = (2**32) - 1
 GRADIENT_CHECKPOINTING_MODES = ("on", "off", "auto")
 RESEARCH_OPTIMIZERS = ("adamw_torch", "adamw_torch_fused")
-ATTENTION_IMPLEMENTATIONS = ("sdpa", "flash_attention_2", "flex_attention", "eager")
+#: "sdpa_windowed" is this package's own (windowed_attention.py): "sdpa" with the sliding-window layers computed
+#: over their window only.  The trainer registers it with Transformers before it loads the model.
+ATTENTION_IMPLEMENTATIONS = ("sdpa", "flash_attention_2", "flex_attention", "eager", WINDOWED_ATTENTION)
 #: Measured on Gemma-4 12B at 19k tokens in bf16: full uncheckpointed activations peak at ~140.2 GiB
 #: (434 MiB over an H200's 139.8 GiB), so only >=170,000 MiB cards (B200 180+ GB) disable checkpointing.
 AUTO_NO_CHECKPOINTING_MIN_MIB = 170_000
