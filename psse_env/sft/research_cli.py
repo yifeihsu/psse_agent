@@ -1182,9 +1182,16 @@ class _CompactRowsPlan:
     gate_file: Path
     material: Mapping[str, Any]
 
-    def key(self) -> str | None:
-        """The key for the gate's cache file as it is now; None while there is no such file (never an error)."""
-        identity = file_identity(self.gate_file)
+    def gate_state(self) -> list[int] | None:
+        """Size and modification time of the gate's cache file as it is now; None while there is none."""
+        return file_identity(self.gate_file)
+
+    def key(self, state: list[int] | None = None) -> str | None:
+        """The key for a state of the gate's cache file, the one it is in now unless one is given.
+
+        None while there is no such file; never an error.
+        """
+        identity = self.gate_state() if state is None else state
         if identity is None:
             return None
         try:
@@ -1247,6 +1254,31 @@ def _compact_rows_plan(
     return plan
 
 
+def _keep_built_rows(
+    plan: _CompactRowsPlan, rows: CompactRows, *, gate_before: list[int] | None, gate_after: list[int] | None
+) -> None:
+    """Keep the rows this start built, if the gate's cache file they came from is known for certain.
+
+    A preparation that took the rows from its cache read the file as it was before; one that gated the
+    rows itself wrote the file.  In both cases the file must not have been written again since (by
+    another process that gated the rows anew), or these rows would be kept under the newer file's key
+    and outlive it.  `gate_before` and `gate_after` are the file's state around the preparation.
+    """
+    gate_cache = rows.data_report.get("row_gate_cache")
+    gated_here = isinstance(gate_cache, Mapping) and gate_cache.get("hit") is False
+    unchanged = gate_after is not None and plan.gate_state() == gate_after
+    if not unchanged or (not gated_here and gate_before != gate_after):
+        print(
+            "[compact rows] not kept: the row gate's cache file was written again while this start prepared its rows",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+    key = plan.key(gate_after)
+    if key is not None:
+        store_compact_rows(plan.root, key, rows)
+
+
 def _prepare_training_rows(
     *,
     train_file: str | Path,
@@ -1288,11 +1320,13 @@ def _prepare_training_rows(
             # Another rank may have kept them while this one waited for its turn.
             rows = kept_rows()
             if rows is None:
+                gate_before = plan.gate_state() if plan is not None else None
                 processor, train_examples, validation_examples, data_report = prepare_research_examples(
                     train_file=train_file,
                     validation_file=validation_file,
                     settings=settings,
                 )
+                gate_after = plan.gate_state() if plan is not None else None
                 memory_phases["after_row_cache_load"] = _process_memory_snapshot()
                 smoke_train_examples, canary_train_examples = _select_retained_train_examples(
                     train_examples,
@@ -1317,11 +1351,7 @@ def _prepare_training_rows(
                     data_report=data_report,
                 )
                 if plan is not None and build_datasets:
-                    # Under the key of the gate's cache file as the preparation left it (it writes that
-                    # file when it has to gate the rows again).
-                    key = plan.key()
-                    if key is not None:
-                        store_compact_rows(plan.root, key, rows)
+                    _keep_built_rows(plan, rows, gate_before=gate_before, gate_after=gate_after)
                 return processor, rows
     processor = _load_research_processor(settings)
     gate_cache = rows.data_report.get("row_gate_cache")

@@ -236,6 +236,20 @@ class CompactRowsTests(unittest.TestCase):
             self.assertTrue(_table(kept.train_dataset).equals(_table(built.train_dataset)))
             del kept
 
+    def test_good_rows_moved_aside_by_mistake_are_put_back(self) -> None:
+        with _Folder() as folder:
+            root = folder / "rows.compact"
+            built = _built_rows(_examples(20), _examples(3, start=500))
+            self.assertTrue(store_compact_rows(root, "key-a", built))
+            # Two starts publish at once and this one judged the place before the other filled it: it finds
+            # good rows in the directory it moved aside, puts them back and throws its own away.
+            with patch.object(compact_rows, "_holds", side_effect=[False, False, True, True]):
+                self.assertTrue(store_compact_rows(root, "key-a", built))
+            self.assertEqual([path.name for path in root.iterdir()], ["key-a"])
+            kept = load_compact_rows(root, "key-a")
+            self.assertTrue(_table(kept.train_dataset).equals(_table(built.train_dataset)))
+            del kept
+
     def test_what_a_killed_start_left_half_written_is_cleared_a_day_later(self) -> None:
         with _Folder() as folder:
             root = folder / "rows.compact"
@@ -291,12 +305,16 @@ class CompactRowsTests(unittest.TestCase):
 
 
 def _fake_prepare(calls: list[str], train: list[PreparedExample], validation: list[PreparedExample],
-                  *, writes: Path | None = None):
+                  *, writes: Path | None = None, replaced: Path | None = None):
     def prepare(*, train_file, validation_file, settings):
         calls.append("gate")
-        if writes is not None and not writes.exists():
+        gated_here = writes is not None and not writes.exists()
+        if gated_here:
             writes.write_bytes(b"the gated rows")  # as the gate does when it had to run
-        report = {"splits": "checked", "row_gate_cache": {"hit": True, "key": "gate", "seconds": 235.6}}
+        if replaced is not None:
+            replaced.write_bytes(b"gated anew by another process, call %d" % len(calls))
+        report = {"splits": "checked",
+                  "row_gate_cache": {"hit": not gated_here, "key": "gate", "seconds": 235.6}}
         return "processor-from-gate", list(train), list(validation), report
 
     return prepare
@@ -403,6 +421,42 @@ class TrainerRowsTests(unittest.TestCase):
                 self.assertTrue(second.train_dataset.cache_files)
                 self.assertTrue(_table(second.train_dataset).equals(_table(first.train_dataset)))
                 del second
+
+    def test_rows_are_not_kept_when_the_gates_cache_was_written_again_while_they_were_prepared(self) -> None:
+        with _Folder() as folder:
+            root, gate = self._folder(folder)
+            gate.write_bytes(b"the gated rows")
+            train, validation = _examples(24), _examples(3, start=700)
+            calls: list[str] = []
+            processor = (types.SimpleNamespace(apply_chat_template=lambda *a, **k: ""), "AutoProcessor")
+            with patch.dict(os.environ, {COMPACT_ROWS_ENV: str(root), GATE_CACHE_ENV: str(gate)}), \
+                    patch.object(research_cli, "load_exact_processor", return_value=processor):
+                # Another process gates the rows anew while this start reads the old cache: which file these
+                # rows came from is no longer certain, so they are not kept under the new one.
+                with patch.object(research_cli, "prepare_research_examples",
+                                  _fake_prepare(calls, train, validation, replaced=gate)):
+                    _, first = self._rows(folder, calls=calls)
+                self.assertEqual(len(first.train_dataset), 24)
+                self.assertEqual(_stores(root), [])
+                # The same while this start converts its rows, after the preparation has returned.
+                real_convert = research_cli._records_dataset
+
+                def convert(*args, **kwargs):
+                    gate.write_bytes(b"gated anew during the conversion")
+                    return real_convert(*args, **kwargs)
+
+                with patch.object(research_cli, "prepare_research_examples", _fake_prepare(calls, train, validation)), \
+                        patch.object(research_cli, "_records_dataset", convert):
+                    self._rows(folder, calls=calls)
+                self.assertEqual(_stores(root), [])
+                # With the file left alone the next start keeps its rows, and the one after maps them.
+                with patch.object(research_cli, "prepare_research_examples", _fake_prepare(calls, train, validation)):
+                    self._rows(folder, calls=calls)
+                    self.assertEqual(len(_stores(root)), 1)
+                    _, mapped = self._rows(folder, calls=calls)
+                self.assertEqual(calls, ["gate"] * 3)
+                self.assertTrue(mapped.train_dataset.cache_files)
+                del mapped
 
     def test_without_a_named_directory_a_gate_cache_or_readable_code_the_rows_are_built_as_before(self) -> None:
         with _Folder() as folder:

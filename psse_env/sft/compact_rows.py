@@ -99,9 +99,14 @@ def file_crc32(path: str | Path) -> int:
 
 
 def file_identity(path: str | Path) -> list[int] | None:
-    """Size and modification time of a file, which change when it is written again; None when there is none."""
+    """Size and modification time of a file, which change when it is written again; None when there is none.
+
+    The file is opened first: over NFS a bare ``stat`` may answer from attributes cached before another
+    node replaced the file, an open asks the server.
+    """
     try:
-        status = Path(path).stat()
+        with Path(path).open("rb") as stream:
+            status = os.fstat(stream.fileno())
     except OSError:
         return None
     return [int(status.st_size), int(status.st_mtime_ns)]
@@ -329,7 +334,7 @@ def _publish(temporary: Path, directory: Path, key: str) -> bool:
     is moved aside under a name of its own and left: a rename takes no file from a start that has it
     open, a removal would.
     """
-    for _ in range(2):
+    for _ in range(3):
         try:
             os.rename(temporary, directory)
             return True
@@ -343,6 +348,13 @@ def _publish(temporary: Path, directory: Path, key: str) -> bool:
             f".unusable-{directory.name}-{socket.gethostname()}-{os.getpid()}-{time.time_ns()}"
         )
         os.rename(directory, aside)
+        if _holds(aside, key):
+            # Another start filled the place between the check and the rename: its rows go back.
+            try:
+                os.rename(aside, directory)
+            except OSError:
+                pass  # taken again meanwhile; a start that has these mapped keeps them where they are
+            continue
         _say(f"{directory} held rows that cannot be used; they are left in {aside}")
     raise _Miss("its place stays taken")
 
