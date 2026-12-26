@@ -59,7 +59,8 @@ ANCHOR_CONTRACT = "v2_alloc_anchor_v1"
 ADAPTER_REQUIRED = ("adapter_config.json", "adapter_model.safetensors")
 ADAPTER_OPTIONAL = ("chat_template.jinja", "processor_config.json", "tokenizer.json", "tokenizer_config.json")
 #: Where the cluster already holds what the run reads in place (the 767 development cases and their reference).
-DEV_SUITE = "/scratch/yx3882/minimal_v2_sft_20261207/data/suites/dev"
+#: ``V2AL_DEV_SUITE`` names another copy of the suite (a dry run of the check stage on another machine).
+DEV_SUITE = os.environ.get("V2AL_DEV_SUITE") or "/scratch/yx3882/minimal_v2_sft_20261207/data/suites/dev"
 DEV_REFERENCE = "research/hpc/minimal_v2_sft_20261207/dev_reference.json"
 
 #: The rule: one case of every error class a round; a screen of four; a case the screen does not solve every time
