@@ -111,6 +111,11 @@ class AllocationSettings:
     #: Fork only the cases whose sampled group holds no solved sample (needs ``forks.enabled``): the cases
     #: sampling gave no contrast for.
     fork_unsolved: bool = False
+    #: Of the calls the fork code plans at a state, force only the looks (``inspect``): the look the policy
+    #: writes itself and, under ``minimal_env_v2``, the looks at the two auxiliary views (needs ``forks.enabled``).
+    #: A look changes nothing in the operator's model, so such a fork tests what the policy does with evidence
+    #: it did not ask for, at a fraction of the branches.
+    fork_looks_only: bool = False
 
     @classmethod
     def from_mapping(cls, payload: Mapping[str, Any] | None) -> "AllocationSettings":
@@ -148,8 +153,9 @@ class AllocationSettings:
             raise ValueError("allocation.update_min_spread must be nonnegative")
         if self.baseline not in BASELINES:
             raise ValueError(f"allocation.baseline must be one of {BASELINES}, got {self.baseline!r}")
-        if not isinstance(self.fork_unsolved, bool):
-            raise ValueError("allocation.fork_unsolved must be true or false")
+        for name in ("fork_unsolved", "fork_looks_only"):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"allocation.{name} must be true or false")
         strata = dict(self.strata)
         unknown = sorted(set(strata) - {"key", "per_stratum", "counts"})
         if unknown:

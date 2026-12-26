@@ -56,6 +56,17 @@ name an object are forced in the policy's own decoding, as before.  With ``ignor
 that can change nothing at the state is left out of the plan: a look at a view the prompt already shows (the
 phasors; the spectra on the same network model), and a reduction the current version already records.  Both
 are read from the observation, as the look at shown tables is; nothing of the estimate or of the truth enters.
+
+Branches that are kept (``branch_dir``, 2026-12-26).  A case is stored when all its branches are done, and under
+``minimal_env_v2`` that is hours of one process: a job that is preempted every half hour would never finish one.
+With ``branch_dir`` every finished branch is written to a file of its own, named by all that decides it (the
+case, the calls before its state and the digests of the states up to it, the forced tool or the whole call
+given, the calls already tried at the state, and the settings ``run_branch`` reads), and a case that was cut off
+goes on at the branch it was in.  A branch is handed back as it reads from its file, kept or new, so a run that
+was cut off and one that was not hold the same values.  The own episode is run again at a restart; where it
+comes out differently (another card type can decode another call) the branches after the first differing state
+are new ones.  A branch as written here holds the repaired flags, so the folder belongs with the audit files,
+not with the records an update reads.
 """
 from __future__ import annotations
 
@@ -681,10 +692,37 @@ def states_above_the_own_return(record: Mapping[str, Any], *, min_target_return:
     })
 
 
+def kept_branch(directory: str | Path | None, case: str, run: Callable[[], dict[str, Any]], *, prefix: Sequence[Any],
+                digests: Sequence[str], tool: str, given: Mapping[str, Any] | None, seen: set[str] | None,
+                flags: Mapping[str, Any]) -> dict[str, Any]:
+    """One branch: read from its file under ``directory`` where an earlier start finished it, run and kept otherwise.
+
+    ``None`` for ``directory`` runs the branch and keeps nothing (the module docstring: "Branches that are kept").
+    """
+    if directory is None:
+        return run()
+    named = {"case": str(case), "prefix": [copy.deepcopy(action) for action in prefix], "digests": [str(value) for value in digests],
+             "tool": str(tool), "given": None if given is None else copy.deepcopy(dict(given)),
+             "seen": sorted(seen or ()), "flags": dict(flags)}
+    key = hashlib.sha256(json.dumps(named, sort_keys=True, allow_nan=False, default=str).encode("utf-8")).hexdigest()[:40]
+    path = Path(directory) / _safe_name(str(case)) / f"{key}.json"
+    if not path.is_file():
+        branch = run()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+        with temporary.open("w", encoding="utf-8", newline="\n") as stream:
+            json.dump({"case": str(case), "state": len(named["prefix"]), "tool": named["tool"], "branch": branch}, stream,
+                      allow_nan=False)
+            stream.write("\n")
+        os.replace(temporary, path)
+    return json.loads(path.read_text(encoding="utf-8"))["branch"]
+
+
 def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagnosisEnv], policy: Any,
               weights: RewardWeights | None = None, settings: ForkSettings | None = None, argument_policy: Any | None = None,
               planner: Any | None = None,
-              canonical: Callable[[Mapping[str, Any], Mapping[str, Any], Sequence[int]], bool] | None = None) -> dict[str, Any]:
+              canonical: Callable[[Mapping[str, Any], Mapping[str, Any], Sequence[int]], bool] | None = None,
+              branch_dir: str | Path | None = None) -> dict[str, Any]:
     """The policy's own episode on ``root`` and its one-step forks.
 
     Returns ``{"record": ..., "observations": {state: observation}}``: the record of the own episode and of every
@@ -699,6 +737,9 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
     branch (``prefix_canonical``).
 
     With ``scalar_only``, the result follows ``SCALAR_FORK_CONTRACT`` and contains no legacy selection fields.
+
+    ``branch_dir`` keeps every finished branch as a file and takes a kept one back unrun (:func:`kept_branch`).
+    A forced call written by a sampling policy is not a function of the state alone, so it is never kept.
     """
     settings = settings or ForkSettings(enabled=True)
     if settings.scalar_only:
@@ -831,11 +872,20 @@ def fork_case(root: Mapping[str, Any], *, env_factory: Callable[[], MinimalDiagn
         for tool, arguments, sample, beam_rank, given, gen_info in plan:
             if given is not None and signature(given) in seen:
                 continue
-            branch = run_branch(root, env=env_factory(), policy=policy, prefix=replay[:index], digests=digests[: index + 1],
-                                tool=tool, weights=weights, forced_policy=argument_policy if arguments == ARGUMENTS_SAMPLED else None,
-                                seen=seen, given=given, stop_on_refused_call=settings.stop_on_refused_call,
-                                 ignore_noop_inspect=settings.ignore_noop_inspect,
-                                 keep_details=settings.save_all_observations, scalar_only=settings.scalar_only)
+            def run(tool=tool, arguments=arguments, given=given) -> dict[str, Any]:
+                return run_branch(root, env=env_factory(), policy=policy, prefix=replay[:index], digests=digests[: index + 1],
+                                  tool=tool, weights=weights,
+                                  forced_policy=argument_policy if arguments == ARGUMENTS_SAMPLED else None,
+                                  seen=seen, given=given, stop_on_refused_call=settings.stop_on_refused_call,
+                                  ignore_noop_inspect=settings.ignore_noop_inspect,
+                                  keep_details=settings.save_all_observations, scalar_only=settings.scalar_only)
+
+            branch = kept_branch(
+                None if arguments == ARGUMENTS_SAMPLED else branch_dir, scenario_root(root), run,
+                prefix=replay[:index], digests=digests[: index + 1], tool=tool, given=given, seen=seen,
+                flags={"stop_on_refused_call": bool(settings.stop_on_refused_call),
+                       "ignore_noop_inspect": bool(settings.ignore_noop_inspect),
+                       "keep_details": bool(settings.save_all_observations), "scalar_only": bool(settings.scalar_only)})
             branch["arguments"] = arguments
             if sample is not None:
                 branch["sample"] = int(sample)
@@ -993,12 +1043,14 @@ def fork_roots(scenarios: Sequence[Mapping[str, Any]], *, store: ForkStore, env_
                planner_factory: Callable[[], Any] | None = None,
                argument_policy_factory: Callable[[int], Any] | None = None, base_seed: int = 0,
                canonical_factory: Callable[[Any], Any] | None = None,
-               progress: Callable[[Mapping[str, Any]], None] | None = None) -> int:
+               progress: Callable[[Mapping[str, Any]], None] | None = None,
+               branch_dir: str | Path | None = None) -> int:
     """Fork every case that has no file yet; returns how many were forked.
 
     The policy is built only when a case is left, so a start that finds everything done loads no model.
     ``argument_policy_factory(seed)`` builds the sampling policy of one case's sampled forced calls;
     ``canonical_factory(policy)`` the check of :func:`fork_case` (``None`` where the policy cannot give one).
+    ``branch_dir`` keeps every finished branch of a case that is not done yet (:func:`kept_branch`).
     """
     settings = settings or ForkSettings(enabled=True)
     def root_id(scenario):
@@ -1017,6 +1069,8 @@ def fork_roots(scenarios: Sequence[Mapping[str, Any]], *, store: ForkStore, env_
         if (settings.argument_samples or settings.own_tool_samples) and argument_policy_factory is not None:
             argument_policy = argument_policy_factory(sample_seed(base_seed, case, FORK_SAMPLE))
         extra = {"planner": planner_factory()} if planner_factory is not None else {}
+        if branch_dir is not None:
+            extra["branch_dir"] = branch_dir
         payload = fork_case(scenario, env_factory=env_factory, policy=policy, weights=weights, settings=settings,
                             argument_policy=argument_policy, canonical=canonical, **extra)
         store.write(case, payload)
@@ -1140,6 +1194,7 @@ __all__ = [
     "ARGUMENTS_BEAM", "ARGUMENTS_GIVEN", "ARGUMENTS_GREEDY", "ARGUMENTS_SAMPLED", "FORK_CONTRACT", "FORK_SAMPLE",
     "ForkPolicy", "ForkSettings", "ForkStore", "STATUSES", "STATUS_DRIFTED", "STATUS_DUPLICATE", "STATUS_INVALID",
     "STATUS_NO_CALL", "STATUS_RAN", "better_branches", "class_of", "fork_case", "fork_roots", "harmful_branches",
+    "kept_branch",
     "given_calls", "given_looks", "is_noop_inspect", "is_recorded_reduction", "offered_tools", "run_branch", "signature",
     "state_digest", "states_above_the_own_return",
     "summarize", "SCALAR_FORK_CONTRACT",

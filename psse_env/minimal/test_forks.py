@@ -726,6 +726,104 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(list(Path(folder, "forks", "cases").glob(".*")), [])  # nothing half-written is left
 
 
+class _Cut(BaseException):
+    """A preemption: not an error of the policy, so the episode runner does not take it for one."""
+
+
+class _CutModel(_Model):
+    """The stand-in, cut off when it is asked for its ``limit``-th forced call."""
+
+    def __init__(self, *args, limit: int, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.limit = int(limit)
+
+    def act_forced(self, observation: dict, tool: str):
+        if len(self.forced_calls) + 1 >= self.limit:
+            raise _Cut()
+        return super().act_forced(observation, tool)
+
+
+def _timeless(payload: dict) -> dict:
+    """A forked case without its clock readings, as it reads back from a file."""
+    found = json.loads(json.dumps(payload))
+    found["record"].pop("seconds", None)
+    for branch in found["record"]["branches"]:
+        branch.pop("seconds", None)
+    return found
+
+
+class KeptBranchTests(unittest.TestCase):
+    SETTINGS = ForkSettings(enabled=True, stop_on_refused_call=True, ignore_noop_inspect=True)
+
+    def _fork(self, model, **options) -> dict:
+        return fork_case(ROOTS["cb2_split"], env_factory=_env, policy=model, settings=self.SETTINGS, **options)
+
+    def test_a_kept_branch_is_not_run_again(self) -> None:
+        ran: list[int] = []
+
+        def run() -> dict:
+            ran.append(1)
+            return {"status": STATUS_RAN, "return": 0.5, "action": {"tool": "undo", "arguments": {}}}
+
+        key = dict(prefix=[{"tool": "inspect", "arguments": {"view": "estimate"}}], digests=["a", "b"], tool="undo", given=None,
+                   seen={"x"}, flags={"stop_on_refused_call": True})
+        with tempfile.TemporaryDirectory() as folder:
+            first = forks.kept_branch(folder, "case 1", run, **key)
+            again = forks.kept_branch(folder, "case 1", run, **key)
+            self.assertEqual(len(ran), 1)  # the second call read the file
+            self.assertEqual((first, again), (run(), first))
+            # Anything that decides a branch names another file: the case, the state, the tool, the calls tried.
+            for change in (dict(tool="finish"), dict(digests=["a", "c"]), dict(seen={"x", "y"}), dict(prefix=[]),
+                           dict(given={"tool": "undo", "arguments": {"version": 0}}), dict(flags={"stop_on_refused_call": False})):
+                forks.kept_branch(folder, "case 1", run, **{**key, **change})
+            forks.kept_branch(folder, "case 2", run, **key)
+            self.assertEqual(len(ran), 2 + 7)
+            self.assertEqual(len(list(Path(folder).glob("*/*.json"))), 8)
+            self.assertEqual(list(Path(folder).glob("*/.*")), [])  # nothing half-written is left
+            before = len(ran)
+            self.assertEqual(forks.kept_branch(None, "case 1", run, **key), first)  # no folder: run, nothing kept
+            self.assertEqual(len(ran), before + 1)
+
+    def test_a_case_cut_off_goes_on_at_the_branch_it_was_in(self) -> None:
+        order = ORDERS["cb2_split"]
+        whole_model = _Model(order, stop_after=1)
+        whole = self._fork(whole_model)
+        self.assertGreater(len(whole_model.forced_calls), 4)
+        with tempfile.TemporaryDirectory() as folder:
+            kept = Path(folder) / "kept"
+            first_model = _Model(order, stop_after=1)
+            first = self._fork(first_model, branch_dir=kept)
+            # Keeping the branches changes nothing a record holds.
+            self.assertEqual(_timeless(first), _timeless(whole))
+            self.assertEqual(len(list(kept.glob("*/*.json"))), len(whole["record"]["branches"]))
+            # A second start runs the own episode again and no branch.
+            again_model = _Model(order, stop_after=1)
+            again = self._fork(again_model, branch_dir=kept)
+            self.assertEqual(_timeless(again), _timeless(whole))
+            self.assertEqual(again_model.forced_calls, [])
+            self.assertLess(again_model.calls, first_model.calls)
+            # Cut off at its fourth forced call: three branches with a forced call are on disk, with the given ones before them.
+            cut = Path(folder) / "cut"
+            with self.assertRaises(_Cut):
+                self._fork(_CutModel(order, stop_after=1, limit=4), branch_dir=cut)
+            on_disk = len(list(cut.glob("*/*.json")))
+            self.assertTrue(3 <= on_disk < len(whole["record"]["branches"]))
+            resumed_model = _Model(order, stop_after=1)
+            resumed = self._fork(resumed_model, branch_dir=cut)
+            self.assertEqual(_timeless(resumed), _timeless(whole))
+            self.assertEqual(len(resumed_model.forced_calls), len(whole_model.forced_calls) - 3)
+            # The store path keeps them too, and a forced call a sampling policy writes is never kept.
+            store = ForkStore(Path(folder) / "forks")
+            fork_roots([ROOTS["cb2_split"]], store=store, env_factory=_env, policy_factory=lambda: _Model(order, stop_after=1),
+                       settings=self.SETTINGS, branch_dir=Path(folder) / "by_store")
+            self.assertEqual(_timeless(store.read(scenario_root(ROOTS["cb2_split"]))), _timeless({"case": "x", **whole}) | {"case": scenario_root(ROOTS["cb2_split"])})
+            sampled = fork_case(ROOTS["cb2_split"], env_factory=_env, policy=_Model(order, stop_after=1),
+                                settings=ForkSettings(enabled=True, argument_samples=1), argument_policy=_Model(order, stop_after=1),
+                                branch_dir=Path(folder) / "sampled")
+            written = len(list((Path(folder) / "sampled").glob("*/*.json")))
+            self.assertEqual(written, sum(1 for branch in sampled["record"]["branches"] if branch["arguments"] != ARGUMENTS_SAMPLED))
+
+
 class _Dispatch:
     """One stand-in for every case: the case is told by what its first state shows."""
 

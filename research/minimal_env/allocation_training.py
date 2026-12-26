@@ -20,6 +20,14 @@ The draw by stratum (``allocation.strata``) reads a label from the audit part of
 suites of ``minimal_env_v2``).  The label shapes the draw and the report's table; it is in no record the update
 reads.
 
+Forks beside it (``forks.enabled``).  ``fork_unsolved`` makes them on the cases whose samples hold no solved
+episode; ``fork_looks_only`` keeps, of the calls planned at a state, only the looks.  The forks of an allocation
+run keep the scalar boundary of its samples: a forked case is stored without its repaired flags and its class
+(set to null and ``unknown``), and the record as the fork code wrote it goes to ``fork_audit/`` under the run's
+folder, which no update reads (``fork_audit`` reads it afterwards).  Which rows are kept is decided on returns
+alone, as it always was.  Every finished branch of a case that is not done yet is kept under the same folder, so
+a preempted rollout goes on at the branch it was in (``psse_env.minimal.forks.kept_branch``).
+
 The same code runs both contracts: the environment is the run's (``config.contract``).  Under the first contract
 every stored observation is checked against the closed field list of the scalar records; the second contract has
 no such list yet, so there the check is that every observation names the run's contract and every step carries
@@ -29,12 +37,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from psse_env.minimal.actions import INSPECT
 from psse_env.minimal.env import CONTRACT as FIRST_CONTRACT
 from psse_env.minimal.episode import run_episode
+from psse_env.minimal.forks import ForkStore, _safe_name
+from psse_env.minimal.forks import summarize as summarize_forks
 from psse_env.minimal.rollout import _trace
 from psse_env.rl import allocation
 from psse_env.rl.advantages import GroupAdvantages, group_advantages, summarize_groups
@@ -53,6 +65,15 @@ from psse_env.rl.train import iteration_dir, iteration_roots
 from research.minimal_env import scalar_training
 
 RECORD_FILE = "allocation.json"
+#: What the fork code writes from the hidden truth beside a return: whether the episode or the branch repaired.
+TRUTH_FIELDS = ("solved", "strict_solved")
+#: The totals of ``psse_env.minimal.forks.summarize`` that count those flags.
+TRUTH_TOTALS = (
+    "own_episode_repaired", "own_episode_unrepaired", "unrepaired_cases_one_forced_step_repairs",
+    "unrepaired_cases_one_forced_step_repairs_in_the_policys_own_decoding",
+    "unrepaired_cases_repaired_after_a_refused_call", "better_branches_that_repair_an_unrepaired_case",
+)
+NOT_RECORDED = "not in the run's records (scalar-only): read fork_audit (allocation_training.fork_audit)"
 
 
 def settings(config: Any) -> AllocationSettings:
@@ -72,6 +93,12 @@ def settings(config: Any) -> AllocationSettings:
     forks = config.fork_settings()
     if found.fork_unsolved and not forks.enabled:
         raise ValueError("allocation.fork_unsolved names the cases the forks are made on: set forks.enabled")
+    if found.fork_looks_only and not forks.enabled:
+        raise ValueError("allocation.fork_looks_only names the calls the forks force: set forks.enabled")
+    if forks.enabled and (forks.argument_samples or forks.own_tool_samples):
+        # A forced call a sampling policy writes is not a function of the state, so its branch cannot be kept
+        # across a preemption, and the forks of an allocation run are kept branch by branch.
+        raise ValueError("allocation keeps the forks branch by branch: leave forks.argument_samples and own_tool_samples at 0")
     if found.strata and found.strata["key"] not in STRATUM_KEYS:
         raise ValueError(f"allocation.strata.key must be one of {STRATUM_KEYS}, got {found.strata['key']!r}")
     return found
@@ -231,6 +258,102 @@ def unsolved(store: TrajectoryStore, found: AllocationSettings, scenarios: Seque
     return kept
 
 
+# ------------------------------------------------------------------ the forks
+
+
+def fork_audit_dir(config: Any, iteration: int) -> Path:
+    """Where an iteration's forks keep what no update reads: the records with their repaired flags, and the
+    branches a case that is not done yet has finished."""
+    return Path(config.output_dir) / "fork_audit" / f"iteration_{int(iteration):03d}"
+
+
+def scalar_payload(payload: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A forked case as the run keeps it, and the record as the fork code wrote it (for the offline audit).
+
+    The kept record loses nothing a row is chosen or rendered from: returns, calls, statuses, the states'
+    observations.  The repaired flags are set to null and the class to ``unknown``.
+    """
+    whole = json.loads(json.dumps(payload["record"], allow_nan=False))
+    kept = json.loads(json.dumps(whole, allow_nan=False))
+    kept["class"] = "unknown"
+    for part in [kept["own"], *kept.get("branches", []), *kept.get("better", []), *kept.get("harmful", [])]:
+        for name in TRUTH_FIELDS:
+            if name in part:
+                part[name] = None
+    return {**dict(payload), "record": kept}, whole
+
+
+def is_scalar(record: Mapping[str, Any]) -> bool:
+    parts = [record["own"], *record.get("branches", []), *record.get("better", []), *record.get("harmful", [])]
+    return record.get("class") == "unknown" and all(part.get(name) is None for part in parts for name in TRUTH_FIELDS)
+
+
+class ScalarForkStore(ForkStore):
+    """The fork store of an allocation run: a case's record goes to the store without its repaired flags and
+    its class, and whole to ``audit_dir``, which no update reads."""
+
+    def __init__(self, directory: str | Path, audit_dir: str | Path) -> None:
+        super().__init__(directory)
+        self.audit_dir = Path(audit_dir)
+
+    def write(self, case: str, payload: Mapping[str, Any]) -> Path:
+        kept, whole = scalar_payload(payload)
+        path = self.audit_dir / f"{_safe_name(str(case))}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+        temporary.write_text(json.dumps({"case": str(case), "record": whole}, sort_keys=True, allow_nan=False) + "\n",
+                             encoding="utf-8", newline="\n")
+        os.replace(temporary, path)
+        return super().write(case, kept)
+
+
+def fork_store(config: Any, iteration: int) -> ScalarForkStore:
+    return ScalarForkStore(iteration_dir(config, iteration) / "forks", fork_audit_dir(config, iteration))
+
+
+def scalar_fork_summary(found: Mapping[str, Any]) -> dict[str, Any]:
+    """``psse_env.minimal.forks.summarize`` of scalar-only records, without the counts those records cannot give."""
+    kept = dict(found)
+    if isinstance(found.get("totals"), Mapping):
+        kept["totals"] = {name: value for name, value in found["totals"].items() if name not in TRUTH_TOTALS}
+    if isinstance(found.get("margin"), Mapping):
+        kept["margin"] = {name: value for name, value in found["margin"].items()
+                          if name != "total_of_branches_that_repair_an_unrepaired_case"}
+    for name in ("first_repairing_branch_by_tool", "by_class"):
+        kept.pop(name, None)
+    kept["truth_counts"] = NOT_RECORDED
+    return kept
+
+
+def scalar_fork_rows(report: Mapping[str, Any]) -> dict[str, Any]:
+    """The update's report of its fork rows, without the two counts it reads from repaired flags."""
+    return {**dict(report), "rows_whose_branch_repairs": None, "weight_of_rows_whose_branch_repairs": None,
+            "truth_counts": NOT_RECORDED}
+
+
+def fork_audit(config: Any, iteration: int) -> dict[str, Any]:
+    """Offline: what an iteration's forks found, read with the repaired flags the audit copies hold."""
+    folder = fork_audit_dir(config, iteration)
+    records = [json.loads(path.read_text(encoding="utf-8"))["record"] for path in sorted(folder.glob("*.json"))]
+    return {"iteration": int(iteration), "cases_forked": len(records), **(summarize_forks(records) if records else {})}
+
+
+class LooksOnly:
+    """A fork planner (``psse_env.minimal.forks.fork_case``): every state is forked, and of the calls planned
+    there only the looks are kept.
+
+    It reads the planned calls' tool names and nothing else: not the observation, not the policy's own call.
+    A look is the ``inspect`` the policy writes itself (it chooses the view) and, under ``minimal_env_v2``, the
+    look at the phasors and the look at the spectra the harness gives whole.
+    """
+
+    def visit(self, observation: Mapping[str, Any], action: Any) -> bool:
+        return True
+
+    def select(self, observation: Mapping[str, Any], own_action: Any, plan: Sequence[Any]) -> list[Any]:
+        return [entry for entry in plan if entry[0] == INSPECT]
+
+
 # ------------------------------------------------------------------ the record
 
 
@@ -350,5 +473,7 @@ def score_groups(config: Any, iteration: int, store: TrajectoryStore
     return groups, scores
 
 
-__all__ = ["RECORD_FILE", "collect", "decide", "draw", "held", "pending", "sample", "score_groups", "seal", "settings",
-           "signature", "strata_of", "summary", "unsolved", "validate_trajectory", "verify"]
+__all__ = ["LooksOnly", "NOT_RECORDED", "RECORD_FILE", "ScalarForkStore", "TRUTH_FIELDS", "collect", "decide", "draw",
+           "fork_audit", "fork_audit_dir", "fork_store", "held", "is_scalar", "pending", "sample", "scalar_fork_rows",
+           "scalar_fork_summary", "scalar_payload", "score_groups", "seal", "settings", "signature", "strata_of", "summary",
+           "unsolved", "validate_trajectory", "verify"]

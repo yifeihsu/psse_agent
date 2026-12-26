@@ -83,7 +83,9 @@ draw (slices of one permutation, or a fixed number of cases from every stratum o
 classes), the baseline of the advantages, and how far a group's returns must differ for the update to take policy
 rows from it.  The sampled episodes are stored scalar-only, as the ``scalar_training`` arms store them, in either
 contract.  ``forks`` may be set beside it; with ``allocation.fork_unsolved`` only the cases whose samples hold no
-solved episode are forked.  ``rl_allocation_config_example.json`` (the three classical error types) and
+solved episode are forked, and with ``allocation.fork_looks_only`` only looks are forced.  Such a run's fork
+records hold no repaired flag (those go to ``fork_audit/``), and its forks go on after a preemption at the
+branch they were in.  ``rl_allocation_config_example.json`` (the three classical error types) and
 ``rl_allocation_v2_config_example.json`` (the full spectrum, one case of every error class an iteration) beside
 this file set it; ``rl_allocation_v2_forks_config_example.json`` is the second with the one-step forks of the
 first contract's fork arm made on the cases no sample solved.
@@ -862,7 +864,8 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
     else:
         pending = [root for root in mine if not store.has_group(scenario_root(root), int(config.samples_per_root))]
     forks = config.fork_settings()
-    fork_store = ForkStore(out / "forks")
+    # An allocation run's forks are stored without their repaired flags and class (those go to ``fork_audit``).
+    fork_store = allocation_training.fork_store(config, manifest.iteration) if allocated is not None else ForkStore(out / "forks")
     # ``allocation.fork_unsolved``: only the cases whose complete group holds no solved sample are forked, so which
     # cases those are is known once they are sampled.
     only_unsolved = bool(allocated is not None and allocated.fork_unsolved and forks.enabled)
@@ -898,6 +901,11 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
                 if config.scalar_training and scalar_training.settings(config).arm == "R1-B":
                     from research.minimal_env.r1_training import RecoveryPlanner
                     probe_options["planner_factory"] = RecoveryPlanner
+                if allocated is not None:
+                    # Every finished branch is kept, so a preempted case goes on at the branch it was in.
+                    probe_options["branch_dir"] = allocation_training.fork_audit_dir(config, manifest.iteration) / "branches"
+                    if allocated.fork_looks_only:
+                        probe_options["planner_factory"] = allocation_training.LooksOnly
                 forked = fork_roots(
                     unforked, store=fork_store, env_factory=lambda: env,
                     **probe_options,
@@ -938,6 +946,8 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
             result["truth_built_examples"] = truth_built_examples(config, drawn, focused["sequences"], store, out, weights)
     if forks.enabled:
         result["forks"] = fork_summary(fork_store, drawn)
+        if allocated is not None:
+            result["forks"] = allocation_training.scalar_fork_summary(result["forks"])
     if config.counterfactual or config.scalar_training:
         result["paired_batch"] = paired_training.seal_rollout(config, manifest)
     _write_json(out / "rollout_summary.json", result)
@@ -1392,6 +1402,8 @@ def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Calla
                 render_target=render_target, max_length=int(config.max_length),
                 required_side_inputs=side_inputs, settings=row_settings)
             rows.extend(taught)
+            if config.allocation:
+                taught_report = allocation_training.scalar_fork_rows(taught_report)
             _count_fork_rows(rows_report, taught_report)
             if float(forks.deterrence_weight) > 0.0:
                 deterred, deterred_report = deterrence_rows(

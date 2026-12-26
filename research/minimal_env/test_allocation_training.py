@@ -371,14 +371,108 @@ class IterationTests(unittest.TestCase):
                 report = fixture._run(config, "update")
             self.assertTrue(report["integrity"]["ok"], report["integrity"])
             forks = report["rows"]["one_step_forks"]
-            # The forced true correction repairs each of the two cases the samples never solved.
-            self.assertEqual((forks["cases"], forks["rows"], forks["rows_whose_branch_repairs"]), (2, 2, 2))
-            self.assertEqual(report["rows"]["supervised_rows"], 2)
+            self.assertEqual((forks["cases"], forks["rows"], report["rows"]["supervised_rows"]), (2, 2, 2))
+            # What the run keeps of a forked case holds no repaired flag and no class: not in the store, not in
+            # the rollout's summary, not in the update's report.
+            for _case, payload in ForkStore(out / "forks").iter():
+                self.assertTrue(allocation_training.is_scalar(payload["record"]))
+                self.assertEqual(payload["record"]["class"], "unknown")
+            self.assertIsNone(forks["rows_whose_branch_repairs"])
+            self.assertNotIn("own_episode_unrepaired", closed["forks"]["totals"])
+            self.assertNotIn("by_class", closed["forks"])
+            # The audit copies hold them: the forced true correction repairs each of the two cases.
+            audit = allocation_training.fork_audit(config, 0)
+            self.assertEqual((audit["cases_forked"], audit["totals"]["own_episode_unrepaired"],
+                              audit["totals"]["unrepaired_cases_one_forced_step_repairs"]), (2, 2, 2))
+            self.assertEqual(sorted(path.stem for path in allocation_training.fork_audit_dir(config, 0).glob("*.json")),
+                             ["case03", "case05"])
             # Without the setting the forks are made on every drawn case, as before.
             (Path(folder) / "all").mkdir()
             everything = _config(str(Path(folder) / "all"), forks={"enabled": True})
             with fixture._stand_ins({}), _planned(everything, {}):
                 self.assertEqual(fixture._run(everything, "rollout")["forks"]["cases_forked"], 6)
+
+    def test_forks_cut_off_inside_a_case_go_on_at_the_branch_they_were_in(self) -> None:
+        class Cut(BaseException):
+            """A preemption: the episode runner takes an ordinary exception for the policy's own failure."""
+
+        def greedy(holder):
+            class Counted(fixture._Scripted):
+                def act(self, observation):
+                    holder["calls"] = holder.get("calls", 0) + 1
+                    return super().act(observation)
+
+                def act_forced(self, observation, tool):
+                    holder["forced"] = holder.get("forced", 0) + 1
+                    if holder.get("cut_at") is not None and holder["forced"] >= holder["cut_at"]:
+                        raise Cut()
+                    return super().act_forced(observation, tool)
+
+            return mock.patch.object(rl_train, "greedy_policy_factory", lambda config, adapter: (lambda: Counted(repair=False)))
+
+        def timeless(config):
+            found = {}
+            for case, payload in ForkStore(iteration_dir(config, 0) / "forks").iter():
+                payload["record"].pop("seconds", None)
+                for branch in payload["record"]["branches"]:
+                    branch.pop("seconds", None)
+                found[case] = payload
+            return found
+
+        with tempfile.TemporaryDirectory() as folder:
+            rule = {**RULE, "fork_unsolved": True}
+            for name in ("whole", "cut"):
+                (Path(folder) / name).mkdir()
+            whole = _config(str(Path(folder) / "whole"), forks={"enabled": True}, allocation=rule)
+            whole_holder: dict = {}
+            with fixture._stand_ins({}), _planned(whole, {}), greedy(whole_holder):
+                fixture._run(whole, "rollout")
+            cut = _config(str(Path(folder) / "cut"), forks={"enabled": True}, allocation=rule)
+            holder: dict = {"cut_at": 3}
+            with fixture._stand_ins({}), _planned(cut, {}), greedy(holder):
+                with self.assertRaises(Cut):
+                    fixture._run(cut, "rollout")
+                branches = allocation_training.fork_audit_dir(cut, 0) / "branches"
+                kept = len(list(branches.glob("*/*.json")))
+                self.assertGreaterEqual(kept, 2)                                   # the branches finished before the cut
+                self.assertEqual(list(ForkStore(iteration_dir(cut, 0) / "forks").iter()), [])  # no case was whole yet
+                self.assertEqual(len(_groups(cut)), 6)                             # the samples were, and are not drawn again
+                before = dict(holder)
+                holder["cut_at"] = None
+                resumed = fixture._run(cut, "rollout")
+            self.assertEqual((resumed["episodes_sampled"], resumed["cases_forked"]), (0, 2))
+            self.assertEqual(timeless(cut), timeless(whole))
+            # The two forced calls that had finished were not asked again.
+            self.assertEqual(holder["forced"] - before["forced"], whole_holder["forced"] - 2)
+
+    def test_forks_that_force_only_looks_plan_a_fraction_of_the_branches(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("every", "looks"):
+                (Path(folder) / name).mkdir()
+            every = _config(str(Path(folder) / "every"), forks={"enabled": True}, allocation={**RULE, "fork_unsolved": True})
+            looks = _config(str(Path(folder) / "looks"), forks={"enabled": True},
+                            allocation={**RULE, "fork_unsolved": True, "fork_looks_only": True})
+            found = {}
+            for name, config in (("every", every), ("looks", looks)):
+                with fixture._stand_ins({}), _planned(config, {}):
+                    found[name] = fixture._run(config, "rollout")["forks"]
+                    report = fixture._run(config, "update")
+                self.assertTrue(report["integrity"]["ok"], report["integrity"])
+            tools = {branch["tool"] for _case, payload in ForkStore(iteration_dir(looks, 0) / "forks").iter()
+                     for branch in payload["record"]["branches"]}
+            self.assertEqual(tools, {"inspect"})
+            # The same two cases and states.  A state has six branches when every other tool is forced (the five
+            # other tools and the other outcome of ``finish``) and one when only looks are.
+            self.assertEqual((found["looks"]["cases_forked"], found["looks"]["totals"]["states"]),
+                             (found["every"]["cases_forked"], found["every"]["totals"]["states"]))
+            self.assertEqual((found["every"]["totals"]["branches"], found["looks"]["totals"]["branches"]), (12, 2))
+            # This stand-in claims the case whatever a look shows, so its looks teach nothing; the rule is the same.
+            self.assertEqual(found["looks"]["totals"]["cases_with_a_better_branch"], 0)
+            self.assertNotIn("one_step_forks", report["rows"])
+            with self.assertRaises(ValueError):
+                _config(folder, allocation={**RULE, "fork_looks_only": True})  # the forks are not enabled
+            with self.assertRaises(ValueError):
+                _config(folder, forks={"enabled": True, "argument_samples": 1}, allocation=dict(RULE))
 
     def test_the_second_contract_runs_the_same_rule(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
