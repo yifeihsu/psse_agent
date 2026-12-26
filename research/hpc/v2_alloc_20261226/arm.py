@@ -7,11 +7,12 @@ differ.  Three arms differ in one block:
 
 ``forks``
     The cases none of whose samples is solved are forked: the adapter's greedy episode, every other tool forced
-    once at every state, the episode continued; a state whose best branch returns more than going on can still
-    reach gives one supervised row weighted by that margin (``psse_env.minimal.forks``).
+    once at every state, the episode continued.  A state gives one supervised row when a branch there ends
+    repaired and declared (a return of at least the rule's solved line) and returns more than going on can still
+    reach; the row is weighted by that margin (``psse_env.minimal.forks``).  A case no branch repairs gives none.
 ``looks``
-    The same cases, but only looks are forced (``inspect``: the one the policy writes, and the looks at the
-    phasors and at the spectra given whole).
+    The same cases and the same rows, but only looks are forced (``inspect``: the one the policy writes, and the
+    looks at the phasors and at the spectra given whole).
 ``plain``
     No forks: the allocation alone.
 
@@ -71,11 +72,17 @@ ALLOCATION: dict[str, Any] = {
     "strata": {"key": "compound_class", "per_stratum": 1}, "initial_samples": 4, "solved_return": 0.55,
     "mixed_samples": 8, "unsolved_samples": [8], "stuck_distinct": 0, "update_min_spread": 0.2, "baseline": "group",
 }
-#: The one-step forks of the first contract's fork arm (``research/hpc/minimal_rl_20261128/rl_stage_c1_from_sft.json``).
+#: The one-step forks of the first contract's fork arm (``research/hpc/minimal_rl_20261128/rl_stage_c1_from_sft.json``),
+#: with a floor on the return of the branch a row teaches (``min_target_return``), set at the line the rule calls
+#: solved.  Without it a forked case no branch repairs still gives rows: its best branch is to declare it
+#: unresolved at once, and these are the cases the arm forks.  The smoke of 2026-12-26 found that and nothing
+#: else (README, section 11), so a row now needs a branch that ends repaired and declared.  The floor reads the
+#: scalar return alone, as the rule's own line does; the search is the same and so is its cost.
 FORKS: dict[str, Any] = {
     "enabled": True, "weight": 1.0, "min_gain": 0.1, "argument_samples": 0, "own_tool_samples": 0,
     "state_beam_size": 0, "tool_beam_size": 1, "stop_on_refused_call": True, "ignore_noop_inspect": True,
     "max_consecutive_refused_states": 1, "skip_unbeatable_cases": True,
+    "min_target_return": ALLOCATION["solved_return"],
 }
 #: How that arm's update read its supervised rows: one weight per case of the step, the per-row bound scaled by
 #: the row's weight, the KL penalty on them too, and no push once the call's probability is over 0.75.
@@ -101,6 +108,13 @@ SMOKE: dict[str, Any] = {
     "samples_per_root": 2, "development_limit": 4, "evaluate_every": 1, "baseline_evaluation": False,
     "allocation": {"strata": {}, "cases_per_iteration": 4, "initial_samples": 2, "mixed_samples": 4, "unsolved_samples": [4]},
 }
+#: And of an arm with forks, one thing more: a case is forked at its first state only.  The first smoke of
+#: ``forks`` (2026-12-26, an RTX PRO 6000 with two workers) ran out of its time inside the forks of its four
+#: cases: one was searched whole (3 states, 29 minutes of one worker) and two were cut off after 61 and 38
+#: minutes.  A case's first state took 12 to 17 minutes of one worker there (13 branches), so one state a case
+#: is about an hour of one worker for the four, however long their episodes are.  What the bound leaves out of
+#: a smoke is the replay of the calls before a later state; that smoke ran 94 such branches, none of them drifted.
+SMOKE_FORKS: dict[str, Any] = {"fork_max_states": 1}
 
 
 def require(condition: Any, message: str) -> None:
@@ -277,7 +291,7 @@ def arm_config(home: Path, arm: str, *, adapter: Path, dev: str | Path = DEV_SUI
         config["baseline_from"] = str(baseline_from)
     if smoke:
         config.update({key: value for key, value in SMOKE.items() if key != "allocation"})
-        config["allocation"] = {**allocation, **SMOKE["allocation"]}
+        config["allocation"] = {**allocation, **SMOKE["allocation"], **(SMOKE_FORKS if forks["enabled"] else {})}
         config["allocation"].pop("strata")
         config.pop("baseline_from", None)
     return config

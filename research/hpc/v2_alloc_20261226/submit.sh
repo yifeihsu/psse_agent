@@ -2,8 +2,9 @@
 # Submit stages of the full-spectrum allocation arm (research/hpc/v2_alloc_20261226).  Run on torch, in no job:
 #
 #   bash $V2AL_HOME/source/research/hpc/v2_alloc_20261226/submit.sh preflight NAME ADAPTER [BASELINE_FROM]
-#       check (no card: tests, pin, the driver's check) -> smoke of the plain arm (one card, at most 1.5 h)
-#   bash .../submit.sh smoke ARM                 one more smoke: forks or looks (what a fork branch costs)
+#       check (no card: tests, pin, the driver's check) -> smoke of the plain arm (one card, at most 1 h 45 min)
+#   bash .../submit.sh smoke ARM                 one more smoke: forks or looks (one card, at most 3 h: a round in
+#                                                small with forks at the first state of every case no sample solved)
 #   bash .../submit.sh launch ARM ROUNDS [LINKS] the run: LINKS jobs of 12 h, one after the other
 #   bash .../submit.sh old300 ARM LABEL          one adapter (baseline, iteration_NNN) on the 300 first-contract cases
 #
@@ -51,7 +52,10 @@ case "${1:-}" in
  smoke)
     arm_name "${2:?arm}"
     [[ -s jobs/check.id ]] || { echo "run the preflight first" >&2; exit 4; }
-    submit_stage "smoke-$2" --dependency="afterok:$(job check)" --time=01:45:00 "${card[@]}" -- smoke "$2"
+    # The stage ends itself ten minutes under these (stage.sh, smoke): an arm with forks has its forks to make.
+    limit=01:45:00
+    [[ "$2" == plain ]] || limit=03:00:00
+    submit_stage "smoke-$2" --dependency="afterok:$(job check)" --time="$limit" "${card[@]}" -- smoke "$2"
     ;;
  launch)
     arm_name "${2:?arm}"

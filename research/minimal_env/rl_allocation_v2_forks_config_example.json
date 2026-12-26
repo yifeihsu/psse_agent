@@ -83,7 +83,8 @@
     "stop_on_refused_call": true,
     "ignore_noop_inspect": true,
     "max_consecutive_refused_states": 1,
-    "skip_unbeatable_cases": true
+    "skip_unbeatable_cases": true,
+    "min_target_return": 0.55
   },
   "baseline_evaluation": true
 }

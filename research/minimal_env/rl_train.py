@@ -83,12 +83,15 @@ draw (slices of one permutation, or a fixed number of cases from every stratum o
 classes), the baseline of the advantages, and how far a group's returns must differ for the update to take policy
 rows from it.  The sampled episodes are stored scalar-only, as the ``scalar_training`` arms store them, in either
 contract.  ``forks`` may be set beside it; with ``allocation.fork_unsolved`` only the cases whose samples hold no
-solved episode are forked, and with ``allocation.fork_looks_only`` only looks are forced.  Such a run's fork
+solved episode are forked, and with ``allocation.fork_looks_only`` only looks are forced
+(``allocation.fork_max_states`` forks only a case's first states: a smoke's bound).  Such a run's fork
 records hold no repaired flag (those go to ``fork_audit/``), and its forks go on after a preemption at the
 branch they were in.  ``rl_allocation_config_example.json`` (the three classical error types) and
 ``rl_allocation_v2_config_example.json`` (the full spectrum, one case of every error class an iteration) beside
 this file set it; ``rl_allocation_v2_forks_config_example.json`` is the second with the one-step forks of the
-first contract's fork arm made on the cases no sample solved.
+first contract's fork arm made on the cases no sample solved, and with a floor on the return of the branch a row
+teaches at the rule's solved line (``forks.min_target_return``): a forked case no branch repairs then gives no
+row, where it would otherwise teach "declare it unresolved" earlier (``allocation_training``).
 
 Settings that carry what the earlier RL arms measured (``rl_config_example.json`` beside this file sets them;
 docs/minimal_env_20261115.md, section 12, has the reasons):
@@ -904,8 +907,10 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
                 if allocated is not None:
                     # Every finished branch is kept, so a preempted case goes on at the branch it was in.
                     probe_options["branch_dir"] = allocation_training.fork_audit_dir(config, manifest.iteration) / "branches"
-                    if allocated.fork_looks_only:
-                        probe_options["planner_factory"] = allocation_training.LooksOnly
+                    # ``fork_looks_only`` and ``fork_max_states``: which calls and which states a case's forks take.
+                    planner_factory = allocation_training.fork_planner(allocated)
+                    if planner_factory is not None:
+                        probe_options["planner_factory"] = planner_factory
                 forked = fork_roots(
                     unforked, store=fork_store, env_factory=lambda: env,
                     **probe_options,

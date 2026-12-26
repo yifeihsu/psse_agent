@@ -184,9 +184,12 @@ class ConfigTests(unittest.TestCase):
         settings = forked.fork_settings()
         self.assertTrue(settings.enabled and settings.skip_unbeatable_cases and settings.ignore_noop_inspect)
         self.assertEqual((settings.min_gain, settings.state_beam_size, settings.scalar_only), (0.1, 0, False))
-        # The fork rows are read as the first contract's fork arm read them.
+        # The fork rows are read as the first contract's fork arm read them, with one thing added: a row needs a
+        # branch that returns at least the rule's solved line, so a forked case no branch repairs teaches nothing.
         earlier = json.loads((folder.parent / "hpc" / "minimal_rl_20261128" / "rl_stage_c1_from_sft.json").read_text(encoding="utf-8"))
-        self.assertEqual(forked.forks, earlier["forks"])
+        self.assertNotIn("min_target_return", earlier["forks"])
+        self.assertEqual(forked.forks, {**earlier["forks"], "min_target_return": 0.55})
+        self.assertEqual(settings.min_target_return, allocation_training.settings(forked).solved_return)
         added = {key: value for key, value in forked.update.items() if plain.update.get(key) != value}
         self.assertEqual(added, {key: earlier["update"][key] for key in
                                  ("supervised_normalization", "scale_supervised_row_bound", "kl_on_supervised",
@@ -473,6 +476,63 @@ class IterationTests(unittest.TestCase):
                 _config(folder, allocation={**RULE, "fork_looks_only": True})  # the forks are not enabled
             with self.assertRaises(ValueError):
                 _config(folder, forks={"enabled": True, "argument_samples": 1}, allocation=dict(RULE))
+
+    def test_forks_at_a_cases_first_states_only_are_the_same_branches_and_fewer(self) -> None:
+        def branches_of(config) -> dict[str, list[tuple]]:
+            return {case: [(branch["state"], branch["tool"], json.dumps(branch["action"], sort_keys=True), branch["status"],
+                            branch.get("return")) for branch in payload["record"]["branches"]]
+                    for case, payload in ForkStore(iteration_dir(config, 0) / "forks").iter()}
+
+        def repairs():
+            # A greedy stand-in whose own episode has more than one state: it makes the case's true corrections,
+            # then claims it.  (The forks of a repaired episode teach nothing; the test reads where the branches are.)
+            return mock.patch.object(rl_train, "greedy_policy_factory",
+                                     lambda config, adapter: (lambda: fixture._Scripted(repair=True)))
+
+        with tempfile.TemporaryDirectory() as folder:
+            rules = {"every": {}, "first": {"fork_max_states": 1}, "looks": {"fork_max_states": 1, "fork_looks_only": True}}
+            found, states, records = {}, {}, {}
+            for name, added in rules.items():
+                (Path(folder) / name).mkdir()
+                config = _config(str(Path(folder) / name), forks={"enabled": True}, allocation={**RULE, "fork_unsolved": True, **added})
+                with fixture._stand_ins({}), _planned(config, {}), repairs():
+                    closed = fixture._run(config, "rollout")
+                    report = fixture._run(config, "update")
+                self.assertTrue(report["integrity"]["ok"], report["integrity"])
+                found[name] = branches_of(config)
+                states[name] = closed["forks"]["totals"]["states"]
+                records[name] = json.loads((iteration_dir(config, 0) / allocation_training.RECORD_FILE).read_text(encoding="utf-8"))
+            # The same two cases, whose own episodes have the same states under every rule.
+            self.assertEqual({name: sorted(cases) for name, cases in found.items()}, {name: ["case03", "case05"] for name in rules})
+            self.assertEqual(len(set(states.values())), 1)
+            self.assertGreater(states["every"], 2)                                     # more than one state a case
+            for case, whole in found["every"].items():
+                self.assertGreater(max(state for state, *_rest in whole), 0)
+                # The bound keeps the first state's branches as they are, in their order, and drops the others.
+                self.assertEqual(found["first"][case], [branch for branch in whole if branch[0] == 0])
+                self.assertEqual(found["looks"][case], [branch for branch in whole if branch[0] == 0 and branch[1] == "inspect"])
+                self.assertTrue(found["looks"][case])
+            # The round's record names the bound where one is set, and holds nothing of it where none is.
+            self.assertNotIn("fork_max_states", records["every"]["settings"])
+            self.assertEqual((records["first"]["settings"]["fork_max_states"], records["looks"]["settings"]["fork_max_states"]), (1, 1))
+            # Without either setting the fork code's own plan stands: no planner is built.
+            self.assertIsNone(allocation_training.fork_planner(
+                allocation.AllocationSettings.from_mapping({**RULE, "fork_unsolved": True})))
+            with self.assertRaises(ValueError):
+                _config(folder, allocation={**RULE, "fork_max_states": 1})         # the forks are not enabled
+            with self.assertRaises(ValueError):
+                _config(folder, forks={"enabled": True}, allocation={**RULE, "fork_max_states": 0})
+
+    def test_the_planner_counts_the_states_it_is_asked_about(self) -> None:
+        plan = [("inspect", "given", None, None, {}, None), ("finish", "given", None, None, {}, None), ("undo", "own_decoding", None, None, None, None)]
+        two = allocation_training.ForkPlan(max_states=2)
+        self.assertEqual([two.visit({}, None) for _ in range(4)], [True, True, False, False])
+        self.assertEqual(two.select({}, None, plan), plan)
+        looks = allocation_training.LooksOnly()
+        self.assertEqual([looks.visit({}, None) for _ in range(20)], [True] * 20)
+        self.assertEqual(looks.select({}, None, plan), plan[:1])
+        both = allocation_training.ForkPlan(looks_only=True, max_states=1)
+        self.assertEqual(([both.visit({}, None) for _ in range(2)], both.select({}, None, plan)), ([True, False], plan[:1]))
 
     def test_the_second_contract_runs_the_same_rule(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

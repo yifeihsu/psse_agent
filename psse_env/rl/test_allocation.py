@@ -35,6 +35,7 @@ class SettingsTests(unittest.TestCase):
         for bad in ({"initial_samples": 1}, {"mixed_samples": 3}, {"unsolved_samples": [4]}, {"unsolved_samples": [8, 8]},
                     {"unsolved_samples": 8}, {"solved_samples": 2}, {"stuck_distinct": -1}, {"update_min_spread": -0.1},
                     {"baseline": "mean"}, {"solved_return": float("nan")}, {"fork_unsolved": 1}, {"cases": 3},
+                    {"fork_max_states": 0}, {"fork_max_states": True}, {"fork_max_states": 1.5},
                     {"cases_per_iteration": 0}, {"strata": {"key": "compound_class"}},
                     {"strata": {"key": "compound_class", "per_stratum": 1, "counts": {"a": 1}}},
                     {"strata": {"per_stratum": 1}}, {"strata": {"key": "compound_class", "counts": {"a": 3}}}):
@@ -44,6 +45,13 @@ class SettingsTests(unittest.TestCase):
             AllocationSettings.from_mapping({})  # neither a number of cases nor strata
         by_stratum = AllocationSettings.from_mapping({"strata": {"key": "compound_class", "per_stratum": 2}})
         self.assertIsNone(by_stratum.cases_per_iteration)
+        # The bound on a case's forked states is recorded where it is set and nowhere else: a round's record
+        # written before the setting existed is the record of a rule without it.
+        self.assertIsNone(settings.fork_max_states)
+        self.assertNotIn("fork_max_states", settings.as_dict())
+        self.assertEqual(_settings(fork_max_states=2).as_dict()["fork_max_states"], 2)
+        self.assertEqual(AllocationSettings.from_mapping(_settings(fork_max_states=2).as_dict()), _settings(fork_max_states=2))
+        self.assertEqual(AllocationSettings.from_mapping(settings.as_dict()), settings)
 
 
 class RuleTests(unittest.TestCase):

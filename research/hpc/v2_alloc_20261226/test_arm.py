@@ -29,7 +29,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from psse_env.minimal.env import CONTRACT_V2, MinimalDiagnosisEnv  # noqa: E402
-from psse_env.minimal.forks import ForkStore  # noqa: E402
+from psse_env.minimal.forks import ForkStore, better_branches  # noqa: E402
 from psse_env.research_models import GEMMA4_12B  # noqa: E402
 from psse_env.rl.rollout import TrajectoryStore, sample_seed  # noqa: E402
 from psse_env.rl.train import iteration_dir  # noqa: E402
@@ -140,6 +140,9 @@ class ConfigTests(unittest.TestCase):
                              (CONTRACT_V2, 4, (8,), {"key": "compound_class", "per_stratum": 1}))
             self.assertEqual((rule.fork_unsolved, rule.fork_looks_only, config.fork_settings().enabled),
                              {"forks": (True, False, True), "looks": (True, True, True), "plain": (False, False, False)}[name])
+            # A fork row needs a branch that returns at least what the rule calls solved: one line for both.
+            self.assertEqual(config.fork_settings().min_target_return, None if name == "plain" else rule.solved_return)
+            self.assertEqual((rule.solved_return, rule.fork_max_states), (0.55, None))
             settings = config.update_settings(0)
             self.assertTrue(settings.gradient_log and settings.carry_optimizer)
             self.assertEqual((settings.optimizer_steps, settings.fresh_optimizer_steps, config.evaluate_every), (8, 1, 4))
@@ -160,6 +163,7 @@ class ConfigTests(unittest.TestCase):
         example = json.loads((folder / "rl_allocation_v2_forks_config_example.json").read_text(encoding="utf-8"))
         mine = self._configs()["forks"]
         self.assertEqual(mine["forks"], example["forks"])
+        self.assertEqual(mine["forks"]["min_target_return"], mine["allocation"]["solved_return"])
         self.assertEqual(mine["update"], example["update"])
         self.assertEqual(mine["rows"], example["rows"])
         self.assertEqual(mine["reward"], example["reward"])
@@ -175,7 +179,14 @@ class ConfigTests(unittest.TestCase):
                                        "baseline_evaluation", "allocation"})
             rule = {key for key in set(whole["allocation"]) | set(small["allocation"])
                     if whole["allocation"].get(key) != small["allocation"].get(key)}
-            self.assertEqual(rule, {"strata", "cases_per_iteration", "initial_samples", "mixed_samples", "unsolved_samples"})
+            # With forks, one more: the smoke forks a case at its first state only (what bounds its time).
+            forked = name != "plain"
+            self.assertEqual(rule, {"strata", "cases_per_iteration", "initial_samples", "mixed_samples", "unsolved_samples"}
+                             | ({"fork_max_states"} if forked else set()))
+            self.assertEqual(small["allocation"].get("fork_max_states"), 1 if forked else None)
+            self.assertNotIn("fork_max_states", whole["allocation"])
+            # Which branch gives a row is the arm's, not a matter of size.
+            self.assertEqual(small["forks"], whole["forks"])
 
 
 @unittest.skipIf(torch is None, "local torch needed")
@@ -324,6 +335,15 @@ class RunTests(unittest.TestCase):
                 self.assertEqual(sizes, [4, 4, 4, 4])                                  # mixed and unsolved screens of two, topped up
                 forked = [case for case, _payload in ForkStore(iteration_dir(config, 0) / "forks").iter()]
                 self.assertEqual(len(forked), 2)                                       # the two cases no sample solved
+                # What the update will teach of them: the forced correction that repairs each, a branch that
+                # ends above the rule's solved line.  (The stand-in's own episode is one state long, so the
+                # smoke's bound on the forked states leaves nothing out here.)
+                taught = rl_train.stored_forks(iteration_dir(config, 0), config.fork_settings())
+                self.assertEqual(sorted(str(payload["case"]) for payload in taught), sorted(forked))
+                for payload in taught:
+                    [row] = payload["better"]
+                    self.assertEqual((row["state"], row["tool"]), (0, "correct_measurements"))
+                    self.assertGreaterEqual(row["return"], allocation_training.settings(config).solved_return)
                 arm.phase(home, "forks", "update", smoke=True)
                 for shard in ("0/2", "1/2"):
                     arm.phase(home, "forks", "evaluate", shard=shard, smoke=True)
@@ -357,6 +377,53 @@ class RunTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "changed after the run was pinned"):
                 arm.status(home, "forks", smoke=True)
 
+    def test_a_forked_case_no_branch_repairs_gives_no_row(self) -> None:
+        """The first smoke of ``forks`` in small (2026-12-26): the adapter claims every case, and no forced call
+        repairs one.  The best branch of such a case is to declare it unresolved at once."""
+
+        class NeverRepairs(fixture._Scripted):
+            def act_forced(self, observation: dict, tool: str) -> dict:
+                # The stand-in's forced call is the case's true correction where the tool has one: not here.
+                with mock.patch.dict(fixture.REPAIRS, {key: [] for key in list(fixture.REPAIRS)}):
+                    return super().act_forced(observation, tool)
+
+        with tempfile.TemporaryDirectory() as folder:
+            home, _adapter, _dev = self._home(Path(folder))
+            greedy = mock.patch.object(rl_train, "greedy_policy_factory",
+                                       lambda config, adapter: (lambda: NeverRepairs(repair=False)))
+            with self._stand_ins(home), greedy, mock.patch("builtins.print"):
+                arm.phase(home, "forks", "rollout", smoke=True)
+                config = arm.load_config(home, "forks", smoke=True)
+                settings = config.fork_settings()
+                out = iteration_dir(config, 0)
+                forked = list(ForkStore(out / "forks").iter())
+                self.assertEqual(len(forked), 2)
+                for _case, payload in forked:
+                    record = payload["record"]
+                    self.assertLess(record["own"]["return"], -0.5)                     # the false claim
+                    carried_out = [branch for branch in record["branches"]
+                                   if branch["status"] == "ran" and branch.get("executed") and not branch.get("noop")]
+                    best = max(carried_out, key=lambda branch: branch["return"])
+                    self.assertEqual((best["tool"], best["action"]["arguments"]), ("finish", {"outcome": "unresolved"}))
+                    self.assertGreater(best["return"] - record["own"]["return"], settings.min_gain)
+                    self.assertLess(best["return"], settings.min_target_return)
+                    # Read on the returns alone that call is the case's row.  Under the floor the case has none.
+                    self.assertEqual([(item["tool"], item["action"]["arguments"]) for item in better_branches(record, settings.min_gain)],
+                                     [("finish", {"outcome": "unresolved"})])
+                    self.assertEqual(record["better"], [])
+                self.assertEqual(rl_train.stored_forks(out, settings), [])
+                report = arm.phase(home, "forks", "update", smoke=True)
+            # The update is the sampled rows': the forks add nothing to it, and it is none the worse for that.
+            self.assertTrue(report["integrity"]["ok"], report["integrity"])
+            self.assertIsNotNone(report["update"])
+            self.assertNotIn("one_step_forks", report["rows"])
+            self.assertFalse(report["rows"].get("supervised_rows"))
+            # The offline read still says what the search found: two cases forked, neither repaired by a forced step.
+            audit = arm.forks_read(home, "forks", 0, smoke=True)
+            self.assertEqual((audit["cases_forked"], audit["totals"]["own_episode_unrepaired"],
+                              audit["totals"].get("unrepaired_cases_one_forced_step_repairs", 0),
+                              audit["totals"].get("cases_with_a_better_branch", 0)), (2, 2, 0, 0))
+
     def test_the_looks_arm_forces_only_looks(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             home, _adapter, _dev = self._home(Path(folder))
@@ -366,6 +433,48 @@ class RunTests(unittest.TestCase):
             tools = {branch["tool"] for _case, payload in ForkStore(iteration_dir(config, 0) / "forks").iter()
                      for branch in payload["record"]["branches"]}
             self.assertEqual(tools, {"inspect"})
+
+    def test_a_smoke_forks_a_case_at_its_first_state_only(self) -> None:
+        """The run's rule forks every state of a case; its smoke's, the first.  The greedy stand-in here looks at
+        the estimate and then claims the case, so its own episode has two states and is not repaired."""
+        look = {"tool": "inspect", "arguments": {"view": "estimate"}}
+
+        class LooksThenClaims(fixture._Scripted):
+            def act(self, observation: dict) -> dict:
+                # The stand-in plays the case's script from its first state on: here the script is one look.
+                with mock.patch.dict(fixture.REPAIRS, {key: [look] for key in list(fixture.REPAIRS)}):
+                    return super().act(observation)
+
+        with tempfile.TemporaryDirectory() as folder:
+            home, _adapter, _dev = self._home(Path(folder))
+            greedy = mock.patch.object(rl_train, "greedy_policy_factory",
+                                       lambda config, adapter: (lambda: LooksThenClaims(repair=True)))
+            states: dict[bool, set] = {}
+            for smoke in (True, False):
+                config = arm.load_config(home, "forks", smoke=smoke)
+                payload = dict(config.as_dict())
+                if not smoke:
+                    # The run's own rule on the smoke's few cases (its draw by class needs the whole roster).
+                    payload["allocation"] = {**payload["allocation"], **arm.SMOKE["allocation"]}
+                    payload["allocation"].pop("strata")
+                    payload["samples_per_root"] = arm.SMOKE["samples_per_root"]
+                    payload["output_dir"] = str(Path(folder) / "whole")
+                    payload["baseline_evaluation"] = False
+                    config = MinimalRLConfig(**payload)
+                    config.validate()
+                self.assertEqual(allocation_training.settings(config).fork_max_states, 1 if smoke else None)
+                with self._stand_ins(home), greedy, mock.patch("builtins.print"):
+                    rl_train.run_phase(config, "rollout")
+                records = [payload["record"] for _case, payload in ForkStore(iteration_dir(config, 0) / "forks").iter()]
+                self.assertEqual(len(records), 2)
+                self.assertEqual([record["states"] for record in records], [2, 2])
+                states[smoke] = {branch["state"] for record in records for branch in record["branches"]}
+                # The forced correction repairs the case at either state.  A row is the later one: the own look
+                # before it leads there (``better_branches``), so the smoke, which stops at the first, has the
+                # first state's.
+                self.assertEqual([[item["state"] for item in record["better"]] for record in records],
+                                 [[0], [0]] if smoke else [[1], [1]])
+            self.assertEqual(states, {True: {0}, False: {0, 1}})
 
 
 def _bash() -> str | None:
@@ -483,9 +592,12 @@ class JobLoopTests(unittest.TestCase):
             short = self._run(bash, home, "smoke", "forks", V2AL_SMOKE_SECONDS="60")
             self.assertEqual(short.returncode, 0, short.stdout[-2000:] + short.stderr[-2000:])
             self.assertIn("the smoke's time is over at 0 rollout", short.stdout)
+            self.assertIn("smoke forks has 60 s a start", short.stdout)
             self.assertFalse((home / "fake_calls.jsonl").exists())
             done = self._run(bash, home, "smoke", "forks")
             self.assertEqual(done.returncode, 0, done.stdout[-3000:] + done.stderr[-3000:])
+            # Left to itself a start has ten minutes less than its job (submit.sh): 170 minutes with forks.
+            self.assertIn("smoke forks has 10200 s a start", done.stdout)
             found = [json.loads(line) for line in (home / "fake_calls.jsonl").read_text().splitlines()]
             self.assertEqual([item["operation"] for item in found if item["shard"] is None], ["rollout", "update", "evaluate"])
             self.assertEqual(len(found), 3 + 2 + 2)
@@ -498,6 +610,43 @@ class JobLoopTests(unittest.TestCase):
             # A phase that fails fails the smoke.
             (home / "fake_state.json").write_text(json.dumps({"iteration": 0, "phase": "rollout"}), encoding="utf-8")
             self.assertEqual(self._run(bash, home, "smoke", "forks", FAKE_FAIL="rollout:0/2").returncode, 1)
+            # Without forks a start has 95 minutes, and the looks arm has what the forks arm has.
+            for name, seconds in (("plain", 5700), ("looks", 10200)):
+                (home / "fake_state.json").write_text(json.dumps({"iteration": 1, "phase": "rollout"}), encoding="utf-8")
+                found = self._run(bash, home, "smoke", name)
+                self.assertEqual(found.returncode, 0, found.stdout[-2000:] + found.stderr[-2000:])
+                self.assertIn(f"smoke {name} has {seconds} s a start", found.stdout)
+
+    def test_a_smoke_is_submitted_with_the_time_its_arm_needs(self) -> None:
+        bash = _bash()
+        if bash is None or shutil.which("git") is None:
+            self.skipTest("bash and git are needed")
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            self._deployed(bash, home)
+            # A stand-in for sbatch: it keeps the arguments it got and answers with a job id.
+            (home / "bin" / "sbatch").write_bytes(
+                b'#!/usr/bin/env bash\nprintf \'%s\\n\' "$*" >>"$V2AL_HOME/sbatch_calls.txt"\n'
+                b'echo $((4000 + $(wc -l <"$V2AL_HOME/sbatch_calls.txt")))\n')
+            os.chmod(home / "bin" / "sbatch", 0o755)
+            script = home / "submit.sh"
+            script.write_bytes((HERE / "submit.sh").read_bytes().replace(b"\r\n", b"\n"))
+            env = {**os.environ, "V2AL_HOME": home.as_posix(), "PATH": (home / "bin").as_posix() + os.pathsep + os.environ["PATH"]}
+            env.pop("V2AL_SBATCH", None)
+            for stage in (("preflight", "c1", "/some/adapter"), ("smoke", "forks"), ("smoke", "looks"), ("smoke", "forks")):
+                done = subprocess.run([bash, script.as_posix(), *stage], capture_output=True, text=True, env=env, timeout=300)
+                self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr[-2000:])
+            calls = (home / "sbatch_calls.txt").read_text(encoding="utf-8").splitlines()
+            limits = {re.search(r"--job-name=v2al-(\S+)", call).group(1): re.search(r"--time=(\S+)", call).group(1) for call in calls}
+            # The check (no card), the smoke without forks, and the two with them; a stage with an id is not sent twice.
+            self.assertEqual(limits, {"check": "01:30:00", "smoke-plain": "01:45:00", "smoke-forks": "03:00:00", "smoke-looks": "03:00:00"})
+            self.assertEqual(len(calls), 4)
+            for call in calls[1:]:
+                self.assertIn("--dependency=afterok:4001", call)
+                self.assertIn("preemption=yes;requeue=true", call)
+                self.assertIn("--constraint=a100|h100|h200|rtx6000|b200", call)
+            # Nothing but the preflight and a smoke was asked for: no run.
+            self.assertFalse([call for call in calls if " run " in call])
 
     def test_a_job_takes_the_run_phase_by_phase_and_stops_at_the_rounds_asked_for(self) -> None:
         bash = _bash()

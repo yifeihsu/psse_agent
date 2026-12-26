@@ -1,11 +1,14 @@
 # Full-spectrum RL arm on adaptive rollout allocation
 
-**State (2026-12-26, 12:46 UTC): on torch at `3525b4d`, on the user's word. The shake-down has run on
-checkpoint-1408 of the SFT-v2.1 pass. The check passed. The smoke of `plain` completed a round in small
-(sampling, update, evaluation) through one preemption. The smoke of `forks` used up its time box inside the fork
-search: its update and its evaluation were not reached. No sampled episode and no fork branch repaired its case.
-No job of the cell is queued. No run is launched.**
-The record is section 11. The launch, like every later cluster step, needs the user's word.
+**State (2026-12-26, evening UTC): the run is held, on the user's word. No run was launched and no job of the
+cell is queued. The folder on torch stands at `3525b4d` with the shake-down's results on checkpoint-1408 of the
+SFT-v2.1 pass: the check passed; the smoke of `plain` completed a round in small through one preemption; the
+smoke of `forks` used up its time inside the fork search; no sampled episode and no fork branch repaired its case
+(section 11). After it the fork arms were changed on this machine only (section 12): a fork row now needs a
+branch that ends repaired and declared, and a smoke of an arm with forks forks a case at its first state only.
+The folder on torch is sealed with the earlier settings, so the change takes effect in a new folder at the next
+deploy.**
+The launch, like every later cluster step, needs the user's word.
 
 ## 1. What the arm is
 
@@ -19,7 +22,8 @@ Every round:
 3. **Stop** a case all four solve. **Top up** every other case to 8.
 4. **Fork** the cases none of whose 8 samples is solved (arms `forks` and `looks`).
 5. **Update** on the groups whose returns differ by 0.2 or more, plus one supervised row for every forked state
-   whose best branch returned more than going on could still reach.
+   with a branch that ends repaired and declared (a return of at least 0.55) and returns more than going on could
+   still reach. A forked case that no branch repairs gives no row.
 6. **Evaluate** after every fourth round on the 767 development cases (714 the true diagnosis repairs).
 
 | Arm | What is forced on an unsolved case |
@@ -28,7 +32,8 @@ Every round:
 | `looks` | only looks: the `inspect` the policy writes, and the looks at the phasors and at the spectra given whole |
 | `plain` | nothing: the allocation alone (the control) |
 
-The three configs are identical outside the forks (`test_arm.py` checks it).
+The three configs are identical outside the forks, and `forks` and `looks` give rows by the same rule
+(`test_arm.py` checks both).
 
 ## 2. Settings, and where each comes from
 
@@ -37,7 +42,8 @@ The three configs are identical outside the forks (`test_arm.py` checks it).
 | Rule | screen 4, mixed to 8, unsolved to 8, policy rows from a return spread of 0.2, plain GRPO's baseline | `psse_env/rl/allocation.py`; the user's word of 2026-12-25 |
 | Draw | one case of every `compound_class` a round | the same |
 | Forks | `min_gain` 0.1, a refused forced call ends its branch, looks that show nothing new are left out, a case whose greedy episode is within 0.1 of the best return is not forked | `research/hpc/minimal_rl_20261128/rl_stage_c1_from_sft.json` |
-| Fork rows | one weight per case of the step, the row bound scaled by the weight, KL on them too, no push above a call probability of 0.75 | the same |
+| Which branch gives a row | one whose episode returns at least 0.55, the line the rule calls solved (`forks.min_target_return`) | added 2026-12-26 on the user's word, after the first smoke of `forks` (sections 11 and 12) |
+| Fork rows | one weight per case of the step, the row bound scaled by the weight, KL on them too, no push above a call probability of 0.75 | `rl_stage_c1_from_sft.json` again |
 | Update | learning rate 1.5e-5, KL 0.04 to the start, clip 0.2 against the sampler, DAPO, 1 step while the optimizer is new and 8 a round after, gradient log on | G0 of `v2_probe_20261214`; the log is new |
 | Reward | the second contract's, with the charge for repeated tool errors | G0 |
 | Episode | 16 calls, 2 versions' tables, prompts up to 32,768 tokens | G0 |
@@ -50,6 +56,30 @@ ladder so that the arms differ in the forks alone. Changing it is one value (`AL
 **What is not filtered.** 34 of the roster's 512 cases are not repaired even by the true diagnosis (478 are).
 They stay in: the choice of cases reads no outcome. Such a case is unsolved in every sample, so it is forked each
 time it is drawn, without result (about 2 of a round's 32 cases).
+
+**Which branch gives a row.** Read on returns alone, a forked case that no branch repairs still has a best
+branch: to declare it unresolved at once. That ends above the failed own episode by the false claim it avoids and
+the actions it saves, so it was a row. The arm forks exactly the cases its samples did not solve, and from a start
+that repairs little nearly every row would be that call (section 11: the first smoke found nothing else). So a
+row now needs a branch whose whole episode returns 0.55 or more. Under this reward that is an episode that ends
+repaired and declared resolved: any other returns 0.5 at most. Three kinds of branch therefore give no row:
+
+- one that hands the case off ("unresolved"), whatever it saves;
+- one that repairs the case and does not say so (0.5 less its costs);
+- one that repairs and declares it but is charged enough for refused calls to fall under the line: more than
+  0.29 for an episode of 16 actions, which returns 0.84 before those charges.
+
+A row that stays is weighted by the same rule: how far its branch lies above what going on can still reach.
+What going on can still reach no longer counts a hand-off at a later state, so a repairing row that stood
+before one is now measured against the own return and weighs more, by that hand-off's margin. The line is the
+scalar return's and nothing else is read: the repaired flags stay in `fork_audit/`. The search is the same and
+costs the same. The harness's two `finish` calls are still tried at every state (they need no model call), so
+the audit still shows what a hand-off would have returned.
+
+**What the fork arms no longer train: when to declare a case unresolved.** The smoke showed a clear signal for
+it (a hand-off returned -0.01 to -0.28 where every claim of success returned -0.51 or less). That decision is
+one the project lists for RL (calibrated abstention). If it is to be trained it wants an arm of its own, named
+as such, so that its effect can be read apart from the repairs. None is built.
 
 ## 3. Data
 
@@ -78,6 +108,9 @@ A folder is bound to one adapter. A run from another checkpoint takes a folder o
 - A forked case is stored without its repaired flags and its class. The record as the fork code wrote it goes to
   `out/<arm>/fork_audit/`, which no update reads (`arm.py forks ARM ITERATION` reads it afterwards). Which rows are
   kept is decided on returns alone.
+- "Repaired" in the rule for a fork row is a line on the scalar return (0.55), the same line the rule draws for a
+  solved sample. The repaired flag is not read: a branch marked as repairing that returns under the line gives
+  no row, and one above it gives a row whatever its mark (`psse_env/minimal/test_forks.py`).
 - No tool is gated and no order is prescribed. `looks` restricts which calls the harness forces, from the tool's
   name alone; it does not say when the policy should look.
 
@@ -132,6 +165,41 @@ These rest on little: one case searched whole (three states), four evaluated cas
 were timed across a preemption. The B200 column scales the fork time by the two cards' seconds a call. A run
 takes whichever card the queue gives it.
 
+The floor on a fork row's branch (section 2) changes which branches give rows, not the search: the fork lines
+above stand. From a start like this one the `forks` arm would pay them for almost no row.
+
+### A smoke's size and time (changed 2026-12-26, section 12)
+
+A smoke draws 4 cases, screens each with 2 episodes and tops up to 4, updates once and evaluates 4 development
+cases. A smoke of `forks` or `looks` also forks every case none of whose samples is solved, **at its first state
+only** (`allocation.fork_max_states` 1). The first smoke of `forks` forked its cases whole and ran out of time.
+
+| Part of a smoke | Measured | On |
+| --- | --- | --- |
+| Sampling, 16 episodes | 9 min 46 s; about 14 min | B200 (four workers); RTX PRO 6000 (two workers) |
+| Update, 95 rows | about 27 min | B200, across a preemption (16 s a row) |
+| Evaluation, 4 cases, and the round's close | about 4 min | B200 |
+| The forks of a case's first state, every tool | 12.2, 15.0 and 16.6 min of one worker; 13 branches each | RTX PRO 6000, the three cases the first smoke began |
+| The same, looks only | 4.3 to 6.3 min of one worker; 2 branches each | the same branches |
+
+My estimates of a whole smoke from these, in minutes of one card. Only the first row of the first column is a
+measurement of a whole smoke (0.73 card-hours).
+
+| Smoke | B200 (four workers) | RTX PRO 6000 (two workers) | A card with one worker (A100, H100) | Time a start has | Job limit |
+| --- | --- | --- | --- | --- | --- |
+| `plain` | 44 (measured) | about 65 | 55 to 80 | 95 | 1 h 45 min |
+| `looks` | about 50 | 75 to 80 | 70 to 110 | 170 | 3 h |
+| `forks`, all four cases forked | 55 to 60 | 90 to 100 | 90 to 150 | 170 | 3 h |
+
+The RTX column takes 24 s an update row (the earlier arms' figure on that card). The one-worker column is not
+measured at all: such a card runs each process alone, and I took its seconds a call and a row between the
+B200's and the RTX PRO 6000's; a slower card would not fit. A smoke ends itself ten minutes before its job's
+limit and writes its read-outs; one that is cut off goes on from its files when it is submitted again. A
+preempted smoke starts again with its whole time. No card type is asked for.
+
+What the bound leaves out of a smoke: branches at later states, which replay the calls before them. The first
+smoke ran 94 of those (states 1 to 4) and none drifted from the own episode.
+
 ## 7. Order of work (each step on the user's word)
 
 On this machine, with a live SSH master:
@@ -144,8 +212,8 @@ On torch:
 
 ```bash
 C=/scratch/yx3882/v2_alloc_20261226/source/research/hpc/v2_alloc_20261226
-bash $C/submit.sh preflight NAME /path/to/adapter     # check (no card), then the smoke of the plain arm
-bash $C/submit.sh smoke forks                         # optional: what a fork branch costs on the model
+bash $C/submit.sh preflight NAME /path/to/adapter     # check (no card), then the smoke of the plain arm (1 h 45 min at most)
+bash $C/submit.sh smoke forks                         # before a run of forks: a round in small with forks (3 h at most)
 bash $C/status.sh                                     # read-only, at any time
 bash $C/submit.sh launch forks 8                      # the run: 8 rounds, links of 12 h one after the other
 bash $C/submit.sh old300 forks baseline               # the old cases, for the start and later for a round
@@ -153,6 +221,12 @@ bash $C/submit.sh old300 forks baseline               # the old cases, for the s
 
 A link goes on from the run's manifest; one that finds the rounds done exits at once. `launch forks 12` later
 continues the same run. A failed stage is submitted again after removing `jobs/<name>.id`.
+
+**The next deploy takes a new folder.** `/scratch/yx3882/v2_alloc_20261226` is bound to checkpoint-1408 and its
+six configs are sealed with the fork settings of the shake-down. The settings of section 12, like any other
+starting adapter, need a folder of their own: `V2AL_HOME=/scratch/yx3882/<a new folder>` for the deploy and for
+every `submit.sh` and `status.sh` call there (section 4). The deploy sends the roster again (an archive of 83
+MB). The jobs are named `v2al-*` in every folder, and a deploy is refused while one is queued.
 
 The check stage needs no card and starts within seconds. Besides the tests, the pin and the driver's check it
 looks up the base model's config and weights the way the loader does, in the model cache the job's environment
@@ -164,7 +238,7 @@ run); an `HF_HOME` in the environment of the shell that submits is not used.
 
 Checked on this machine:
 
-- `test_arm.py` (13 tests): the roster's choice and its refusals; the three configs; the look-up of the base
+- `test_arm.py` (13 tests then, 16 since section 12): the roster's choice and its refusals; the three configs; the look-up of the base
   model's files (found at the pinned revision; a cache without the model, a snapshot without weights and one of
   another model refused); a pinned smoke round of the
   `forks` arm through the real driver with the driver's stand-ins for the model (shards, the closing call, forks
@@ -185,6 +259,22 @@ itself, and what a fork branch costs on the real model. The shake-down on torch 
 its middle, the evaluation, and the fork search with a file for every branch. Still not checked on the real
 model: the close of a round that holds fork records, the update on fork rows, the `looks` arm, a round at full
 size, and a run's 12-hour links.
+
+Added with the change of section 12, on this machine (stand-ins for the model, as above):
+
+- The floor: both fork arms carry it at the rule's solved line, and a smoke carries its arm's. A forked case
+  that no forced call repairs gives no row, where the returns alone would have made "declare it unresolved" its
+  row; the update then runs on the sampled rows and passes its checks; the audit still counts the cases forked
+  and unrepaired. A case that a forced correction repairs gives its row as before.
+- The bound: with a greedy episode of two states the run's rule forks both and its smoke the first; the first
+  state's branches are the same branches in the same order, bound or not; the round's record names the bound
+  where it is set and holds nothing of it where it is not, so the records of rounds made before it still verify.
+- The limits: `submit.sh` against a stand-in for `sbatch` asks 1 h 45 min for the smoke of `plain` and 3 h for a
+  smoke of `forks` or `looks`, each after the check, with the preemption comment and no single card type; the
+  stage gives a start 95 and 170 minutes.
+- Not checked: the changed smoke on the real model. Whether a smoke exercises the update **on fork rows** is not
+  in the cell's hands: it needs a branch that repairs, which the model finds or does not. A smoke on a start
+  that repairs nothing shows the close with fork records and an update without fork rows.
 
 ## 9. Local dry runs (2026-12-26)
 
@@ -335,3 +425,51 @@ to torch and submit its shake-down on the step-1,408 checkpoint, with no eight-r
   same policy continues every branch.
 - **Not started**: the run (`submit.sh launch`), the old 300 cases, the smoke of `looks`, a second smoke of
   `forks`. No job of the cell is queued (12:46 UTC).
+
+## 12. After the shake-down: the run held, the fork arms changed on this machine (record)
+
+2026-12-26, on the user's word ("Hold and fix forks: Launch nothing; fork rows only from repairing branches,
+local work only", to the question whether to hold the eight-round run and change the forks arm locally so that
+only branches that repair a case give training rows, with nothing submitted to the cluster):
+
+- **Held.** No run is launched, from this folder or another. Nothing was submitted, deployed or cancelled after
+  the shake-down, and this section's changes were made and tested on this machine only.
+- **A fork row needs a branch that ends repaired and declared.** `FORKS` in `arm.py` carries
+  `min_target_return`, set to the rule's `solved_return` (0.55), for `forks` and for `looks`. It is an existing
+  setting of the fork code (`psse_env/minimal/forks.py`, `better_branches`): a branch under the line is no
+  candidate at its state. What falls under it, and what the arms no longer train, is in section 2. Read with it,
+  the first smoke's records give no row at all: none of its 133 branches returned more than -0.01, and the two
+  rows of the case searched whole were both "unresolved". The driver's example
+  (`research/minimal_env/rl_allocation_v2_forks_config_example.json`) carries the same line.
+- **A smoke of an arm with forks forks a case at its first state only.** `allocation.fork_max_states` is new
+  (`psse_env/rl/allocation.py`; the driver builds a planner for it,
+  `research/minimal_env/allocation_training.py`, `ForkPlan`). It counts the states the fork code asks about and
+  reads nothing of the case. The run's configs leave it out: a repair can lie at any state. The smoke's configs
+  of `forks` and `looks` set it to 1. Its sizes and my estimates of its time are in section 6.
+- **A smoke's time.** A start of the `plain` smoke has 95 minutes (it had 80) in its job of 1 h 45 min. A start
+  of a smoke with forks has 170 minutes in a job of 3 h (it had 80 in 1 h 45 min).
+- **The check stage reads every smoke's config** (it read the plain one's), so a smoke config the driver refuses
+  is found by the job without a card.
+- **Unchanged**: the `plain` arm and its smoke, apart from the time; the fork search of a run and what it costs;
+  the rule that weights a row (section 2 says where a weight comes out larger); the roster; the update.
+- **Checked** (section 8 has what each test reads): `test_arm.py` 16 tests, the four modules the check stage
+  runs 52 tests, the driver's and the fork code's own suites 67 tests, all passing on this machine; the scripts
+  parse and hold no carriage return; the changed Python files compile under Python 3.12, the jobs' version. The
+  driver's check of the six configs on the real roster and the 767 development cases found no problem (4 cases
+  drawn for a smoke and 8 to 16 episodes; 32 for a run and 128 to 256; the bound in the two fork smokes and
+  nowhere else). A dry round of the changed smoke configs on real roster cases with stand-in
+  policies, as in section 9: 4 cases, 14 episodes, two cases unsolved and forked. `forks`: 26 branches, 13 at the
+  first state of each case (the dry run of section 9 had 52 at 4 states). `looks`: 4 branches, 2 at the first
+  state of each case, every one an `inspect` (it had 10). In both, each forked case gives one row, from a branch
+  that returns 0.94 or more; the update with the two rows passes its checks, the stored fork records hold no
+  repaired flag, and the run stands at the next round. As in section 9, the stand-in goes on along the true
+  path after a forced call, so what its forks repair says nothing about the model; the case that nothing
+  repairs is in `test_arm.py`.
+- **What this does not change.** The `forks` arm is still not shown end to end on the real model. From a start
+  that repairs as little as checkpoint-1408 its search costs what section 6 says (24 to 35 card-hours a round on
+  the usual card) and would now give almost no row; it is an arm for a start that repairs a fair share of cases.
+- **The folder on torch still holds the earlier fork arms.** `/scratch/yx3882/v2_alloc_20261226` is sealed at
+  `3525b4d`: `submit.sh launch forks` there would run the arm as it was, rows from hand-offs included. A run or
+  a smoke of `forks` or `looks` under this section's settings goes from a new folder (section 7).
+- **Not done, and nothing of it is prepared**: any cluster step; an arm that trains when to declare a case
+  unresolved; a bound on how many cases a round forks.

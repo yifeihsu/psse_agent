@@ -116,6 +116,10 @@ class AllocationSettings:
     #: A look changes nothing in the operator's model, so such a fork tests what the policy does with evidence
     #: it did not ask for, at a fraction of the branches.
     fork_looks_only: bool = False
+    #: Fork only the first this many states of a case's own episode (``None``: every state; needs
+    #: ``forks.enabled``).  It bounds what a case's forks cost by a count the run fixes beforehand, and it reads
+    #: nothing of the case.  It is a smoke's setting: a repair can lie at any state, so a run leaves it out.
+    fork_max_states: int | None = None
 
     @classmethod
     def from_mapping(cls, payload: Mapping[str, Any] | None) -> "AllocationSettings":
@@ -156,6 +160,8 @@ class AllocationSettings:
         for name in ("fork_unsolved", "fork_looks_only"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"allocation.{name} must be true or false")
+        if self.fork_max_states is not None:
+            _integer(self.fork_max_states, "fork_max_states", minimum=1)
         strata = dict(self.strata)
         unknown = sorted(set(strata) - {"key", "per_stratum", "counts"})
         if unknown:
@@ -188,8 +194,12 @@ class AllocationSettings:
                     *[int(rung) for rung in self.unsolved_samples]])
 
     def as_dict(self) -> dict[str, Any]:
-        return {name: (list(value) if isinstance(value, tuple) else dict(value) if isinstance(value, Mapping) else value)
-                for name, value in ((name, getattr(self, name)) for name in self.__dataclass_fields__)}
+        found = {name: (list(value) if isinstance(value, tuple) else dict(value) if isinstance(value, Mapping) else value)
+                 for name, value in ((name, getattr(self, name)) for name in self.__dataclass_fields__)}
+        # Left out when unset: a round's record written before the setting existed is then still this rule's.
+        if found["fork_max_states"] is None:
+            del found["fork_max_states"]
+        return found
 
 
 @dataclass(frozen=True)

@@ -21,12 +21,21 @@ suites of ``minimal_env_v2``).  The label shapes the draw and the report's table
 reads.
 
 Forks beside it (``forks.enabled``).  ``fork_unsolved`` makes them on the cases whose samples hold no solved
-episode; ``fork_looks_only`` keeps, of the calls planned at a state, only the looks.  The forks of an allocation
+episode; ``fork_looks_only`` keeps, of the calls planned at a state, only the looks; ``fork_max_states`` forks only
+the first states of a case's own episode (a smoke's bound on what its forks cost).  The forks of an allocation
 run keep the scalar boundary of its samples: a forked case is stored without its repaired flags and its class
 (set to null and ``unknown``), and the record as the fork code wrote it goes to ``fork_audit/`` under the run's
 folder, which no update reads (``fork_audit`` reads it afterwards).  Which rows are kept is decided on returns
 alone, as it always was.  Every finished branch of a case that is not done yet is kept under the same folder, so
 a preempted rollout goes on at the branch it was in (``psse_env.minimal.forks.kept_branch``).
+
+Which branches give a row (``forks.min_target_return``).  Read on returns alone, a forked case that no branch
+repairs still has a best branch: declaring it unresolved at once, which ends above the own failed episode by the
+false claim and the actions it saves.  With ``fork_unsolved`` nearly every forked case is of that kind when the
+policy repairs little, and the rows then teach an earlier "unresolved" and no repair (the smoke of 2026-12-26:
+133 branches of three cases, none repaired; on the case that was searched whole both kept branches were that
+call).  A floor at the rule's own line, ``forks.min_target_return`` equal to ``allocation.solved_return``, keeps
+the rows of the branches that end repaired and declared, and no others; it reads the return and nothing else.
 
 The same code runs both contracts: the environment is the run's (``config.contract``).  Under the first contract
 every stored observation is checked against the closed field list of the scalar records; the second contract has
@@ -95,6 +104,8 @@ def settings(config: Any) -> AllocationSettings:
         raise ValueError("allocation.fork_unsolved names the cases the forks are made on: set forks.enabled")
     if found.fork_looks_only and not forks.enabled:
         raise ValueError("allocation.fork_looks_only names the calls the forks force: set forks.enabled")
+    if found.fork_max_states is not None and not forks.enabled:
+        raise ValueError("allocation.fork_max_states names the states the forks are made at: set forks.enabled")
     if forks.enabled and (forks.argument_samples or forks.own_tool_samples):
         # A forced call a sampling policy writes is not a function of the state, so its branch cannot be kept
         # across a preemption, and the forks of an allocation run are kept branch by branch.
@@ -338,20 +349,48 @@ def fork_audit(config: Any, iteration: int) -> dict[str, Any]:
     return {"iteration": int(iteration), "cases_forked": len(records), **(summarize_forks(records) if records else {})}
 
 
-class LooksOnly:
-    """A fork planner (``psse_env.minimal.forks.fork_case``): every state is forked, and of the calls planned
-    there only the looks are kept.
+class ForkPlan:
+    """A fork planner (``psse_env.minimal.forks.fork_case``) for the two settings of the block that shape a
+    case's forks.  One is built for every case.
 
-    It reads the planned calls' tool names and nothing else: not the observation, not the policy's own call.
-    A look is the ``inspect`` the policy writes itself (it chooses the view) and, under ``minimal_env_v2``, the
-    look at the phasors and the look at the spectra the harness gives whole.
+    ``looks_only`` (``allocation.fork_looks_only``): of the calls planned at a state only the looks are kept.  A
+    look is the ``inspect`` the policy writes itself (it chooses the view) and, under ``minimal_env_v2``, the look
+    at the phasors and the look at the spectra the harness gives whole.
+
+    ``max_states`` (``allocation.fork_max_states``): only the first that many states of the own episode are
+    forked (``None``: every state).  The fork code asks about the states in their order, once each, so the count
+    of the questions is the state's position.
+
+    It reads the planned calls' tool names and how many states it was asked about, and nothing else: not the
+    observation, not the policy's own call.
     """
 
+    def __init__(self, *, looks_only: bool = False, max_states: int | None = None) -> None:
+        self.looks_only = bool(looks_only)
+        self.max_states = None if max_states is None else int(max_states)
+        self.asked = 0
+
     def visit(self, observation: Mapping[str, Any], action: Any) -> bool:
-        return True
+        self.asked += 1
+        return self.max_states is None or self.asked <= self.max_states
 
     def select(self, observation: Mapping[str, Any], own_action: Any, plan: Sequence[Any]) -> list[Any]:
-        return [entry for entry in plan if entry[0] == INSPECT]
+        return [entry for entry in plan if entry[0] == INSPECT] if self.looks_only else list(plan)
+
+
+class LooksOnly(ForkPlan):
+    """Every state is forked, and of the calls planned there only the looks are kept (:class:`ForkPlan`)."""
+
+    def __init__(self) -> None:
+        super().__init__(looks_only=True)
+
+
+def fork_planner(found: AllocationSettings) -> Callable[[], ForkPlan] | None:
+    """What builds a case's planner under the block's settings; ``None`` where they leave the fork code's plan as
+    it is (every state, every planned call)."""
+    if not found.fork_looks_only and found.fork_max_states is None:
+        return None
+    return lambda: ForkPlan(looks_only=found.fork_looks_only, max_states=found.fork_max_states)
 
 
 # ------------------------------------------------------------------ the record
@@ -473,7 +512,8 @@ def score_groups(config: Any, iteration: int, store: TrajectoryStore
     return groups, scores
 
 
-__all__ = ["LooksOnly", "NOT_RECORDED", "RECORD_FILE", "ScalarForkStore", "TRUTH_FIELDS", "collect", "decide", "draw",
-           "fork_audit", "fork_audit_dir", "fork_store", "held", "is_scalar", "pending", "sample", "scalar_fork_rows",
+__all__ = ["ForkPlan", "LooksOnly", "NOT_RECORDED", "RECORD_FILE", "ScalarForkStore", "TRUTH_FIELDS", "collect", "decide",
+           "draw", "fork_audit", "fork_audit_dir", "fork_planner", "fork_store", "held", "is_scalar", "pending", "sample",
+           "scalar_fork_rows",
            "scalar_fork_summary", "scalar_payload", "score_groups", "seal", "settings", "signature", "strata_of", "summary",
            "unsolved", "validate_trajectory", "verify"]

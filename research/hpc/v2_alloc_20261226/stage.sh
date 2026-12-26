@@ -7,7 +7,8 @@
 # One stage of the full-spectrum allocation arm (research/hpc/v2_alloc_20261226; README.md beside this file).
 #
 #   stage.sh check NAME ADAPTER [BASELINE_FROM]   no card: the receipts, the code's tests, the pin, the driver's check
-#   stage.sh smoke ARM                            one card: one round in small, cut off when its time is over
+#   stage.sh smoke ARM                            one card: one round in small (forks at a case's first state only),
+#                                                 cut off when its time is over
 #   stage.sh run ARM ROUNDS                       one card: the run from where its manifest stands, up to ROUNDS rounds
 #   stage.sh old300 ARM LABEL                     one card: one adapter of the run on the 300 first-contract cases
 #
@@ -138,18 +139,28 @@ case "$stage" in
     # The anchor and the six configs by name: a smoke leaves read-outs beside them that are not pinned.
     sha256sum out/anchor.json out/{forks,looks,plain}.json out/smoke_{forks,looks,plain}.json >audit/pinned.sha256
     for one in forks looks plain; do arm check "$one" >"audit/check-$one.json"; done
-    arm check plain --smoke >audit/check-smoke.json
+    # Every smoke's config too: a smoke of an arm with forks holds a setting its arm does not (the bound on the
+    # forked states), and a config the driver refuses should be found here and not by a card job.
+    for one in forks looks plain; do arm check "$one" --smoke >"audit/check-smoke-$one.json"; done
     echo "pinned: $(cat out/anchor.json | head -c 400)"
     ;;
  smoke)
     # One card, a round of the arm's smoke config, phase after phase, cut off when the time is over.  What it
     # is for: the first sampled episodes, fork branches, update rows and evaluated cases on the real model, and
     # what each costs.  A cut is not a failure: the read-outs below say how far it came.
+    # The time one start has, ten minutes under the job's limit (submit.sh): 95 minutes without forks, 170 with
+    # them.  By the costs measured 2026-12-26 a round in small without forks is about 65 minutes on a card with
+    # two workers (44 were measured on one with four), and the forks of four cases at their first state add at
+    # most 35 (README, section 6).
     name=${1:?arm}
     receipts
     sha256sum --quiet -c audit/pinned.sha256
     gpu_setup
-    deadline=$((SECONDS + ${V2AL_SMOKE_SECONDS:-4800}))
+    box=5700
+    [[ "$name" == plain ]] || box=10200
+    box=${V2AL_SMOKE_SECONDS:-$box}
+    echo "$(date -Is) smoke $name has $box s a start"
+    deadline=$((SECONDS + box))
     while true; do
         state=$(arm status "$name" --smoke)
         read -r it operation <<<"$state"
