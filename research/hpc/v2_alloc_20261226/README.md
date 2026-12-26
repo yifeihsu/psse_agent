@@ -1,0 +1,165 @@
+# Full-spectrum RL arm on adaptive rollout allocation
+
+**State (2026-12-26): built and checked locally. Not deployed. Nothing of it is on the cluster and no job has
+been submitted.** Every cluster step below (deploy, preflight, launch) needs the user's word.
+
+## 1. What the arm is
+
+One run of the RL driver (`research/minimal_env/rl_train.py`) under `minimal_env_v2`, from a supervised adapter
+of that contract (SFT-v2.1; which checkpoint is named when the run is pinned).
+
+Every round:
+
+1. **Draw** one training case of each of the 32 error classes (32 cases).
+2. **Screen** each with 4 sampled episodes.
+3. **Stop** a case all four solve. **Top up** every other case to 8.
+4. **Fork** the cases none of whose 8 samples is solved (arms `forks` and `looks`).
+5. **Update** on the groups whose returns differ by 0.2 or more, plus one supervised row for every forked state
+   whose best branch returned more than going on could still reach.
+6. **Evaluate** after every fourth round on the 767 development cases (714 the true diagnosis repairs).
+
+| Arm | What is forced on an unsolved case |
+| --- | --- |
+| `forks` | every other tool, once, at every state of the adapter's greedy episode (the fork arm of the first contract) |
+| `looks` | only looks: the `inspect` the policy writes, and the looks at the phasors and at the spectra given whole |
+| `plain` | nothing: the allocation alone (the control) |
+
+The three configs are identical outside the forks (`test_arm.py` checks it).
+
+## 2. Settings, and where each comes from
+
+| Block | Setting | From |
+| --- | --- | --- |
+| Rule | screen 4, mixed to 8, unsolved to 8, policy rows from a return spread of 0.2, plain GRPO's baseline | `psse_env/rl/allocation.py`; the user's word of 2026-12-25 |
+| Draw | one case of every `compound_class` a round | the same |
+| Forks | `min_gain` 0.1, a refused forced call ends its branch, looks that show nothing new are left out, a case whose greedy episode is within 0.1 of the best return is not forked | `research/hpc/minimal_rl_20261128/rl_stage_c1_from_sft.json` |
+| Fork rows | one weight per case of the step, the row bound scaled by the weight, KL on them too, no push above a call probability of 0.75 | the same |
+| Update | learning rate 1.5e-5, KL 0.04 to the start, clip 0.2 against the sampler, DAPO, 1 step while the optimizer is new and 8 a round after, gradient log on | G0 of `v2_probe_20261214`; the log is new |
+| Reward | the second contract's, with the charge for repeated tool errors | G0 |
+| Episode | 16 calls, 2 versions' tables, prompts up to 32,768 tokens | G0 |
+
+**Why the ladder ends at eight.** The driver's example takes a case nothing solved in 8 samples to 16. Here such a
+case goes to the forks instead. By my estimate from G0's two rounds, the second rung would cost about 100 episodes
+and their update rows a round (about 12 cases x 8) to spare the forks one to three cases. `plain` has the same
+ladder so that the arms differ in the forks alone. Changing it is one value (`ALLOCATION` in `arm.py`).
+
+**What is not filtered.** 34 of the roster's 512 cases are not repaired even by the true diagnosis (478 are).
+They stay in: the choice of cases reads no outcome. Such a case is unsolved in every sample, so it is forked each
+time it is drawn, without result (about 2 of a round's 32 cases).
+
+## 3. Data
+
+- **Training roster** (`output/v2_alloc_20261226/data`, 298 MB, not in git; built by `arm.py roster`): 512 cases,
+  16 of each class, from the 2,872 training cases of the SFT-v2.1 selection. None of the 192 cases that pass held
+  out. No case shares an id, a physical fingerprint or its readings with any of the 767 development cases. One
+  case a class a round, so 16 rounds pass before a case repeats. `roster.json` names every case and the digests of
+  its sources; `SHA256SUMS` is checked at every job start.
+- **Development suite**: `/scratch/yx3882/minimal_v2_sft_20261207/data/suites/dev` (on torch already, read in place).
+- **Old cases**: `/scratch/yx3882/compound_rl_20261107/data/suites/ieee14_dev300.json` (stage `old300`).
+
+## 4. The starting adapter
+
+Not chosen here. `submit.sh preflight NAME ADAPTER` names it: the stage copies the adapter's files into
+`frozen/NAME` (a supervised pass that is still running rotates its checkpoints away), writes the three arms'
+configs and `out/anchor.json`. From then on every phase refuses another adapter, roster or config.
+
+## 5. No rule and no truth in the training path
+
+- The rule reads a sample's scalar return and the tokens the policy sampled. The class label is read by the draw
+  and by the report's table by class, and is in no record the update reads.
+- Sampled episodes are stored scalar-only: observations, calls, sampling records, one return.
+- A forked case is stored without its repaired flags and its class. The record as the fork code wrote it goes to
+  `out/<arm>/fork_audit/`, which no update reads (`arm.py forks ARM ITERATION` reads it afterwards). Which rows are
+  kept is decided on returns alone.
+- No tool is gated and no order is prescribed. `looks` restricts which calls the harness forces, from the tool's
+  name alone; it does not say when the policy should look.
+
+## 6. What a round costs (my estimates, not measurements of this cell)
+
+From G0, G1 and G2 on the same contract (10.95 s a model call, 24 s an update row) and from the plan sizes
+measured on 64 roster cases without a model (12.1 planned branches a state when every other tool is forced, 2.0
+when only looks are).
+
+| Part | One card | Basis |
+| --- | --- | --- |
+| Rollouts, about 240 episodes | about 2.5 h | G0: 256 episodes in 2 h 33 min on an RTX PRO 6000 |
+| Forks, about 12 cases, `forks` | 15 to 22 process-hours, so 5 to 11 h | about 400 to 600 model calls a case |
+| Forks, about 12 cases, `looks` | 3 to 4 process-hours, so 1 to 2 h | about 90 to 110 model calls a case |
+| Update, about 1,000 rows | 7 to 10 h | G1, G2: 7.3 to 8.1 card-hours unbroken; G0: 10.2 with eight starts |
+| Evaluation, every fourth round | 2 to 4 h | 767 cases, about 8 process-hours |
+
+A round is therefore about 15 to 21 card-hours for `forks`, 11 to 14 for `looks`, 10 to 13 for `plain`; eight
+rounds about 130 to 180, 95 to 120 and 85 to 110, with the baseline and two evaluations. The smoke measures the
+first three lines on the real model before a run is launched.
+
+## 7. Order of work (each step on the user's word)
+
+On this machine, with a live SSH master:
+
+```bash
+bash research/hpc/v2_alloc_20261226/deploy_from_windows.sh <commit40>
+```
+
+On torch:
+
+```bash
+C=/scratch/yx3882/v2_alloc_20261226/source/research/hpc/v2_alloc_20261226
+bash $C/submit.sh preflight NAME /path/to/adapter     # check (no card), then the smoke of the plain arm
+bash $C/submit.sh smoke forks                         # optional: what a fork branch costs on the model
+bash $C/status.sh                                     # read-only, at any time
+bash $C/submit.sh launch forks 8                      # the run: 8 rounds, links of 12 h one after the other
+bash $C/submit.sh old300 forks baseline               # the old cases, for the start and later for a round
+```
+
+A link goes on from the run's manifest; one that finds the rounds done exits at once. `launch forks 12` later
+continues the same run. A failed stage is submitted again after removing `jobs/<name>.id`.
+
+## 8. What was checked, and what was not
+
+Checked on this machine:
+
+- `test_arm.py` (9 tests): the roster's choice and its refusals; the three configs; a pinned smoke round of the
+  `forks` arm through the real driver with the driver's stand-ins for the model (shards, the closing call, forks
+  on the unsolved cases, the update under the arm's own settings, the evaluation); the `looks` arm forcing looks
+  only; the job loop of `stage.sh` with a stand-in for `arm.py` (the order of the calls for the baseline and three
+  rounds, a failed shard, a changed source).
+- The driver's own tests for the pieces this cell leans on (`psse_env/rl/test_allocation.py`,
+  `psse_env/minimal/test_forks.py`, `research/minimal_env/test_allocation_training.py`).
+- The real roster through the driver's check with the real development suite, and a smoke round of the `forks`
+  and of the `looks` arm on real roster cases with stand-in policies (section 9).
+- The new and changed Python files compile under Python 3.12 (the jobs' interpreter is 3.12; this machine's 3.13).
+
+Not checked: the real model (first met by the smoke), the cluster's scheduler and file system, the deploy against
+torch, and what a fork branch costs on the real model (the smoke of `forks` or `looks` measures it).
+
+## 9. Local dry runs (2026-12-26)
+
+- **Roster.** `arm.py roster` on the local training suite and the supervised pass's `selection_cases.json`
+  (sha256 `66cdfff3...`): 512 cases, 478 of them repaired by the true diagnosis, no repeat inside the roster
+  (ids, fingerprints, readings), none shared with the 767 development cases.
+- **The driver's check on it**, with the 767 development cases and their reference: no problem found; 32 cases
+  drawn for the first round, one of every class; 128 screen episodes a round and at most 256; no case in both
+  suites; every development case in the reference.
+- **A smoke round on real cases**, both fork arms, through `arm.py`'s phases (two rollout shards, the closing call,
+  the update, the evaluation), with stand-in policies and the driver tests' tiny model. 4 roster cases, 14
+  episodes: one case solved in the screen, one mixed, two unsolved, and those two forked. `forks`: 52 branches at
+  4 states (13 a state), 8 of them refused by the environment. `looks`: 10 branches (2.5 a state), every one an
+  `inspect`. In both the stored fork records hold no repaired flag, the update with its fork rows passes the
+  integrity checks, and the run stands at the next round. The stand-in's greedy policy goes on along the true
+  path once any forced call takes it off its script, so what its forks repair says nothing about the model.
+- **Plan sizes**, no model: on 64 roster cases (2 a class), with an own episode that follows the truth-built
+  sequence and leaves its last correction out, the fork code plans 12.1 branches a state when every other tool is
+  forced and 2.0 when only looks are. 1,258 of the 3,206 planned calls are given whole (both outcomes of
+  `finish`, both reductions, the two auxiliary looks) and need no model call for the forced step.
+
+## 10. Files
+
+| File | What it is |
+| --- | --- |
+| `arm.py` | the roster, the pin, the configs, the phases, the read-outs |
+| `read_status.py` | a run's files in a few numbers a round; standard library only, so a login node can run it |
+| `stage.sh` | one Slurm stage: `check`, `smoke`, `run`, `old300` |
+| `submit.sh` | submits stages: `preflight`, `smoke`, `launch`, `old300` |
+| `status.sh` | read-only: the cell's jobs and each arm's place |
+| `deploy_from_windows.sh`, `deploy_remote.sh` | the source at a commit and the roster, to torch |
+| `test_arm.py` | the tests above |
