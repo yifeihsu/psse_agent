@@ -80,6 +80,51 @@ Resubmitting a pass under way without stopping its running link: cancel the wait
 `SFT_AFTER_ANY_JOB=<running link> bash submit_cell.sh all base`. The new links wait until that link has ended; cancel
 it while it sits in the queue after a preemption and they take over from its newest checkpoint.
 
+## When The Adapter Collapses (2026-12-26)
+
+The base pass lost its adapter at step 1,764, 36 steps into a stint: the training loss went from 0.13 to 7.4 in one
+step and stayed above 3 for eighty steps, and the validation loss at step 1,792 was 3.51 with 14% token accuracy
+(0.177 and 93% at step 1,664). The weights stayed finite and moved little; what moved was the top of the model (layer
+47 moved 4.8 times its usual 128-step movement, layers 0 to 27 as usual). The pass ran on from there: each start
+resumes from the newest checkpoint, and the start after the collapse pruned the checkpoints just before it, so the
+newest good one left was 1,664.
+
+`psse_env/sft/collapse_guard.py` ends a stint at such a collapse. `SFT_COLLAPSE_GUARD` is on by default in
+`cell.env`, which every start reads, so links already queued take it up at their next start. To turn it off for
+those links, change that default in the deployed `cell.env`: a variable set at a later submission does not reach
+them.
+
+- **The rule.** Past step 64: each of the last 4 training losses is at or above 2.0 and at or above ten times the
+  median of the 64 steps before them; or a loss or a gradient norm is not finite (the trainer logs the loss of such a
+  step as zero, so the gradient norm is what shows it). 2.0 is well above what the untrained model loses on these
+  rows (about 1.2): the rule asks for an adapter that does harm, four steps running. On the pass's first 1,896 steps
+  it finds step 1,767, the fourth step of the collapse, and nothing else.
+- **What it is meant to miss.** The losses of 0.8 to 2.0 over steps 420 to 429 of the same pass, after which the
+  validation loss went from 0.119 (step 384) to 0.255 (step 512): those steps ran twice (a stint from checkpoint
+  320, then one from 416) and the loss rose both times, to a mean of 0.73 and of 1.25. Ending a stint there would
+  only meet them again. A slow rise is not found either. These are for a person reading the loss.
+- **What it does.** Every rank stops at that step, with no validation and no save. Rank 0 moves the checkpoints from
+  six steps before the first raised loss on into `training/collapse_guard/` (nothing is deleted: about 0.8 GB a
+  checkpoint, left for a person to remove), appends the event to `training/collapse_guard/events.jsonl`, and sends
+  TERM to the shell that runs the batch script. The link then exits 143 through the stage script's own TERM trap,
+  which records no failure, and the next link replays from the newest checkpoint left. (A real preemption on this
+  cluster does not go through that trap: the job is killed thirty seconds after the notice and requeued. A link
+  ended by the guard shows as FAILED with exit code 143.)
+- **Counting.** A second collapse within 32 steps of an earlier one is replayed from at least 64 steps further
+  back. A third at one place, or the seventh of the pass wherever it is, ends as a failure: the link exits 1, the
+  stage script writes `training.failed`, and every later link stops at once until a person clears it.
+  `events.jsonl` carries the count: move it away to start again.
+- **What it does not do.** It changes nothing of what is trained: the same rows in the same order at the same
+  learning rate. If a collapse repeats on replay, that is the finding, and what to change is a person's choice.
+- **Each start prints** `[collapse guard] on: ...` with whether it found the batch shell it would signal. Where it
+  finds none, a collapse ends as a failure at the first event.
+- The numbers are `PSSE_SFT_COLLAPSE_GUARD_WINDOW`, `_BASELINE`, `_FACTOR`, `_FLOOR`, `_GRACE`, `_MARGIN`,
+  `_RETRIES`, `_DEEPER`, `_SAME_PLACE` and `_MAX_EVENTS`; a queued link sees them only if `cell.env` exports them.
+
+Each event uses up one link of the chain. The ending was tested under a real shell on Linux, with a launcher that
+outlives its workers, and the stopping on a real trainer on the CPU (`psse_env/sft/tests/test_collapse_guard.py`);
+it has not yet run in a job on the cluster.
+
 ## Local Full-Suite Row Build Command
 
 ```bash
