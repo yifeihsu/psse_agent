@@ -70,6 +70,11 @@ finished evaluation is taken as the baseline or as the pass a focused run draws 
 Nothing else in the driver depends on the contract: the prompt, the tool list and the rendered targets come from
 the observation, and the reward from ``psse_env.minimal.scoring``.
 
+``update.gradient_log`` (2026-12-25; ``psse_env.rl.gradient_log``) adds to any update's report how far the
+gradients of its optimizer steps and of its cases agree, and keeps the sketches behind that reading as
+``gradient_log.pt`` in the iteration's folder (``python -m psse_env.rl.gradient_log RUN_DIR`` reads a run's).
+It changes nothing the update does.
+
 Settings that carry what the earlier RL arms measured (``rl_config_example.json`` beside this file sets them;
 docs/minimal_env_20261115.md, section 12, has the reasons):
 
@@ -166,6 +171,8 @@ EXAMPLE_CONTRACT = "minimal_truth_built_example_v1"
 EXAMPLE_SAMPLE = 1000
 #: ``sample_index`` of a probability-gated deterrence fork row (distinct from ``FORK_SAMPLE``).
 DETERRENCE_SAMPLE = FORK_SAMPLE + 1
+#: The sketches of an update's gradients (``update.gradient_log``), beside the iteration's update report.
+GRADIENT_LOG_FILE = "gradient_log.pt"
 PHASES = ("baseline", "rollout", "update", "evaluate")
 ITERATION_PHASES = ("rollout", "update", "evaluate")
 SHARDED_PHASES = ("baseline", "rollout", "evaluate")
@@ -1389,6 +1396,9 @@ def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Calla
                 )
                 report["counterfactual"] = details
                 extra["auxiliary"] = auxiliary
+            if settings.gradient_log:
+                # The sketches behind the report's agreement figures, kept for readings across iterations.
+                extra["gradient_log_path"] = out / GRADIENT_LOG_FILE
             update = policy_gradient_update(model, rows, settings, optimizer=optimizer, progress=progress,
                                             checkpoint=checkpoint, **extra)
             report["update"] = update.as_dict()

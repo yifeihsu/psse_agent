@@ -240,6 +240,16 @@ class UpdateSettings:
     #: negative supervised deterrence row (``lifecycle_term < 0``) to apply
     #: sequence unlikelihood; below this threshold the deterrence loss is zero.
     deterrence_min_prob: float = 0.0
+    #: Report-only (2026-12-25): how far the gradients of the update's optimizer
+    #: steps, and of its cases, agree with one another
+    #: (:mod:`psse_env.rl.gradient_log`).  The step's gradient and the weights
+    #: it leaves are the same with or without it; it costs one pass over the
+    #: trainable weights for every row with an advantage and every step.  The
+    #: three fields are left out of :meth:`as_dict` while the log is off, so a
+    #: checkpoint or a report written before they existed reads as it did.
+    gradient_log: bool = False
+    gradient_log_dim: int = 16384
+    gradient_log_seed: int = 20261225
 
     @property
     def bounds_rows(self) -> bool:
@@ -315,9 +325,19 @@ class UpdateSettings:
             raise ValueError("deterrence_min_prob must be a finite float in [0, 1)")
         if not math.isfinite(float(self.deterrence_min_prob)) or not 0.0 <= float(self.deterrence_min_prob) < 1.0:
             raise ValueError("deterrence_min_prob must lie in [0, 1)")
+        if not isinstance(self.gradient_log, bool):
+            raise ValueError("gradient_log must be true or false")
+        if isinstance(self.gradient_log_dim, bool) or not isinstance(self.gradient_log_dim, int) or self.gradient_log_dim < 16:
+            raise ValueError("gradient_log_dim must be an integer of at least 16")
+        if isinstance(self.gradient_log_seed, bool) or not isinstance(self.gradient_log_seed, int):
+            raise ValueError("gradient_log_seed must be an integer")
 
     def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if not self.gradient_log:
+            for name in ("gradient_log", "gradient_log_dim", "gradient_log_seed"):
+                data.pop(name)
+        return data
 
 
 class RowGradientBound:
@@ -526,11 +546,15 @@ class UpdateReport:
     #: Per optimizer step, with ``step_diagnostics``: :meth:`StepDiagnostics.summary`.
     diagnostics: list[dict[str, Any]] = field(default_factory=list)
     auxiliary: dict[str, Any] | None = None
+    #: With ``gradient_log``: :meth:`psse_env.rl.gradient_log.GradientLog.summary`.
+    gradient_log: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         report = asdict(self)
         if self.auxiliary is None:
             report.pop("auxiliary")
+        if self.gradient_log is None:
+            report.pop("gradient_log")
         return report
 
 
@@ -1361,6 +1385,7 @@ def policy_gradient_update(
     progress: Callable[[Mapping[str, Any]], None] | None = None,
     checkpoint: UpdateCheckpoint | None = None,
     auxiliary: AuxiliaryUpdate | None = None,
+    gradient_log_path: str | Path | None = None,
 ) -> UpdateReport:
     """Apply ``settings.optimizer_steps`` AdamW steps over ``rows`` and report the losses.
 
@@ -1382,6 +1407,9 @@ def policy_gradient_update(
     accumulated, individually bounded base gradients before the one global
     clip and step. A preemption inside it replays the entire callback from
     the last committed base gradients, never a partially added group.
+    With ``settings.gradient_log`` the report holds how far the steps' and
+    the cases' gradients agree (:mod:`psse_env.rl.gradient_log`), and
+    ``gradient_log_path`` names a file the sketches behind it are written to.
     """
 
     import torch
@@ -1393,6 +1421,11 @@ def policy_gradient_update(
     parameters = _trainable_parameters(model)
     if not parameters:
         raise ValueError("model has no trainable parameters")
+    gradient_log = None
+    if settings.gradient_log:
+        from psse_env.rl.gradient_log import GradientLog
+
+        gradient_log = GradientLog(parameters, torch, dim=int(settings.gradient_log_dim), seed=int(settings.gradient_log_seed))
     if settings.beta_kl > 0.0 and reference_logprobs is None:
         reference_logprobs = peft_reference_logprobs(
             model, use_logits_to_keep=settings.use_logits_to_keep, temperature=settings.temperature
@@ -1553,6 +1586,14 @@ def policy_gradient_update(
             extra_state["old_logprobs_file"] = str(state["old_logprobs_file"])
         if state.get("optimizer_file"):
             optimizer.load_state_dict(torch.load(checkpoint.directory / state["optimizer_file"], map_location="cpu"))
+        if gradient_log is not None:
+            if state.get("gradient_log_file"):
+                gradient_log.load(checkpoint.directory / state["gradient_log_file"])
+                extra_state["gradient_log_file"] = str(state["gradient_log_file"])
+            if len(gradient_log.steps) != len(grad_norms):
+                # Report-only: an update never stops for its log, the report says what the log lacks.
+                gradient_log.incomplete = (f"the checkpoint holds the sketches of {len(gradient_log.steps)} of the "
+                                           f"{len(grad_norms)} optimizer steps taken before the update resumed")
         resumed_from = {"completed_chunks": start_chunk, "chunk_rows_done": start_row}
         if not plan_verified:
             # A checkpoint from before the order and the settings were recorded: read in the integrity warnings.
@@ -1643,6 +1684,8 @@ def policy_gradient_update(
                     parameter.grad = saved[name].to(parameter.device, dtype=parameter.dtype)
             if diagnostics is not None:
                 diagnostics.load_components(saved, _named_trainable(model))
+            if gradient_log is not None:
+                gradient_log.load_partial(saved)
             chunk_policy = partial_policy
             chunk_kl = partial_kl
             chunk_lifecycle = partial_lifecycle
@@ -1774,13 +1817,15 @@ def policy_gradient_update(
                     loss = loss + kl_loss
                     if diagnostics is not None:
                         components["kl"] = kl_loss
+            # Report-only: the row's own gradient, as it joins the step's sum, read by the gradient log.
+            on_row = (lambda gradients, row=row: gradient_log.add_row(row, gradients)) if gradient_log is not None else None
             if diagnostics is not None:
                 norm, clipped, finite = _diagnosed_row_backward(loss, components if settings.diagnostic_components else {},
                                                                 parameters, bound, diagnostics, torch, bounded=settings.bounds_rows,
-                                                                row=row)
+                                                                row=row, on_row=on_row)
                 diagnostics.record_row(chunk[position], row, norm=norm, clipped=clipped, dropped=not finite, logprobs=logprobs)
             elif settings.bounds_rows:
-                _bounded_row_backward(loss, parameters, bound, torch, row=row)
+                _bounded_row_backward(loss, parameters, bound, torch, row=row, on_row=on_row)
             else:
                 loss.backward()
             if kl_term is not None:
@@ -1809,8 +1854,11 @@ def policy_gradient_update(
                                           **({"partial_diagnostics": diagnostics.partial_state()} if diagnostics is not None else {})},
                               rows_done=done, partial_policy=chunk_policy, partial_kl=chunk_kl,
                               partial_lifecycle=chunk_lifecycle, partial_supervised=chunk_supervised, previous=state,
-                              components=(diagnostics.component_payload([name for name, _parameter in _named_trainable(model)])
-                                          if diagnostics is not None else None))
+                              components={
+                                  **(diagnostics.component_payload([name for name, _parameter in _named_trainable(model)])
+                                     if diagnostics is not None else {}),
+                                  **(gradient_log.partial_payload() if gradient_log is not None else {}),
+                              } or None)
                 state = checkpoint.load_state()
         if chunk_index == 0 and settings.max_on_policy_log_ratio is not None:
             gap = check.summary()
@@ -1836,8 +1884,12 @@ def policy_gradient_update(
         if stepped:
             if diagnostics is not None:
                 diagnostics.before_step(parameters)
+            # Read before the global clip scales the gradient in place.
+            step_sketch = gradient_log.sketch([parameter.grad for parameter in parameters]) if gradient_log is not None else None
             grad_norm = float(torch.nn.utils.clip_grad_norm_(parameters, settings.max_grad_norm,
                                                             error_if_nonfinite=auxiliary is not None))
+            if gradient_log is not None:
+                gradient_log.close_step(step_sketch, grad_norm=grad_norm, rows=len(chunk))
             if auxiliary is not None:
                 clip_norms = {}
                 for p in parameters:
@@ -1865,11 +1917,21 @@ def policy_gradient_update(
                 "pre_clip_norm": grad_norm, "post_clip_norm": post_norm,
             })
         if checkpoint is not None:
+            if gradient_log is not None:
+                # Written before the state that names it, like the step's weights and optimizer.
+                checkpoint.directory.mkdir(parents=True, exist_ok=True)
+                log_file = f"{GRADIENT_LOG_PREFIX}{chunk_index + 1}.pt"
+                gradient_log.save(checkpoint.directory / log_file)
+                extra_state["gradient_log_file"] = log_file
             _save_step(checkpoint, model, optimizer, rows=rows, chunks=chunks, completed=chunk_index + 1,
                        policy_losses=policy_losses, kls=kls, grad_norms=grad_norms, row_summaries=row_summaries,
                        check_summaries=check_summaries, clip_summaries=clip_summaries, extra_state=extra_state,
                        lifecycle_losses=lifecycle_losses, supervised_losses=supervised_losses)
             state = checkpoint.load_state()
+            if gradient_log is not None:
+                for stale in checkpoint.directory.glob(f"{GRADIENT_LOG_PREFIX}*.pt"):
+                    if stale.name != extra_state["gradient_log_file"]:
+                        stale.unlink(missing_ok=True)
         if progress is not None:
             progress({
                 "optimizer_step": len(grad_norms),
@@ -1891,6 +1953,8 @@ def policy_gradient_update(
             })
     model.eval()
     mean_advantage = sum(row.advantage for row in rows) / len(rows)
+    if gradient_log is not None and gradient_log_path is not None:
+        gradient_log.save(gradient_log_path)
     return UpdateReport(
         contract=UPDATE_CONTRACT,
         rows=len(rows),
@@ -1919,6 +1983,7 @@ def policy_gradient_update(
         batch_digest=digest,
         diagnostics=[dict(item) for item in diagnostic_steps],
         auxiliary={**auxiliary_plan, "steps": auxiliary_steps} if auxiliary_plan is not None else None,
+        gradient_log=gradient_log.summary() if gradient_log is not None else None,
     )
 
 
@@ -1957,13 +2022,15 @@ def _policy_term(
 
 
 def _bounded_row_backward(
-    loss: Any, parameters: Sequence[Any], bound: RowGradientBound, torch_module: Any, *, row: TrainingRow | None = None
+    loss: Any, parameters: Sequence[Any], bound: RowGradientBound, torch_module: Any, *, row: TrainingRow | None = None,
+    on_row: Callable[[Sequence[Any]], None] | None = None,
 ) -> None:
     """Backpropagate one row alone, clip its gradient to the row bound and add it to the step's sum.
 
     The step's accumulated gradient is held aside while the row's own
     gradient is computed, so the row's norm is measured on its own; a row
-    whose norm is not finite contributes nothing.
+    whose norm is not finite contributes nothing.  ``on_row`` is shown the
+    row's gradient as it joins the sum (report-only readers).
     """
 
     held = [parameter.grad for parameter in parameters]
@@ -1974,6 +2041,8 @@ def _bounded_row_backward(
     norm = float(torch_module.nn.utils.clip_grad_norm_(parameters, max_norm=limit if limit is not None else float("inf")))
     finite = math.isfinite(norm)
     bound.record(norm, clipped=bool(finite and limit is not None and norm > limit), dropped=not finite)
+    if on_row is not None and finite:
+        on_row([parameter.grad for parameter in parameters])
     for parameter, previous in zip(parameters, held):
         row_gradient = parameter.grad if finite else None
         if previous is None:
@@ -1987,6 +2056,7 @@ def _bounded_row_backward(
 def _diagnosed_row_backward(
     loss: Any, components: Mapping[str, Any], parameters: Sequence[Any], bound: RowGradientBound, diagnostics: StepDiagnostics,
     torch_module: Any, *, bounded: bool, row: TrainingRow | None = None,
+    on_row: Callable[[Sequence[Any]], None] | None = None,
 ) -> tuple[float, bool, bool]:
     """One row's backward pass in a step with diagnostics; returns the row's norm, whether it was clipped, whether it was finite.
 
@@ -2030,6 +2100,8 @@ def _diagnosed_row_backward(
             parts[name] = part
         parts[names[-1]] = remainder
         diagnostics.add_components(parts)
+    if on_row is not None and finite:
+        on_row(row_total)
     for parameter, previous, gradient in zip(parameters, held, row_total):
         row_gradient = gradient if finite else None
         if previous is None:
@@ -2061,6 +2133,8 @@ def _state_base(rows, chunks, chunk_index, policy_losses, kls, grad_norms, lifec
 
 #: The clip baseline of a preempted training pass, resumed by the next incarnation of the update.
 PARTIAL_BASELINE_FILE = "old_logprobs.partial.pt"
+#: The gradient log's completed steps in an update's checkpoint: ``gradient_log_<steps>.pt``, named by ``state.json``.
+GRADIENT_LOG_PREFIX = "gradient_log_"
 
 
 def _save_tensors(path: Path, payload: Any, torch_module: Any) -> None:
