@@ -162,6 +162,12 @@ only been parsed), the deploy against torch itself, and what a fork branch costs
   `${4:?...}` message had swallowed two assignments while the script still parsed. Fixed, and `test_arm.py` now
   refuses an apostrophe in such a word.
 
+- **The check stage.** `stage.sh check c384 <a stand-in adapter folder>` inside that stand-in deployment, with
+  this machine's interpreter and the local copy of the development suite (`V2AL_DEV_SUITE`): the receipts, the
+  compile, 44 tests run from the deployed clone, the pin (the adapter copied, six configs, the anchor), and the
+  driver's check of the three arms and of a smoke config, each without a problem. The `smoke` and `run` stages
+  need the model; their loops ran with a stand-in for `arm.py` (section 8).
+
 ## 10. Files
 
 | File | What it is |
