@@ -28,6 +28,19 @@ class GroupAdvantages:
     informative: bool
 
 
+def _stage_ends(stages: Sequence[int], count: int) -> list[int]:
+    """For every sample, the number of samples in its own stage and the stages before it."""
+    sizes = [int(size) for size in stages]
+    if any(size <= 0 for size in sizes) or sum(sizes) != count:
+        raise ValueError(f"stages must be positive sizes that add up to the group's {count} rewards, got {list(stages)}")
+    ends: list[int] = []
+    total = 0
+    for size in sizes:
+        total += size
+        ends.extend([total] * size)
+    return ends
+
+
 def group_advantages(
     rewards: Sequence[float],
     *,
@@ -35,7 +48,23 @@ def group_advantages(
     scale: str = "group",
     epsilon: float = 1e-6,
     root: str = "",
+    stages: Sequence[int] | None = None,
+    min_spread: float = 0.0,
 ) -> GroupAdvantages:
+    """The advantages of one group (the module docstring).
+
+    ``stages`` (2026-12-25) is for a group whose size was decided as it was sampled
+    (:mod:`psse_env.rl.allocation`): the sizes of its stages, in sample order.  The baseline of a sample is then
+    taken over its own stage and the stages before it only.  Whether a later stage exists was decided by looking
+    at the earlier samples, so a baseline that reads the later ones depends on the sample it is subtracted from,
+    and the gradient estimate is no longer unbiased; one that stops at the sample's own stage is independent of
+    the sample (leave one out) or scales its gradient by a known factor (the group mean), whatever the rule that
+    decided the stages.  The price: a sample is not compared with the samples drawn after its stage, and the
+    advantages of the group no longer add up to zero.  ``None`` is one stage, the group as it always was.
+
+    ``min_spread`` marks a group whose rewards differ by less than it as uninformative: its advantages are zero
+    and the row builder treats it as a group that scored the same (preservation rows only).
+    """
     if method not in ADVANTAGE_METHODS:
         raise ValueError(f"method must be one of {ADVANTAGE_METHODS}, got {method!r}")
     if scale not in SCALE_MODES:
@@ -46,17 +75,26 @@ def group_advantages(
     count = len(values)
     if count == 0:
         raise ValueError("a group needs at least one reward")
+    if not math.isfinite(float(min_spread)) or float(min_spread) < 0.0:
+        raise ValueError("min_spread must be finite and nonnegative")
+    ends = _stage_ends(stages, count) if stages is not None else [count] * count
     mean = sum(values) / count
     variance = sum((value - mean) ** 2 for value in values) / count
     std = math.sqrt(variance)
-    informative = count >= 2 and std > epsilon
+    informative = count >= 2 and std > epsilon and (max(values) - min(values)) >= float(min_spread)
     if not informative:
         return GroupAdvantages(root=root, rewards=tuple(values), advantages=tuple(0.0 for _ in values),
                                mean=mean, std=std, informative=False)
-    if method == "grpo":
-        centered = [value - mean for value in values]
-    else:
-        centered = [value - (sum(values) - value) / (count - 1) for value in values]
+    centered: list[float] = []
+    for index, value in enumerate(values):
+        end = ends[index]
+        seen = sum(values[:end])
+        if method == "grpo":
+            centered.append(value - seen / end)
+        elif end < 2:
+            raise ValueError("a leave-one-out baseline needs a first stage of at least two samples")
+        else:
+            centered.append(value - (seen - value) / (end - 1))
     if scale == "group":
         centered = [value / (std + epsilon) for value in centered]
     return GroupAdvantages(root=root, rewards=tuple(values), advantages=tuple(centered),

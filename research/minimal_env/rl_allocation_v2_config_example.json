@@ -1,0 +1,74 @@
+{
+  "output_dir": "output/minimal_env_v2/rl_allocation_example",
+  "training_suite": "output/fault_families_v2_20261206/train",
+  "development_suite": "output/fault_families_v2_20261206/dev",
+  "initial_adapter": "output/minimal_env_v2/sft_v2_1_adapter",
+  "model_choice": "12b",
+  "load_in_4bit": false,
+  "local_files_only": true,
+  "max_actions": 16,
+  "table_versions": 2,
+  "contract": "minimal_env_v2",
+  "samples_per_root": 4,
+  "seed": 20261225,
+  "temperature": 1.0,
+  "allocation": {
+    "strata": {
+      "key": "compound_class",
+      "per_stratum": 1
+    },
+    "initial_samples": 4,
+    "solved_return": 0.55,
+    "mixed_samples": 8,
+    "unsolved_samples": [
+      8,
+      16
+    ],
+    "stuck_distinct": 0,
+    "update_min_spread": 0.2,
+    "baseline": "group"
+  },
+  "max_length": 32768,
+  "max_input_tokens": 32768,
+  "advantage_method": "grpo",
+  "advantage_scale": "none",
+  "reward": {
+    "repeat_tool_error": 0.05,
+    "repeat_tool_error_cap": 1.0
+  },
+  "update": {
+    "learning_rate": 1.5e-05,
+    "beta_kl": 0.04,
+    "optimizer_steps": 8,
+    "fresh_optimizer_steps": 1,
+    "carry_optimizer": true,
+    "chunk_by": "group",
+    "clip_ratio": 0.2,
+    "dual_clip_ratio": 3.0,
+    "clip_reference": "sampler",
+    "first_step_baseline": "own",
+    "loss_normalization": "dapo",
+    "max_grad_norm": 1.0,
+    "max_row_grad_norm": 1.0,
+    "max_on_policy_log_ratio": 0.2,
+    "gradient_log": true
+  },
+  "rows": {
+    "require_complete_groups": true,
+    "reject_truncated_prompts": true,
+    "require_prompt_digest": true,
+    "require_sampling_records": true,
+    "preservation": "one",
+    "preservation_multiplicity": "group",
+    "preservation_max_groups": 24,
+    "merge_shared_steps": true
+  },
+  "update_checkpoint_rows": 16,
+  "evaluate_every_iteration": true,
+  "evaluate_every": 1,
+  "stop_on_integrity_failure": true,
+  "forks": {
+    "enabled": false
+  },
+  "baseline_evaluation": true
+}

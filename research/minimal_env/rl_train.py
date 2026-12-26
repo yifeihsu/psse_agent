@@ -75,6 +75,19 @@ gradients of its optimizer steps and of its cases agree, and keeps the sketches 
 ``gradient_log.pt`` in the iteration's folder (``python -m psse_env.rl.gradient_log RUN_DIR`` reads a run's).
 It changes nothing the update does.
 
+``allocation`` (2026-12-25) replaces the fixed number of samples of a case by a rule (``psse_env.rl.allocation``;
+the driver's side is ``research.minimal_env.allocation_training``): every drawn case is screened with
+``initial_samples`` episodes, a case the screen solves every time gets no more, and the others are topped up, so
+an iteration's episodes go where its samples disagree or none has solved the case yet.  The block also names the
+draw (slices of one permutation, or a fixed number of cases from every stratum of the suite, such as its error
+classes), the baseline of the advantages, and how far a group's returns must differ for the update to take policy
+rows from it.  The sampled episodes are stored scalar-only, as the ``scalar_training`` arms store them, in either
+contract.  ``forks`` may be set beside it; with ``allocation.fork_unsolved`` only the cases whose samples hold no
+solved episode are forked.  ``rl_allocation_config_example.json`` (the three classical error types) and
+``rl_allocation_v2_config_example.json`` (the full spectrum, one case of every error class an iteration) beside
+this file set it; ``rl_allocation_v2_forks_config_example.json`` is the second with the one-step forks of the
+first contract's fork arm made on the cases no sample solved.
+
 Settings that carry what the earlier RL arms measured (``rl_config_example.json`` beside this file sets them;
 docs/minimal_env_20261115.md, section 12, has the reasons):
 
@@ -162,7 +175,7 @@ from psse_env.rl.update import (  # noqa: E402
     save_optimizer_state,
 )
 from research.minimal_env import evaluate, truth_sequences  # noqa: E402
-from research.minimal_env import paired_training, scalar_training  # noqa: E402
+from research.minimal_env import allocation_training, paired_training, scalar_training  # noqa: E402
 
 DRIVER_CONTRACT = "minimal_rl_driver_v1"
 #: A truth-built sequence replayed for a case none of whose samples was repaired.
@@ -305,6 +318,10 @@ class MinimalRLConfig:
     counterfactual: dict[str, Any] = field(default_factory=dict)
     #: The independent, return-only A/G-R protocol. Mutually exclusive with legacy focus and labels.
     scalar_training: dict[str, Any] = field(default_factory=dict)
+    #: ``psse_env.rl.allocation.AllocationSettings``: a screen of every drawn case and more samples by what it
+    #: shows, the draw (by stratum when ``strata`` is set), the baseline and the update's spread threshold.
+    #: Empty: every case gets ``samples_per_root`` samples.  Left out of ``as_dict`` when empty.
+    allocation: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: str | Path) -> "MinimalRLConfig":
@@ -383,6 +400,8 @@ class MinimalRLConfig:
             raise ValueError("scalar_only collection requires scalar_training")
         if self.counterfactual:
             paired_training.settings(self)
+        if self.allocation:
+            allocation_training.settings(self)
         if focus.enabled and (self.root_sampling or self.roots_per_iteration is not None):
             raise ValueError("focus draws an iteration's cases itself: leave root_sampling empty and roots_per_iteration null")
         if focus.examples and RowSettings.from_mapping(self.rows).preservation == "none":
@@ -418,6 +437,8 @@ class MinimalRLConfig:
         data = asdict(self)
         if not self.scalar_training:
             data.pop("scalar_training")
+        if not self.allocation:
+            data.pop("allocation")
         return data
 
 
@@ -522,6 +543,8 @@ def focused_draw(config: MinimalRLConfig, cases: Mapping[str, Any], iteration: i
 def select_iteration_roots(config: MinimalRLConfig, scenarios: Sequence[Mapping[str, Any]], iteration: int) -> list[dict[str, Any]]:
     """The cases one iteration samples: slices of one seeded permutation, fixed counts per class, or (``focus``) the
     cases the starting adapter leaves unrepaired with a share of those it repairs."""
+    if config.allocation:
+        return allocation_training.draw(config, scenarios, iteration)[0]
     if config.scalar_training:
         return scalar_training.draw(config, scenarios, iteration)[0]
     if config.focus_settings().enabled:
@@ -804,7 +827,11 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
     suite = load_suite(config.training_suite)
     focused: dict[str, Any] | None = None
     scalar_draw = None
-    if config.scalar_training:
+    allocated = allocation_training.settings(config) if config.allocation else None
+    allocation_draw = None
+    if allocated is not None:
+        drawn, allocation_draw = allocation_training.draw(config, suite, manifest.iteration)
+    elif config.scalar_training:
         from research.minimal_env.initial_returns import check_source
 
         check_source(config, suite)
@@ -828,15 +855,38 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
     limits = apply_prompt_limits(config)
     weights = RewardWeights.from_mapping(config.reward)
     store = TrajectoryStore(out / "trajectories")
-    pending = [root for root in mine if not store.has_group(scenario_root(root), int(config.samples_per_root))]
+    if allocated is not None:
+        # A group is complete when the rule, read on its own samples, owes it none.
+        pending = allocation_training.pending(store, allocated, mine, base_seed=config.seed + manifest.iteration,
+                                              contract=str(config.contract))
+    else:
+        pending = [root for root in mine if not store.has_group(scenario_root(root), int(config.samples_per_root))]
     forks = config.fork_settings()
     fork_store = ForkStore(out / "forks")
-    unforked = [root for root in mine if not fork_store.has(scenario_root(root))] if forks.enabled else []
+    # ``allocation.fork_unsolved``: only the cases whose complete group holds no solved sample are forked, so which
+    # cases those are is known once they are sampled.
+    only_unsolved = bool(allocated is not None and allocated.fork_unsolved and forks.enabled)
+
+    def unsolved_without_forks() -> list[dict[str, Any]]:
+        return [root for root in allocation_training.unsolved(store, allocated, mine) if not fork_store.has(scenario_root(root))]
+
+    if only_unsolved:
+        unforked = unsolved_without_forks()
+    else:
+        unforked = [root for root in mine if not fork_store.has(scenario_root(root))] if forks.enabled else []
     forked = 0
+    sampled: dict[str, int] | None = None
     if pending or unforked:
         env = environment(config)
         try:
-            if pending:
+            if pending and allocated is not None:
+                sampled = allocation_training.collect(
+                    pending, store_dir=out / "trajectories", found=allocated, base_seed=config.seed + manifest.iteration,
+                    contract=str(config.contract), env_factory=lambda: env,
+                    policy_factory=sampling_policy_factory(config, manifest.current_adapter), weights=weights, progress=progress)
+                if only_unsolved:
+                    unforked = unsolved_without_forks()
+            elif pending:
                 collect = scalar_training.rollout_roots if config.scalar_training else rollout_roots
                 collect(pending, store_dir=out / "trajectories", samples=int(config.samples_per_root),
                               base_seed=config.seed + manifest.iteration, env_factory=lambda: env,
@@ -865,12 +915,18 @@ def phase_rollout(config: MinimalRLConfig, manifest: Manifest, *, progress: Call
                               "seconds": round(time.perf_counter() - started, 1)}
     if forks.enabled:
         result["cases_forked"] = forked
+    if allocated is not None:
+        result["episodes_sampled"] = int((sampled or {}).get("episodes", 0))
     if shard is not None:
         return {**result, "shard": f"{shard[0]}/{shard[1]}"}
     if scalar_draw is not None:
         result["scalar_draw"] = scalar_draw
+    if allocated is not None:
+        # Closes the rollout: refuses a drawn case whose group the rule still owes samples.
+        result["allocation"] = allocation_training.seal(config, manifest.iteration, drawn, allocation_draw)
+        result["allocation_draw"] = allocation_draw
     result.update(
-        store=scalar_training.summary(store) if config.scalar_training else rollout_summary(store),
+        store=scalar_training.summary(store) if (config.scalar_training or allocated is not None) else rollout_summary(store),
         sampling={"temperature": float(config.temperature), "top_p": 1.0, "top_k": None},
         environment=environment_record(config), prompt_limits=limits, reward_weights=weights.as_dict())
     if sampling.mode == "stratified":
@@ -1273,7 +1329,10 @@ def phase_update(config: MinimalRLConfig, manifest: Manifest, *, progress: Calla
     paired = bool(config.counterfactual or config.scalar_training)
     if paired:
         paired_training.verify_rollout(config, manifest)
-    groups, score_summary = score_groups(config, store)
+    if config.allocation:
+        groups, score_summary = allocation_training.score_groups(config, manifest.iteration, store)
+    else:
+        groups, score_summary = score_groups(config, store)
     _write_json(out / "advantages.json", {
         **score_summary,
         "by_root": {adv.root: {"rewards": list(adv.rewards), "advantages": list(adv.advantages), "informative": adv.informative}
@@ -1640,7 +1699,10 @@ def check(config: MinimalRLConfig) -> dict[str, Any]:
     training = load_suite(config.training_suite)
     focus = config.focus_settings()
     focused: dict[str, Any] | None = None
-    if config.scalar_training:
+    allocation_draw = None
+    if config.allocation:
+        drawn, allocation_draw = allocation_training.draw(config, training, 0)
+    elif config.scalar_training:
         from research.minimal_env.initial_returns import check_source
 
         check_source(config, training)
@@ -1689,6 +1751,10 @@ def check(config: MinimalRLConfig) -> dict[str, Any]:
            if config.scalar_training else {}),
         **({"counterfactual": asdict(paired_training.settings(config))} if config.counterfactual else {}),
         **({"forks": asdict(config.fork_settings())} if config.fork_settings().enabled else {}),
+        # ``episodes_per_iteration`` is then the screen; the rule can add up to the second figure.
+        **({"allocation": allocation_training.settings(config).as_dict(), "allocation_draw": allocation_draw,
+            "episodes_per_iteration_at_most": len(drawn) * allocation_training.settings(config).largest_group}
+           if config.allocation else {}),
     }
 
 
