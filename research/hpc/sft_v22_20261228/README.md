@@ -101,16 +101,28 @@ the reference adapter case by case (exact McNemar test; one run per arm).
 
 ## What it costs
 
-By arithmetic from the SFT-v2.1 pass and the kernel's timing on two RTX PRO 6000 (the smoke measures it):
+Predicted for two RTX PRO 6000 cards from three timings, none of them of this cell (the smoke measures it):
+
+- the SFT-v2.1 pass: 44.5 to 44.9 s a step over 1,570 steps, classic rows 2% longer than these;
+- another session's benchmark of 2026-12-28 on this stack (job `bd-micro`, stock kernel): 43.93 s a step on six
+  steps of classic rows, and 18 pairs of one step in two prompt lengths, where the time goes with the row length
+  to the power 1.7 to 1.9 (single steps, a few seconds of noise each);
+- the kernel's 15 paired steps of 2026-12-26: windowed = 5.4 + 0.44 x stock, in seconds a step.
+
+TF32 was on in all three and is off here. Row lengths: 12,978 tokens `classic`, 9,159 `compact_v1` (every 20th row).
 
 | | Stock kernel | Windowed kernel |
 |---|---:|---:|
-| Seconds a step, `compact_v1` | about 30 | about 18 |
-| Seconds a step, `classic` | about 48 | about 26 |
-| Main pass, hours of running | about 100 | about 62 |
-| Control to step 1,536, hours of running | about 21 | about 12 |
-| First evaluation point (step 768) of the main arm, hours of running | 6.4 | 3.9 |
-| Training card-hours, both arms | about 245 | about 150 |
+| Seconds a step, `compact_v1` | about 24 (21 to 27) | about 16 (15 to 18) |
+| Seconds a step, `classic` | about 43 (41 to 45) | about 24 (23 to 26) |
+| Main pass, hours of steps alone | 77 | 51 |
+| Main pass, hours of running (with its 44 validations) | about 81 | about 54 |
+| Control to step 1,536, hours of running | about 19 | about 11 |
+| First evaluation point (step 768) of the main arm, hours of steps | 5.1 | 3.4 |
+| Training card-hours, both arms | about 200 | about 130 |
+
+(The first version of this table said 30 / 18 and 48 / 26 seconds a step: operation counts for the compact rows,
+and the kernel job's own 15 steps for the classic ones.)
 
 Evaluations: about 2.6 card-hours for the 128 cases in one mode (72 seconds an episode in the SFT-v2.1
 evaluations); 22 such evaluations for the main arm's nine steps and the control's two, the calibration's two, and
