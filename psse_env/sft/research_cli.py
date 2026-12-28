@@ -32,6 +32,7 @@ from psse_env.research_models import (
     resolve_research_model_spec,
 )
 
+from .collapse_guard import install as install_collapse_guard
 from .collator import AssistantOnlyCollator
 from .compact_rows import (
     COMPACT_ROWS_ENV,
@@ -1654,7 +1655,13 @@ def run_research_training(
         _install_resume_save_interval(trainer)
         train_kwargs["resume_from_checkpoint"] = settings.resume_from_checkpoint
     stopped_after_step = _install_stop_after_step(trainer)
+    # Opted-in cells end the stint when the adapter collapses (PSSE_SFT_COLLAPSE_GUARD=1): every rank stops at the
+    # same step, and nothing below (the published adapter, the run's report) is written from a collapsed state.
+    # The guard speaks when the step is logged, after the stop above has asked for its save: the guard's word stands.
+    collapse_guard = install_collapse_guard(trainer, output_dir=output_dir)
     result = trainer.train(**train_kwargs)
+    if collapse_guard is not None and collapse_guard.trip is not None:
+        collapse_guard.finish(rank=rank)
     if hasattr(trainer, "save_state"):
         trainer.save_state()
     _teardown_distributed_if_needed()
