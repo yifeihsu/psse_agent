@@ -118,6 +118,13 @@ class ResearchTrainerSettings:
     bf16_full_eval: bool = False
     dataloader_num_workers: int = 0
     attn_implementation: str | None = None
+    #: The optimizer's recipe beyond the learning rate.  The defaults are the trainer's own (Adam's second moment
+    #: averaged with 0.999, no warm-up), which every pass before SFT-v2.2 ran with.  With 0.999 a parameter whose
+    #: gradient has just grown steps several learning rates for hundreds of steps (the SFT-v2.1 pass's saved states
+    #: hold steps of 2 to 5); 0.99 bounds it near 2.  The warm-up is that many optimizer steps of a learning rate
+    #: rising linearly from zero, before the linear decay over the rest of the pass.
+    adam_beta2: float = 0.999
+    warmup_steps: int = 0
     #: Publish the saved ``checkpoint-<step>`` with lowest ``eval_loss`` (allows ``save_steps < eval_steps`` when
     #: ``eval_steps % save_steps == 0``, decoupling frequent preemption checkpoints from rarer validation sweeps).
     publish_best_eval_checkpoint: bool = False
@@ -148,6 +155,13 @@ class ResearchTrainerSettings:
             raise GateError(
                 f"Research training supports optimizer in {RESEARCH_OPTIMIZERS} with a linear scheduler"
             )
+        if isinstance(self.adam_beta2, bool) or not isinstance(self.adam_beta2, (int, float)) \
+                or not 0.0 < float(self.adam_beta2) < 1.0:
+            raise GateError("adam_beta2 must be above 0 and below 1")
+        if isinstance(self.warmup_steps, bool) or not isinstance(self.warmup_steps, int) or self.warmup_steps < 0:
+            raise GateError("warmup_steps must be a whole number of optimizer steps, 0 or more")
+        if 0 < self.max_steps <= self.warmup_steps:
+            raise GateError("warmup_steps must be fewer than max_steps: the rate would never reach its peak")
         if self.eval_strategy not in {"epoch", "steps"} or self.save_strategy not in {"epoch", "steps"}:
             raise GateError("eval_strategy and save_strategy must be epoch or steps")
         if self.eval_strategy == "steps" and self.eval_steps <= 0:
@@ -753,6 +767,11 @@ def _completed_adapter_settings(value: Mapping[str, Any]) -> dict[str, Any]:
         comparable.pop("greater_is_better", None)
     if comparable.get("publish_best_eval_checkpoint") is False:
         comparable.pop("publish_best_eval_checkpoint", None)
+    # The recipe fields of SFT-v2.2: a run made before them was made with these defaults.
+    if comparable.get("adam_beta2") == 0.999:
+        comparable.pop("adam_beta2", None)
+    if comparable.get("warmup_steps") == 0:
+        comparable.pop("warmup_steps", None)
     return _jsonable(comparable)
 
 
@@ -1840,6 +1859,10 @@ def parser() -> argparse.ArgumentParser:
         help="explicit Transformers attention backend override",
     )
     result.add_argument("--learning-rate", type=float, default=3e-5)
+    result.add_argument("--adam-beta2", type=float, default=0.999,
+                        help="decay of Adam's second-moment average (the trainer's own 0.999 by default)")
+    result.add_argument("--warmup-steps", type=int, default=0,
+                        help="optimizer steps of a learning rate rising linearly from zero (none by default)")
     result.add_argument("--epochs", type=float, default=1.0)
     result.add_argument("--max-steps", type=int, default=-1)
     result.add_argument("--logging-steps", type=int, default=1)
@@ -1909,6 +1932,8 @@ def main(argv: list[str] | None = None) -> int:
             gradient_accumulation_steps=args.gradient_accumulation_steps,
             optimizer=args.optimizer,
             learning_rate=args.learning_rate,
+            adam_beta2=args.adam_beta2,
+            warmup_steps=args.warmup_steps,
             epochs=args.epochs,
             max_steps=args.max_steps,
             logging_steps=args.logging_steps,

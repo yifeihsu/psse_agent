@@ -469,6 +469,13 @@ def trl_config_kwargs(
         kwargs["gradient_checkpointing"] = bool(gradient_checkpointing)
         if gradient_checkpointing:
             kwargs["gradient_checkpointing_kwargs"] = {"use_reentrant": False}
+    # Named only when they are not the trainer's own defaults, so the arguments of every earlier pass read as before.
+    adam_beta2 = float(getattr(settings, "adam_beta2", 0.999))
+    if adam_beta2 != 0.999:
+        kwargs["adam_beta2"] = adam_beta2
+    warmup_steps = int(getattr(settings, "warmup_steps", 0) or 0)
+    if warmup_steps > 0:
+        kwargs["warmup_steps"] = warmup_steps
     if getattr(settings, "tf32", False):
         kwargs["tf32"] = True
     if getattr(settings, "bf16_full_eval", False):

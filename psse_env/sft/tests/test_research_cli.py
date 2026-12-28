@@ -93,6 +93,86 @@ class ResearchSettingsTests(unittest.TestCase):
             callback.on_train_begin(args, types.SimpleNamespace(global_step=step), control)
             self.assertEqual((control.should_training_stop, control.should_save), (stops, False))
 
+    def test_the_optimizer_recipe_reaches_the_trainer_only_when_it_is_not_the_default(self) -> None:
+        base = dict(model_name=GEMMA4_12B.model_id, revision=GEMMA4_12B.revision, architecture=GEMMA4_12B.architecture,
+                    output_dir="output", load_in_4bit=False)
+        plain = ResearchTrainerSettings(**base)
+        plain.validate()
+        self.assertEqual((plain.adam_beta2, plain.warmup_steps), (0.999, 0))
+        kwargs = trl_config_kwargs(plain, has_validation=True)
+        self.assertNotIn("adam_beta2", kwargs)       # every earlier pass's arguments read as they did
+        self.assertNotIn("warmup_steps", kwargs)
+        recipe = ResearchTrainerSettings(**base, adam_beta2=0.99, warmup_steps=128, max_steps=11514)
+        recipe.validate()
+        kwargs = trl_config_kwargs(recipe, has_validation=True)
+        self.assertEqual((kwargs["adam_beta2"], kwargs["warmup_steps"], kwargs["lr_scheduler_type"]), (0.99, 128, "linear"))
+        for bad in (dict(adam_beta2=1.0), dict(adam_beta2=0.0), dict(adam_beta2=True), dict(adam_beta2="0.99"),
+                    dict(warmup_steps=-1), dict(warmup_steps=1.5), dict(warmup_steps=True),
+                    dict(warmup_steps=64, max_steps=64)):
+            with self.assertRaises(GateError, msg=str(bad)):
+                ResearchTrainerSettings(**base, **bad).validate()
+        # A whole pass (max_steps unset) may name a warm-up; so may a pass longer than it.
+        ResearchTrainerSettings(**base, warmup_steps=128).validate()
+        ResearchTrainerSettings(**base, warmup_steps=128, max_steps=129).validate()
+
+    def test_cli_carries_the_optimizer_recipe(self) -> None:
+        common = ["--train", "train.jsonl", "--validation", "validation.jsonl", "--output-dir", "output"]
+        plain = research_cli.parser().parse_args(common)
+        self.assertEqual((plain.adam_beta2, plain.warmup_steps), (0.999, 0))
+        with patch.object(research_cli, "run_research_training", return_value={"passed": True}) as run:
+            code = research_cli.main(common + ["--adam-beta2", "0.99", "--warmup-steps", "128", "--max-steps", "11514",
+                                              "--learning-rate", "1e-4", "--optimizer", "adamw_torch_fused"])
+        self.assertEqual(code, 0)
+        settings = run.call_args.kwargs["settings"]
+        self.assertEqual((settings.adam_beta2, settings.warmup_steps, settings.learning_rate, settings.tf32),
+                         (0.99, 128, 1e-4, False))
+
+    def test_a_run_finished_before_the_recipe_fields_still_matches_its_settings(self) -> None:
+        settings = ResearchTrainerSettings(model_name=GEMMA4_12B.model_id, revision=GEMMA4_12B.revision, output_dir="output")
+        before = asdict(settings)
+        before.pop("adam_beta2")
+        before.pop("warmup_steps")
+        same = research_cli._completed_adapter_settings
+        self.assertEqual(same(before), same(asdict(settings)))
+        changed = ResearchTrainerSettings(model_name=GEMMA4_12B.model_id, revision=GEMMA4_12B.revision, output_dir="output",
+                                          adam_beta2=0.99, warmup_steps=128)
+        self.assertNotEqual(same(asdict(changed)), same(asdict(settings)))   # another recipe is another run
+        self.assertEqual((same(asdict(changed))["adam_beta2"], same(asdict(changed))["warmup_steps"]), (0.99, 128))
+
+    def test_a_real_trainer_builds_the_optimizer_and_the_schedule_of_the_recipe(self) -> None:
+        try:
+            import torch
+            from transformers import Trainer, TrainingArguments
+        except Exception as exc:  # pragma: no cover - the training libraries are optional here
+            self.skipTest(f"needs torch and transformers: {exc}")
+        from psse_env.sft.training import _supported_kwargs
+
+        with tempfile.TemporaryDirectory() as directory:
+            settings = ResearchTrainerSettings(
+                model_name=GEMMA4_12B.model_id, revision=GEMMA4_12B.revision, architecture=GEMMA4_12B.architecture,
+                output_dir=directory, load_in_4bit=False, bf16=False, learning_rate=1e-4, max_steps=11514,
+                adam_beta2=0.99, warmup_steps=128)
+            settings.validate()
+            kwargs = {**trl_config_kwargs(settings, has_validation=False), "use_cpu": True, "report_to": []}
+            arguments = TrainingArguments(**_supported_kwargs(TrainingArguments.__init__, kwargs))
+            self.assertEqual((arguments.adam_beta1, arguments.adam_beta2, arguments.adam_epsilon, arguments.max_grad_norm,
+                              arguments.weight_decay), (0.9, 0.99, 1e-8, 1.0, 0.0))
+            trainer = Trainer(model=torch.nn.Linear(4, 2), args=arguments)
+            trainer.create_optimizer_and_scheduler(num_training_steps=11514)
+            self.assertEqual(tuple(trainer.optimizer.param_groups[0]["betas"]), (0.9, 0.99))
+            rates = []
+            for _ in range(131):
+                rates.append(trainer.lr_scheduler.get_last_lr()[0])
+                trainer.optimizer.step()
+                trainer.lr_scheduler.step()
+            # rates[k] is the rate of optimizer step k + 1: zero at the first, the peak at step 129, then the decay.
+            self.assertEqual(rates[0], 0.0)
+            self.assertAlmostEqual(rates[1], 1e-4 / 128)
+            self.assertAlmostEqual(rates[64], 1e-4 * 64 / 128)
+            self.assertAlmostEqual(rates[128], 1e-4)
+            self.assertAlmostEqual(rates[130], 1e-4 * (11514 - 130) / (11514 - 128))
+            self.assertEqual(max(rates), rates[128])
+
     def test_cli_selects_12b_atomically_by_default(self) -> None:
         args = research_cli.parser().parse_args(
             [
