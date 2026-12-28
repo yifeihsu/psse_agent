@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#SBATCH --job-name=fmt22-rows
+#SBATCH --job-name=v22-rows
 #SBATCH --account=torch_pr_627_general
 #SBATCH --partition=cs
 #SBATCH --nodes=1
@@ -9,26 +9,28 @@
 #SBATCH --time=08:00:00
 #SBATCH --requeue
 #SBATCH --open-mode=append
-#SBATCH --output=/scratch/yx3882/sft_v22_format_20261226/logs/%x-%j.out
+#SBATCH --output=/scratch/yx3882/sft_v22_20261228/logs/%x-%j.out
 # The rows of both arms, built from the SFT-v2.1 rows (read only), checked against expected_rows.json, and put
 # through the tokenizer's row gate, one arm after the other.  No GPU.  A later start skips what is done.
 set -euo pipefail
-WORK=/scratch/yx3882/sft_v22_format_20261226
+WORK=/scratch/yx3882/sft_v22_20261228
 # shellcheck source=cell.env
-source "$WORK/source/research/hpc/sft_v22_format_20261226/cell.env"
+source "$WORK/source/research/hpc/sft_v22_20261228/cell.env"
 cell_environment
 mkdir -p "$LOGS" "$OUT" "$ROWS"
 cd "$SRC"
 echo "[rows] job ${SLURM_JOB_ID:-manual} node ${SLURMD_NODENAME:-?} source $(git -C "$SRC" rev-parse HEAD) $(date -u +%FT%TZ)"
 [[ -s "$ROWS_SOURCE/train.jsonl" && -s "$ROWS_SOURCE/validation.jsonl" ]] || { echo "no SFT-v2.1 rows at $ROWS_SOURCE" >&2; exit 2; }
+# The rows are tokenized here by the stack that trains on them.
+check_stack "$DATA"
 
 if [[ ! -s "$ROWS/manifest.json" ]]; then
   "$PY" -m research.minimal_env.format_rows --train "$ROWS_SOURCE/train.jsonl" --validation "$ROWS_SOURCE/validation.jsonl" \
     --output-dir "$ROWS" --prompt-format compact_v1 --workers "${SLURM_CPUS_PER_TASK:-4}"
 fi
-# The rows must be the ones measured locally: the same samples, the same bytes.  FMT_ALLOW_OTHER_ROWS=1 goes on
+# The rows must be the ones measured locally: the same samples, the same bytes.  V22_ALLOW_OTHER_ROWS=1 goes on
 # with rows that differ (after a change of the format's code, with expected_rows.json not yet rebuilt).
-"$PY" - "$ROWS/manifest.json" "$ROWS_EXPECTED" "${FMT_ALLOW_OTHER_ROWS:-0}" <<'PY'
+"$PY" - "$ROWS/manifest.json" "$ROWS_EXPECTED" "${V22_ALLOW_OTHER_ROWS:-0}" <<'PY'
 import json, sys
 built, expected, allow = json.load(open(sys.argv[1], encoding="utf-8")), json.load(open(sys.argv[2], encoding="utf-8")), sys.argv[3] == "1"
 differences = []
@@ -50,8 +52,7 @@ print("[rows] both arms hold the expected rows")
 PY
 
 for arm in "${ARMS[@]}"; do
-  FMT_ARM=$arm
-  resolve_arm
+  V22_ARM=$arm resolve_arm
   if [[ -s "$OUT/row_gate_$ARM.json" ]]; then
     echo "[rows] the row gate of $ARM has passed"
     continue
@@ -62,4 +63,4 @@ for arm in "${ARMS[@]}"; do
     --model-choice "$MODEL_CHOICE" --max-length "$TRAIN_MAX_LENGTH" --output-dir "$OUT/row_gate_$ARM" | tee "$OUT/row_gate_$ARM.json.part"
   mv -f "$OUT/row_gate_$ARM.json.part" "$OUT/row_gate_$ARM.json"
 done
-echo "fmt22-rows-complete"
+echo "v22-rows-complete"
