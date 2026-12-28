@@ -690,9 +690,15 @@ class Stages(unittest.TestCase):
             self.assertIn("the smoke has chosen no kernel yet", early.stderr)
             (out / "smoke").mkdir(parents=True)
             (out / "smoke" / "kernel.txt").write_bytes(b"sdpa_windowed\n")
-            done = self.run_stage(folder, "stage_train.sbatch", V22_ARM="compact_v1")
+            done = self.run_stage(folder, "stage_train.sbatch", V22_ARM="compact_v1", PRUNE_EVERY_TICKS="1")
             self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
             self.assertIn("to step 1600 of 1600", done.stdout)
+            # While it trained, the link removed the checkpoints it does not keep: all but the newest four and the multiples of 128.
+            left = sorted(int(path.name.split("-")[1]) for path in (out / "pass_compact_v1" / "training").glob("checkpoint-*"))
+            self.assertEqual([step for step in left if step % 128 == 0], [768, 1536])
+            self.assertNotIn(760, left)
+            self.assertIn(1600, left)
+            self.assertLessEqual(len(left), 2 + 4)
             self.assertIn("evaluation points: 768 1536", done.stdout)
             trainer, = [line for line in self.calls(folder) if line.startswith("torchrun ")]
             self.assertIn("--attn-implementation sdpa_windowed", trainer)

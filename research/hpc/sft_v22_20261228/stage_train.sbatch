@@ -63,10 +63,13 @@ fi
 PROGRESS_CSV=$LOGS/progress-train-$ARM-${SLURM_JOB_ID:-manual}.csv
 (
   set +e
+  ticks=0
   while true; do
     newest=$(newest_checkpoint_step "$TRAIN_DIR")
     echo "$(date +%s),$newest" >> "$PROGRESS_CSV"
     points_tick "$newest"
+    ticks=$(( ticks + 1 ))
+    if (( ticks % PRUNE_EVERY_TICKS == 0 )); then prune_checkpoints "$TRAIN_DIR"; fi
     sleep "$POINTS_TICK_SECONDS"
   done
 ) &
