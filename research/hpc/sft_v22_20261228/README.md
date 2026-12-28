@@ -92,8 +92,10 @@ This cluster lets a user change nothing about a queued job (no hold, release or 
 cannot wait held. Each point has a **gate** (`v22-gate-<arm>-s<S>`, one CPU): it waits until the adapter's copy is
 recorded and then ends well, and the point's evaluation jobs wait for it (`afterok`). The gates of an arm wait for
 one another, so one runs at a time. A gate ends badly, and its evaluations leave the queue, when the pass has
-failed, or the arm has had no link queued or running for ten minutes. After 45 hours of one run a gate puts itself
-back in the queue for a new time limit. `submit_cell.sh eval` submits whatever a gate's end left unevaluated.
+failed, or the arm has had no link queued or running for ten minutes. The gates, the rows job and the seals run in
+the short CPU partition (`cpu_short`: six hours at most, jobs start within seconds; `cs` had 1,358 jobs waiting on
+priority on 2026-12-28). After five hours of one run a gate puts itself back in the queue for a new time limit (a
+job may do that here: probe job 28391477). `submit_cell.sh eval` submits whatever a gate's end left unevaluated.
 
 `out/report/report.md` is rewritten at the end of every evaluation job: the training of both arms, every
 evaluation step by step, the two arms case by case at the steps both were evaluated at, and every adapter against

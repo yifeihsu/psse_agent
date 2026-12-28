@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=v22-rows
 #SBATCH --account=torch_pr_627_general
-#SBATCH --partition=cs
+#SBATCH --partition=cpu_short
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=96G
-#SBATCH --time=08:00:00
+#SBATCH --time=04:00:00
 #SBATCH --requeue
 #SBATCH --open-mode=append
 #SBATCH --output=/scratch/yx3882/sft_v22_20261228/logs/%x-%j.out
 # The rows of both arms, built from the SFT-v2.1 rows (read only), checked against expected_rows.json, and put
 # through the tokenizer's row gate, one arm after the other.  No GPU.  A later start skips what is done.
+# The short CPU partition (six hours at most, 32 CPUs and 120 GB a user): on 2026-12-28 a job there started within a
+# second while "cs" had 1,358 jobs waiting on priority.  The SFT-v2.1 row gate (54,566 rows) took 28 minutes and
+# 72 GB; the two gates here run one after the other.
 set -euo pipefail
 WORK=/scratch/yx3882/sft_v22_20261228
 # shellcheck source=cell.env

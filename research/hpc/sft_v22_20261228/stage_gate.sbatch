@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=v22-gate
 #SBATCH --account=torch_pr_627_general
-#SBATCH --partition=cs
+#SBATCH --partition=cpu_short
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=2G
-#SBATCH --time=47:00:00
+#SBATCH --time=06:00:00
 #SBATCH --requeue
 #SBATCH --open-mode=append
 #SBATCH --output=/scratch/yx3882/sft_v22_20261228/logs/%x-%j.out
@@ -16,6 +16,9 @@
 # It ends badly, and the evaluation jobs leave the queue with it, when the pass has failed, or has finished without
 # the copy, or has had no link queued or running for some minutes.  The gates of an arm wait for one another
 # (afterany), so one of them runs at a time.
+# It runs in the short CPU partition, where a job starts within seconds (six hours at most): after
+# GATE_REQUEUE_AFTER seconds of one run it puts itself back in the queue and starts again with a new limit.  A job
+# may do that here (probe job 28391477 of 2026-12-28: "scontrol requeue" of itself returned 0).
 set -euo pipefail
 export PATH=/opt/slurm/bin:$PATH
 WORK=/scratch/yx3882/sft_v22_20261228

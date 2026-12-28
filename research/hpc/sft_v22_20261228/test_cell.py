@@ -589,11 +589,14 @@ class Scripts(unittest.TestCase):
             self.assertNotIn("--partition", text)
         for name in ("stage_rows.sbatch", "stage_seal.sbatch", "stage_gate.sbatch"):
             self.assertNotIn("--gres", self.text(name))
-            self.assertIn("#SBATCH --partition=cs\n", self.text(name))
+            # The short CPU partition: jobs start there within seconds; "cs" had 1,358 waiting on 2026-12-28.
+            self.assertIn("#SBATCH --partition=cpu_short\n", self.text(name))
+            limit = re.search(r"^#SBATCH --time=(\d+):(\d\d):(\d\d)$", self.text(name), re.M)
+            self.assertLessEqual(int(limit.group(1)) * 3600 + int(limit.group(2)) * 60 + int(limit.group(3)), 6 * 3600, name)   # its limit
         gate = self.text("stage_gate.sbatch")
-        self.assertIn("#SBATCH --time=47:00:00\n", gate)                 # under the two days a CPU job may take here
+        self.assertIn("#SBATCH --time=06:00:00\n", gate)
         self.assertIn("#SBATCH --requeue\n", gate)
-        self.assertIn("GATE_REQUEUE_AFTER=${GATE_REQUEUE_AFTER:-162000}", self.text("cell.env"))   # 45 hours, before the limit
+        self.assertIn("GATE_REQUEUE_AFTER=${GATE_REQUEUE_AFTER:-18000}", self.text("cell.env"))   # five hours, before the limit
 
     def test_the_pass_is_laid_out_for_the_expected_rows(self) -> None:
         expected = json.loads(self.text("expected_rows.json"))
