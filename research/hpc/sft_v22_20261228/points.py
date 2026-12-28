@@ -15,6 +15,7 @@ what it copied in ``<point>/snapshot.json``.  The copy is made in a folder of it
 
 ``verify`` says, for each point, whether the adapter that was copied is still the one the pass holds at that step:
 after a replay from further back (a second collapse at one place) the pass makes that step again with other weights.
+The cell's report calls it, so an evaluation of an adapter the pass has since left behind is marked as such.
 
 Standard library only, apart from the format's own module.
 """
@@ -163,8 +164,7 @@ def verify(train_dir: Path, points_dir: Path) -> list[dict[str, Any]]:
         record = _read(record_path)
         held = train_dir / f"checkpoint-{record['step']}" / ADAPTER_FILES[0]
         same = (sha256(held) == record["adapter_sha256"]) if held.is_file() else None
-        found.append({"step": record["step"], "same_as_the_pass": same, "taken_at": record.get("taken_at"),
-                      "released": (record_path.parent / "released").is_file()})
+        found.append({"step": record["step"], "same_as_the_pass": same, "taken_at": record.get("taken_at")})
     return found
 
 

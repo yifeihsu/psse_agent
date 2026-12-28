@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 CELL = Path(__file__).resolve().parent
 REPO = CELL.parents[2]
@@ -30,8 +31,8 @@ import smoke_report  # noqa: E402
 WORK = "/scratch/yx3882/sft_v22_20261228"
 STACK = "/scratch/yx3882/gemma4_stack_20261226_cu132"
 V21_CELL = REPO / "research" / "hpc" / "minimal_v2_1_sft_20261220"
-SCRIPTS = ("cell.env", "stage_rows.sbatch", "stage_smoke.sbatch", "stage_train.sbatch", "stage_seal.sbatch", "stage_eval.sbatch",
-           "submit_cell.sh", "status_cell.sh", "deploy_from_windows.sh")
+SCRIPTS = ("cell.env", "stage_rows.sbatch", "stage_smoke.sbatch", "stage_train.sbatch", "stage_gate.sbatch", "stage_seal.sbatch",
+           "stage_eval.sbatch", "submit_cell.sh", "status_cell.sh", "deploy_from_windows.sh")
 POINTS_OF_THE_PASS = (768, 1536, 3072, 4608, 6144, 7680, 9216, 10752)
 
 
@@ -215,7 +216,7 @@ class Points(unittest.TestCase):
             self.assertEqual(points.snapshot(checkpoint, point, step=768, arm="compact_v1", prompt_format="compact_v1"), record)
             self.assertEqual((point / "adapter" / "adapter_model.safetensors").read_bytes(), b"weights")
             self.assertEqual(points.verify(folder / "training", folder / "points"),
-                             [{"step": 768, "same_as_the_pass": False, "taken_at": record["taken_at"], "released": False}])
+                             [{"step": 768, "same_as_the_pass": False, "taken_at": record["taken_at"]}])
             shutil.rmtree(checkpoint)
             self.assertIsNone(points.verify(folder / "training", folder / "points")[0]["same_as_the_pass"])
 
@@ -282,7 +283,8 @@ class Smoke(unittest.TestCase):
     """The smoke's report on stand-ins for the trainer's files."""
 
     def run_of(self, smoke: Path, arm: str, folder: str, name: str, kernel: str, *, first: int = 1, stop: int = 8, seconds: float = 30.0,
-               shift: float = 0.0, reached: int | None = None, adapter: bool = True, calls: tuple[int, int] | None = None) -> dict:
+               shift: float = 0.0, reached: int | None = None, adapter: bool = True, calls: tuple[int, int] | None = None,
+               tables: str | None = "memory-mapped", betas: list[float] | None = (0.9, 0.99), stamped: bool = True) -> dict:
         directory = smoke / f"{arm}_{folder}"
         training = directory / "training"
         training.mkdir(parents=True, exist_ok=True)
@@ -290,46 +292,75 @@ class Smoke(unittest.TestCase):
         history = [{"step": k, "loss": round(1.0 + 0.01 * k + (shift if k >= first else 0.0), 4), "grad_norm": 40.0 + k,
                     "learning_rate": 1e-4 * k / 128} for k in range(1, reached + 1)]
         history.append({"step": reached, "eval_loss": 1.1})
+        own = max(0, reached - first + 1)
+        history.append({"step": reached, "train_runtime": seconds * own + 20.0})
         (training / "trainer_state.json").write_text(json.dumps({"global_step": reached, "log_history": history}), encoding="utf-8")
-        lines = [f"{5.0 + seconds * index:10.3f} {{'loss': '1.0', 'grad_norm': '4.0', 'learning_rate': '1e-06'}}"
-                 for index in range(reached - first + 1)]
+        lines = []
+        if tables == "kept":
+            lines.append(f"{1.0:10.3f} [compact rows] 32 + 8 rows kept in /x in 1.0 s; later starts memory-map them")
+        if tables in ("kept", "memory-mapped"):      # the second rank of a first start reads what the first rank kept
+            lines.append(f"{2.0:10.3f} [compact rows] 32 + 8 rows memory-mapped from /x in 0.1 s")
+        if tables == "broken":
+            lines.append(f"{1.0:10.3f} [compact rows] not kept in /x (TypeError: no such argument); this start trains on the rows it built")
+        if stamped:
+            lines += [f"{5.0 + seconds * index:10.3f} {{'loss': '1.0', 'grad_norm': '4.0', 'learning_rate': '1e-06'}}" for index in range(own)]
         if calls:
-            lines.append(f"{999.0:10.3f} [windowed attention] {calls[0]} calls computed over the window, {calls[1]} by the stock function")
+            lines += [f"{999.0:10.3f} [windowed attention] {calls[0]} calls computed over the window, {calls[1]} by the stock function"] * 2
         (directory / f"trainer_{name}.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
         (directory / f"gpu_{name}.csv").write_text("t, 0, 41000, 99\nt, 1, 43000, 98\nt, 0, 39000, 97\n", encoding="utf-8")
         if adapter:
             (training / "lora").mkdir(exist_ok=True)
             (training / "lora" / "adapter_model.safetensors").write_bytes(b"weights")
             (training / "research_run.json").write_text(json.dumps({"passed": True, "reload": {"adapter_reloaded": True}}), encoding="utf-8")
-        return smoke_report.phase(directory, arm=arm, name=name, kernel=kernel, stop=stop, exit_code=0, first_step=first)
+        with patch.object(smoke_report, "saved_betas", return_value=list(betas) if betas else None):
+            return smoke_report.phase(directory, arm=arm, name=name, kernel=kernel, stop=stop, exit_code=0, first_step=first)
 
-    def whole(self, smoke: Path, *, windowed_seconds: float = 18.0, windowed_shift: float = 0.001, self_check: bool = True) -> None:
+    def whole(self, smoke: Path, *, windowed: dict | None = None, self_check: str = "passed", resumed_shift: float = 0.002,
+              first_shift: float = 0.001, evaluation: int | None = 4) -> None:
         smoke.mkdir(parents=True, exist_ok=True)
-        if self_check:
-            (smoke / "kernel_selfcheck.txt").write_text("self-check passed\n", encoding="utf-8")
+        if self_check != "not run":
+            (smoke / f"kernel_selfcheck.{'txt' if self_check == 'passed' else 'failed'}").write_text("self-check\n", encoding="utf-8")
         for arm in ("classic", "compact_v1"):
-            self.run_of(smoke, arm, "stock", "stock", "stock")
-            self.run_of(smoke, arm, "windowed", "windowed", "sdpa_windowed", seconds=windowed_seconds, shift=windowed_shift, calls=(640, 128))
-        self.run_of(smoke, "compact_v1", "resume", "first", "stock", stop=4)
-        self.run_of(smoke, "compact_v1", "resume", "resumed", "stock", first=5, shift=0.002)
+            self.run_of(smoke, arm, "stock", "stock", "stock", tables="kept")
+            if self_check == "passed":
+                self.run_of(smoke, arm, "windowed", "windowed", "sdpa_windowed", **{"seconds": 18.0, "shift": 0.001, "calls": (640, 128), **(windowed or {})})
+        self.run_of(smoke, "compact_v1", "resume", "first", "stock", stop=4, shift=first_shift)
+        self.run_of(smoke, "compact_v1", "resume", "resumed", "stock", first=5, shift=resumed_shift)
+        self.run_of(smoke, "compact_v1", "resume", "finish", "stock", first=9)
+        if evaluation is not None:
+            target = smoke / "eval_compact_v1"
+            target.mkdir(exist_ok=True)
+            (target / "evaluation.json").write_text(json.dumps({"settings": {"prompt_format": "compact_v1"},
+                                                                 "summary": {"totals": {"cases": evaluation, "solved": 0, "tool_errors": 1}}}), encoding="utf-8")
 
     def decide(self, smoke: Path) -> dict:
-        return smoke_report.decide(smoke, ("classic", "compact_v1"), beta2=0.99, warmup=128, learning_rate=1e-4)
+        return smoke_report.decide(smoke, ("classic", "compact_v1"), resume_arm="compact_v1", beta2=0.99, warmup=128, learning_rate=1e-4,
+                                   evaluation=smoke / "eval_compact_v1", evaluation_cases=4)
+
+    ARGUMENTS = ["--arms", "classic", "compact_v1", "--resume-arm", "compact_v1", "--beta2", "0.99", "--warmup", "128", "--learning-rate", "1e-4",
+                 "--evaluation-cases", "4"]
 
     def test_one_run_is_read_from_the_trainers_state_and_the_stamped_log(self) -> None:
         with tempfile.TemporaryDirectory() as name:
-            record = self.run_of(Path(name), "compact_v1", "stock", "stock", "stock")
+            record = self.run_of(Path(name), "compact_v1", "stock", "stock", "stock", tables="kept")
             self.assertTrue(record["ok"])
             self.assertEqual((record["reached_step"], len(record["steps"]), record["seconds_per_step_median"]), (8, 8, 30.0))
             self.assertEqual((record["steps"][0]["seconds"], record["steps"][1]["seconds"]), (None, 30.0))   # nothing marks the first step's start
+            self.assertEqual(record["seconds_per_step_of_the_loop"], 32.5)                                   # (8 x 30 + 20) / 8
             self.assertEqual(record["peak_card_mib"], {"0": 41000.0, "1": 43000.0})
-            self.assertEqual((record["reload_check_passed"], record["adapter_written"], record["betas"]), (True, True, None))
+            self.assertEqual((record["reload_check_passed"], record["adapter_written"], record["betas"], record["row_tables"]),
+                             (True, True, [0.9, 0.99], ["kept", "memory-mapped"]))
             resumed = self.run_of(Path(name), "compact_v1", "resume", "resumed", "stock", first=5)
             self.assertEqual(([step["step"] for step in resumed["steps"]], resumed["ok"]), ([5, 6, 7, 8], True))
+            # A start from the last step's own checkpoint trains nothing and must still leave the adapter.
+            finish = self.run_of(Path(name), "compact_v1", "resume", "finish", "stock", first=9)
+            self.assertEqual((finish["steps"], finish["ok"], finish["seconds_per_step_of_the_loop"]), ([], True, None))
+            past = self.run_of(Path(name), "compact_v1", "resume", "finish", "stock", first=9, reached=9)   # it trained one step more
+            self.assertFalse(past["ok"])
             short = self.run_of(Path(name), "classic", "stock", "stock", "stock", reached=6)
             self.assertFalse(short["ok"])
-            bare = self.run_of(Path(name), "classic", "windowed", "windowed", "sdpa_windowed", adapter=False)
-            self.assertFalse(bare["ok"])
+            bare = self.run_of(Path(name), "classic", "windowed", "windowed", "sdpa_windowed", adapter=False, calls=(640, 128))
+            self.assertEqual((bare["ok"], bare["kernel_calls"]), (False, {"windowed": 1280, "stock": 256}))   # both ranks' lines
 
     def test_the_windowed_kernel_is_chosen_when_it_agrees_and_is_faster(self) -> None:
         with tempfile.TemporaryDirectory() as name:
@@ -337,58 +368,115 @@ class Smoke(unittest.TestCase):
             self.whole(smoke)
             result = self.decide(smoke)
             self.assertEqual((result["passed"], result["kernel"], result["problems"], result["why_not_windowed"]), (True, "sdpa_windowed", [], []))
-            self.assertEqual(result["loss_tolerance"], 0.02)             # twice the resumed run's 0.002 is under the floor
-            self.assertEqual(result["arms"]["compact_v1"]["repeat_largest_loss_difference"], 0.002)
-            self.assertEqual(result["arms"]["classic"]["windowed_seconds_ratio"], 0.6)
-            self.assertEqual(smoke_report.main(["decide", str(smoke), "--arms", "classic", "compact_v1", "--beta2", "0.99", "--warmup", "128",
-                                                "--learning-rate", "1e-4"]), 0)
+            self.assertEqual((result["noise"], result["kernel_bound"]), (0.001, 0.02))            # the floor, well above the noise
+            entry = result["arms"]["compact_v1"]
+            self.assertEqual((entry["repeat_largest_loss_difference"], entry["resume_largest_loss_difference"], entry["resume_bound"]), (0.001, 0.002, 0.02))
+            self.assertEqual((result["arms"]["classic"]["windowed_seconds_ratio"], result["arms"]["classic"]["windowed_seconds_from"]),
+                             (0.6, "the steps' own times"))
+            self.assertEqual(result["evaluation"], {"cases": 4, "solved": 0, "tool_errors": 1, "prompt_format": "compact_v1"})
+            self.assertEqual(smoke_report.main(["decide", str(smoke), *self.ARGUMENTS, "--evaluation", str(smoke / "eval_compact_v1")]), 0)
             self.assertEqual((smoke / "kernel.txt").read_text(encoding="utf-8"), "sdpa_windowed\n")
             self.assertEqual(json.loads((smoke / "smoke.done").read_text(encoding="utf-8"))["kernel"], "sdpa_windowed")
-            self.assertIn("Kernel for the passes: **sdpa_windowed**", (smoke / "smoke.md").read_text(encoding="utf-8"))
+            text = (smoke / "smoke.md").read_text(encoding="utf-8")
+            self.assertIn("**Passed.** Kernel for the passes: **sdpa_windowed**.", text)
+            self.assertIn("Resumed against unbroken, steps five to eight: 0.002 (bound 0.02)", text)
 
-    def test_the_stock_kernel_is_kept_when_the_windowed_one_is_slower_differs_or_fails_its_check(self) -> None:
-        for change, reason in ((dict(windowed_seconds=29.0), "takes 0.967 of a stock one"),
-                               (dict(windowed_shift=0.05), "differ from the stock ones by 0.05"),
-                               (dict(self_check=False), "own check against the stock attention did not pass")):
+    def test_the_stock_kernel_is_kept_when_the_windowed_one_was_measured_and_falls_short(self) -> None:
+        for change, reason in ((dict(windowed=dict(seconds=29.0)), "takes 0.967 of a stock one"),
+                               (dict(windowed=dict(shift=0.03)), "differ from the stock ones by 0.03"),
+                               (dict(windowed=dict(calls=(0, 768))), "no attention call was computed over the window"),
+                               (dict(windowed=dict(reached=5)), "the windowed run did not reach its last step"),
+                               (dict(self_check="failed"), "own check against the stock attention did not pass")):
             with tempfile.TemporaryDirectory() as name:
                 smoke = Path(name)
                 self.whole(smoke, **change)
                 result = self.decide(smoke)
-                self.assertEqual((result["passed"], result["kernel"]), (True, "stock"), change)     # the smoke still passes
+                self.assertEqual((result["passed"], result["kernel"], result["problems"]), (True, "stock", []), change)   # the smoke still passes
                 self.assertTrue(any(reason in why for why in result["why_not_windowed"]), result["why_not_windowed"])
-        with tempfile.TemporaryDirectory() as name:      # a windowed run that never happened (its check failed first)
-            smoke = Path(name)
-            self.whole(smoke, self_check=False)
-            shutil.rmtree(smoke / "classic_windowed")
-            shutil.rmtree(smoke / "compact_v1_windowed")
-            result = self.decide(smoke)
-            self.assertEqual((result["passed"], result["kernel"]), (True, "stock"))
+                self.assertEqual(smoke_report.main(["decide", str(smoke), *self.ARGUMENTS, "--evaluation", str(smoke / "eval_compact_v1")]), 0)
+                self.assertEqual((smoke / "kernel.txt").read_text(encoding="utf-8"), "stock\n")
 
-    def test_the_smoke_fails_on_a_stock_run_that_did_not_finish_or_on_another_beta2(self) -> None:
+    def test_a_kernel_that_could_not_be_measured_is_not_settled_by_default(self) -> None:
+        for change, reason in ((dict(windowed=dict(calls=None)), "did not say how many attention calls"),
+                               (dict(self_check="not run"), "was not run")):
+            with tempfile.TemporaryDirectory() as name:
+                smoke = Path(name)
+                self.whole(smoke, **change)
+                (smoke / "kernel.txt").write_text("sdpa_windowed\n", encoding="utf-8")       # an earlier smoke's choice
+                result = self.decide(smoke)
+                self.assertFalse(result["passed"], change)
+                self.assertTrue(any("could not be judged" in problem and reason in problem for problem in result["problems"]), result["problems"])
+                self.assertEqual(smoke_report.main(["decide", str(smoke), *self.ARGUMENTS, "--evaluation", str(smoke / "eval_compact_v1")]), 1)
+                self.assertFalse((smoke / "smoke.done").exists())
+                self.assertFalse((smoke / "kernel.txt").exists())                              # nothing a pass could take for a choice
+        # No step's own line in either log: the whole loop's time decides, and says so.
         with tempfile.TemporaryDirectory() as name:
             smoke = Path(name)
-            self.whole(smoke)
-            self.run_of(smoke, "classic", "stock", "stock", "stock", reached=5)
+            self.whole(smoke, windowed=dict(stamped=False))
+            for arm in ("classic", "compact_v1"):
+                self.run_of(smoke, arm, "stock", "stock", "stock", tables="kept", stamped=False)
+            result = self.decide(smoke)
+            self.assertEqual((result["passed"], result["kernel"]), (True, "sdpa_windowed"))
+            self.assertEqual((result["arms"]["classic"]["windowed_seconds_ratio"], result["arms"]["classic"]["windowed_seconds_from"]),
+                             (round(20.5 / 32.5, 3), "the whole loop's time"))
+
+    def test_a_resume_that_does_not_go_on_as_the_unbroken_run_fails_the_smoke(self) -> None:
+        with tempfile.TemporaryDirectory() as name:      # other rows after the resume: losses far from the unbroken run's
+            smoke = Path(name)
+            self.whole(smoke, resumed_shift=0.5)
             result = self.decide(smoke)
             self.assertFalse(result["passed"])
-            self.assertIn("classic: the stock run did not reach its last step with an adapter", result["problems"])
-            self.assertEqual(smoke_report.main(["decide", str(smoke), "--arms", "classic", "compact_v1", "--beta2", "0.99", "--warmup", "128",
-                                                "--learning-rate", "1e-4"]), 1)
-            self.assertFalse((smoke / "smoke.done").exists())
-        with tempfile.TemporaryDirectory() as name:
+            self.assertTrue(any("after the resume the losses differ from the unbroken run's by 0.5 (bound 0.02)" in problem for problem in result["problems"]))
+        with tempfile.TemporaryDirectory() as name:      # noisy runs widen the bound, but never past the cap
             smoke = Path(name)
-            self.whole(smoke)
-            path = smoke / "compact_v1_stock" / "phase_stock.json"
-            record = json.loads(path.read_text(encoding="utf-8"))
-            record["betas"] = [0.9, 0.999]
-            path.write_text(json.dumps(record), encoding="utf-8")
+            self.whole(smoke, first_shift=0.012, resumed_shift=0.03)
             result = self.decide(smoke)
-            self.assertEqual(result["problems"], ["compact_v1 stock: the saved optimizer holds beta2 0.999, not 0.99"])
-        with tempfile.TemporaryDirectory() as name:      # the resumed half is missing
+            self.assertEqual((result["passed"], result["arms"]["compact_v1"]["resume_bound"], result["kernel_bound"]), (True, 0.036, 0.024))
+            self.whole(smoke, first_shift=0.04, resumed_shift=0.06)
+            result = self.decide(smoke)
+            self.assertEqual(result["arms"]["compact_v1"]["resume_bound"], 0.05)
+            self.assertTrue(any("by 0.06 (bound 0.05)" in problem for problem in result["problems"]))
+            self.whole(smoke, first_shift=0.08, resumed_shift=0.0)
+            self.assertTrue(any("two runs of the same four steps differ by 0.08" in problem for problem in self.decide(smoke)["problems"]))
+        for missing, problem in (("phase_resumed.json", "compact_v1: the resumed run did not reach its last step with an adapter"),
+                                 ("phase_finish.json", "compact_v1: the start from the last step's checkpoint did not reach its last step with an adapter"),
+                                 ("phase_first.json", "compact_v1: the run stopped half way did not reach its last step with an adapter")):
+            with tempfile.TemporaryDirectory() as name:
+                smoke = Path(name)
+                self.whole(smoke)
+                (smoke / "compact_v1_resume" / missing).unlink()
+                self.assertIn(problem, self.decide(smoke)["problems"])
+
+    def test_a_reading_that_is_missing_fails_the_smoke(self) -> None:
+        with tempfile.TemporaryDirectory() as name:      # a stock run that stopped short
             smoke = Path(name)
             self.whole(smoke)
-            (smoke / "compact_v1_resume" / "phase_resumed.json").unlink()
-            self.assertIn("compact_v1: the stopped and resumed run did not reach its last step with an adapter", self.decide(smoke)["problems"])
+            self.run_of(smoke, "classic", "stock", "stock", "stock", reached=5, tables="kept")
+            result = self.decide(smoke)
+            self.assertIn("classic: the stock run did not reach its last step with an adapter", result["problems"])
+            self.assertEqual(smoke_report.main(["decide", str(smoke), *self.ARGUMENTS, "--evaluation", str(smoke / "eval_compact_v1")]), 1)
+            self.assertFalse((smoke / "smoke.done").exists())
+        with tempfile.TemporaryDirectory() as name:      # the optimizer: another beta2, or none that could be read
+            smoke = Path(name)
+            self.whole(smoke)
+            self.run_of(smoke, "compact_v1", "stock", "stock", "stock", tables="kept", betas=(0.9, 0.999))
+            self.run_of(smoke, "classic", "stock", "stock", "stock", tables="kept", betas=None)
+            self.assertEqual(self.decide(smoke)["problems"], ["classic stock: the saved optimizer could not be read (no beta2 to check)",
+                                                              "compact_v1 stock: the saved optimizer holds beta2 0.999, not 0.99"])
+        with tempfile.TemporaryDirectory() as name:      # the row tables: not kept, or never mentioned
+            smoke = Path(name)
+            self.whole(smoke)
+            self.run_of(smoke, "classic", "stock", "stock", "stock", tables="broken")
+            self.run_of(smoke, "compact_v1", "stock", "stock", "stock", tables=None)
+            problems = self.decide(smoke)["problems"]
+            self.assertTrue(any(problem.startswith("classic stock: the row tables: not kept in /x (TypeError") for problem in problems), problems)
+            self.assertIn("compact_v1: the stock run said nothing about its row tables (a pass would build them at every start)", problems)
+        with tempfile.TemporaryDirectory() as name:      # the evaluation: not written, or of fewer cases
+            smoke = Path(name)
+            self.whole(smoke, evaluation=None)
+            self.assertTrue(any("did not write its result" in problem for problem in self.decide(smoke)["problems"]))
+            self.whole(smoke, evaluation=3)
+            self.assertTrue(any("did not write its result (cases: 3)" in problem for problem in self.decide(smoke)["problems"]))
 
 
 class Scripts(unittest.TestCase):
@@ -411,13 +499,14 @@ class Scripts(unittest.TestCase):
         for name in SCRIPTS:
             for found in other.findall(self.text(name)):
                 self.assertIn(found, read_only | {WORK}, f"{name} names {found}")
-        for name in ("stage_rows.sbatch", "stage_smoke.sbatch", "stage_train.sbatch", "stage_seal.sbatch", "stage_eval.sbatch", "submit_cell.sh",
-                     "status_cell.sh"):
+        for name in ("stage_rows.sbatch", "stage_smoke.sbatch", "stage_train.sbatch", "stage_gate.sbatch", "stage_seal.sbatch", "stage_eval.sbatch",
+                     "submit_cell.sh", "status_cell.sh"):
             self.assertIn(f"WORK={WORK}\n", self.text(name), name)
         # Every write goes under the cell's own variables.
         allowed = {"$LOGS", "$OUT", "$ROWS", "$TRAIN_DIR", "$STAGE_DIR", "$EVAL_DIR", "$FAIL_MARKER", "$PROGRESS_CSV", "$RECEIPT", "$SMOKE",
-                   "$RESUME", "$POINTS_DIR", "$DATA", "$point", "$dir", "$folder", "$kept", "$held", "$WORK"}
-        for name in ("cell.env", "stage_rows.sbatch", "stage_smoke.sbatch", "stage_train.sbatch", "stage_seal.sbatch", "stage_eval.sbatch"):
+                   "$RESUME", "$EVAL_SMOKE", "$POINTS_DIR", "$DATA", "$dir", "$folder", "$kept", "$beside", "$WORK"}
+        for name in ("cell.env", "stage_rows.sbatch", "stage_smoke.sbatch", "stage_train.sbatch", "stage_gate.sbatch", "stage_seal.sbatch",
+                     "stage_eval.sbatch"):
             for line in self.text(name).splitlines():
                 if line.lstrip().startswith("#"):
                     continue
@@ -477,6 +566,18 @@ class Scripts(unittest.TestCase):
         # The smoke calls the same function with the schedule of the whole pass.
         self.assertIn('run_trainer "$dir/training" "$SMOKE/rows_$arm/train.jsonl" "$SMOKE/rows_$arm/validation.jsonl" "$PASS_STEPS"', self.text("stage_smoke.sbatch"))
 
+    def test_nothing_about_a_queued_job_is_changed(self) -> None:
+        # This cluster refuses a user's hold, release, top, nice and update of a queued job: the cell's jobs wait for
+        # one another through dependencies alone.  (A gate puts itself back in the queue; that is not such a change.)
+        for name in SCRIPTS:
+            text = "\n".join(line for line in self.text(name).splitlines() if not line.lstrip().startswith("#"))
+            for refused in ("scontrol release", "scontrol hold", "scontrol uhold", "scontrol update", "scontrol top", "--hold", "--nice"):
+                self.assertNotIn(refused, text, name)
+        self.assertIn('scontrol requeue "${SLURM_JOB_ID:-0}" ||', self.text("stage_gate.sbatch"))     # and going on if that is refused
+        submit = self.text("submit_cell.sh")
+        self.assertIn('"${gate:+afterok:$gate}"', submit)
+        self.assertIn("--kill-on-invalid-dep=yes", submit)
+
     def test_gpu_jobs_ask_for_the_wide_pool_and_may_be_preempted(self) -> None:
         for name, cards in (("stage_train.sbatch", "a100|h100|h200|rtx6000|b200"), ("stage_smoke.sbatch", "a100|h100|h200|rtx6000|b200"),
                             ("stage_eval.sbatch", "l40s|a100|rtx6000")):
@@ -486,9 +587,13 @@ class Scripts(unittest.TestCase):
             self.assertIn("#SBATCH --requeue\n", text)
             self.assertIn("#SBATCH --account=torch_pr_627_general\n", text)
             self.assertNotIn("--partition", text)
-        for name in ("stage_rows.sbatch", "stage_seal.sbatch"):
+        for name in ("stage_rows.sbatch", "stage_seal.sbatch", "stage_gate.sbatch"):
             self.assertNotIn("--gres", self.text(name))
             self.assertIn("#SBATCH --partition=cs\n", self.text(name))
+        gate = self.text("stage_gate.sbatch")
+        self.assertIn("#SBATCH --time=47:00:00\n", gate)                 # under the two days a CPU job may take here
+        self.assertIn("#SBATCH --requeue\n", gate)
+        self.assertIn("GATE_REQUEUE_AFTER=${GATE_REQUEUE_AFTER:-162000}", self.text("cell.env"))   # 45 hours, before the limit
 
     def test_the_pass_is_laid_out_for_the_expected_rows(self) -> None:
         expected = json.loads(self.text("expected_rows.json"))
@@ -538,6 +643,7 @@ def sandbox(folder: Path) -> Path:
     calls = (folder / "calls.log").as_posix()
     (stubs / "sbatch").write_text(
         "#!/usr/bin/env bash\nname=; for a in \"$@\"; do case \"$a\" in --job-name=*) name=${a#--job-name=};; esac; done\n"
+        "[[ -n \"${SBATCH_REFUSES:-}\" && \"$name\" == \"$SBATCH_REFUSES\" ]] && { echo 'sbatch: error: stand-in refusal' >&2; exit 1; }\n"
         f"id=$(( 5000 + $(wc -l < {log} 2>/dev/null || echo 0) ))\n"
         f"printf '%s\\t%s\\t%s\\n' \"$id\" \"$name\" \"$*\" >> {log}\necho \"$id\"\n", encoding="utf-8", newline="\n")
     (stubs / "squeue").write_text(
@@ -593,6 +699,95 @@ exit "${STAND_IN_EXIT:-0}"
 """
 
 
+#: A stand-in for the trainer that leaves what the real one leaves, in the real formats: complete checkpoints (the
+#: checkpoint selection reads them), the trainer's state and log lines, the adapter and the run's report.  For the
+#: smoke's dry run.  It trains nothing: step k "loses" 1 + k / 100.
+PYTHON_TRAINER = r"""
+import json, os, sys, time
+from pathlib import Path
+import torch
+from safetensors.torch import save_file
+
+args = sys.argv[1:]
+value = lambda name, default=None: args[args.index(name) + 1] if name in args else default
+out = Path(value("--output-dir"))
+stop = int(os.environ["PSSE_SFT_STOP_AFTER_STEP"])
+save_steps = int(value("--save-steps"))
+kernel = value("--attn-implementation", "stock")
+resume = value("--resume-from-checkpoint")
+with open(os.environ["STAND_IN_CALLS"], "a", encoding="utf-8") as calls:
+    calls.write("trainer " + " ".join(args) + "\n")
+tables = Path(os.environ["PSSE_SFT_COMPACT_ROW_CACHE"])
+if tables.is_dir():
+    print("[compact rows] 32 + 8 rows memory-mapped from x in 0.1 s", file=sys.stderr, flush=True)
+else:
+    tables.mkdir(parents=True)
+    print("[compact rows] 32 + 8 rows kept in x in 1.0 s; later starts memory-map them", file=sys.stderr, flush=True)
+    print("[compact rows] 32 + 8 rows memory-mapped from x in 0.1 s", file=sys.stderr, flush=True)
+start, history = 0, []
+if resume:
+    state = json.loads((Path(resume) / "trainer_state.json").read_text(encoding="utf-8"))
+    start, history = int(state["global_step"]), [entry for entry in state["log_history"] if "train_runtime" not in entry]
+began = time.time()
+
+def checkpoint(step):
+    folder = out / f"checkpoint-{step}"
+    folder.mkdir(parents=True, exist_ok=True)
+    save_file({"lora_A": torch.zeros(2, 2)}, str(folder / "adapter_model.safetensors"))
+    (folder / "adapter_config.json").write_text(json.dumps({"peft_type": "LORA", "base_model_name_or_path": "google/gemma-4-12B-it"}), encoding="utf-8")
+    torch.save({"param_groups": [{"betas": (0.9, float(value("--adam-beta2")))}], "state": {}}, folder / "optimizer.pt")
+    torch.save({"last_epoch": step}, folder / "scheduler.pt")
+    for rank in (0, 1):
+        torch.save({"python": rank}, folder / f"rng_state_{rank}.pth")
+    (folder / "trainer_state.json").write_text(json.dumps({"global_step": step, "log_history": history}), encoding="utf-8")
+
+for step in range(start + 1, stop + 1):
+    time.sleep(0.02 if kernel == "sdpa_windowed" else 0.06)
+    entry = {"step": step, "loss": round(1.0 + step / 100, 4), "grad_norm": 40.0 + step, "learning_rate": 1e-4 * step / 128}
+    history.append(entry)
+    print({"loss": str(entry["loss"]), "grad_norm": str(entry["grad_norm"]), "learning_rate": str(entry["learning_rate"])}, flush=True)
+    if step % save_steps == 0 or step == stop:
+        checkpoint(step)
+if kernel == "sdpa_windowed":
+    for rank in (0, 1):
+        print("[windowed attention] 320 calls computed over the window, 64 by the stock function", file=sys.stderr, flush=True)
+final = history + [{"step": stop, "eval_loss": 1.1}, {"step": stop, "train_runtime": time.time() - began}]
+(out / "trainer_state.json").write_text(json.dumps({"global_step": stop, "log_history": final}), encoding="utf-8")
+(out / "lora").mkdir(exist_ok=True)
+save_file({"lora_A": torch.zeros(2, 2)}, str(out / "lora" / "adapter_model.safetensors"))
+(out / "lora" / "adapter_config.json").write_text(json.dumps({"peft_type": "LORA", "base_model_name_or_path": "google/gemma-4-12B-it"}), encoding="utf-8")
+(out / "research_run.json").write_text(json.dumps({"passed": True, "reload": {"adapter_reloaded": True}}), encoding="utf-8")
+"""
+
+
+def smoke_sandbox(folder: Path) -> Path:
+    """The sandbox with what the smoke needs besides: the stand-in trainer above behind the launcher, the real step
+    stamper, a kernel check that passes, and a cut of the rows."""
+    cell = sandbox(folder)
+    source = folder / "work" / "source"
+    stack_bin = folder / "stack" / "venv" / "bin"
+    (stack_bin / "python_trainer.py").write_text(PYTHON_TRAINER, encoding="utf-8", newline="\n")
+    (stack_bin / "torchrun").write_text(
+        f'#!/usr/bin/env bash\nwhile [[ "$1" == --* ]]; do shift; done\nshift\nexport STAND_IN_CALLS="{(folder / "calls.log").as_posix()}"\n'
+        f'exec "{(stack_bin / "python").as_posix()}" "{(stack_bin / "python_trainer.py").as_posix()}" "$@"\n', encoding="utf-8", newline="\n")
+    stamp = source / "research" / "hpc" / "window_kernel_smoke_20261226"
+    stamp.mkdir(parents=True)
+    shutil.copyfile(REPO / "research" / "hpc" / "window_kernel_smoke_20261226" / "stamp.py", stamp / "stamp.py")
+    (source / "psse_env" / "sft").mkdir(parents=True)
+    (source / "psse_env" / "sft" / "windowed_attention.py").write_text('print("self-check passed")\n', encoding="utf-8")
+    tools = source / "research" / "minimal_env"
+    tools.mkdir(parents=True)
+    (tools / "row_gate.py").write_text(
+        "import sys\nfrom pathlib import Path\nargs = sys.argv[1:]\nvalue = lambda name: args[args.index(name) + 1]\n"
+        "out = Path(value('--out-dir')); out.mkdir(parents=True, exist_ok=True)\n"
+        "for name, count in (('train', '--train-rows'), ('validation', '--validation-rows')):\n"
+        "    lines = Path(value('--' + name)).read_text(encoding='utf-8').splitlines()[: int(value(count))]\n"
+        "    (out / (name + '.jsonl')).write_text('\\n'.join(lines) + '\\n', encoding='utf-8')\n", encoding="utf-8")
+    for arm in ("classic", "compact_v1"):
+        rows_for(folder, arm, count=64)
+    return cell
+
+
 def stub_path(folder: Path) -> str:
     """Shell text that puts the stand-ins first on PATH (as a POSIX path where the shell is Git Bash)."""
     stubs = (folder / "bin").as_posix()
@@ -609,14 +804,16 @@ def rows_for(folder: Path, arm: str, count: int = 6400) -> None:
 
 @unittest.skipIf(BASH is None, "no POSIX shell that reads this system's paths")
 class Stages(unittest.TestCase):
-    """The job scripts against the stand-ins: a whole training link, and what each script refuses."""
+    """The job scripts against the stand-ins: a whole training link, the gate, and what each script refuses."""
+
+    def command(self, folder: Path, name: str, **env: str) -> list[str]:
+        cell = sandbox(folder)
+        settings = {"POINTS_TICK_SECONDS": "0.3", "GATE_POLL_SECONDS": "0.2", "GATE_IDLE_CHECKS": "3", **env}
+        exports = "".join(f'export {key}="{value}"; ' for key, value in settings.items())
+        return [BASH, "-c", f'{stub_path(folder)} {exports} bash "{(cell / name).as_posix()}"']
 
     def run_stage(self, folder: Path, name: str, **env: str) -> subprocess.CompletedProcess:
-        cell = sandbox(folder)
-        settings = {"POINTS_TICK_SECONDS": "0.3", **env}
-        exports = "".join(f'export {key}="{value}"; ' for key, value in settings.items())
-        return subprocess.run([BASH, "-c", f'{stub_path(folder)} {exports} bash "{(cell / name).as_posix()}"'],
-                              capture_output=True, text=True, timeout=300)
+        return subprocess.run(self.command(folder, name, **env), capture_output=True, text=True, timeout=300)
 
     def calls(self, folder: Path) -> list[str]:
         path = folder / "calls.log"
@@ -629,8 +826,6 @@ class Stages(unittest.TestCase):
             rows_for(folder, "classic")
             out = folder / "work" / "out"
             point = out / "points_classic" / "step_768"
-            point.mkdir(parents=True)
-            (point / "held_jobs.txt").write_bytes(b"7001\n7002\n")       # as submit_cell.sh leaves them
             done = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="stock", SLURM_JOB_ID="4242", SLURM_JOB_NAME="v22-train-classic")
             self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
             self.assertIn("to step 1536 of 1600; lr 1e-4 beta2 0.99 warm-up 128 tf32 0 guard 1", done.stdout)
@@ -644,22 +839,30 @@ class Stages(unittest.TestCase):
             self.assertNotIn("--tf32", trainer)
             self.assertNotIn("--attn-implementation", trainer)
             self.assertNotIn("--resume-from-checkpoint", trainer)
-            # The point: the adapter of step 768, copied while the pass was past it, and its evaluation jobs released once.
+            # The point: the adapter of step 768, copied while the pass was past it.  Nothing in the queue is touched.
             self.assertEqual((point / "adapter" / "adapter_model.safetensors").read_text(encoding="utf-8"), "weights of step 768")
             self.assertEqual(json.loads((point / "snapshot.json").read_text(encoding="utf-8"))["step"], 768)
             self.assertEqual(json.loads((point / "prompt_format.json").read_text(encoding="utf-8")), {"prompt_format": "classic"})
-            self.assertEqual([line for line in self.calls(folder) if line.startswith("scontrol")], ["scontrol release 7001,7002"])
-            self.assertTrue((point / "released").is_file())
+            self.assertIn("[points:classic] step 768: the adapter is copied", done.stdout)
+            self.assertFalse([line for line in self.calls(folder) if line.startswith(("scontrol", "scancel"))])
             self.assertFalse((out / "points_classic" / "step_1536").exists())            # the stop is the arm's end, not a point
             receipt = json.loads((out / "pass_classic" / "pass.done").read_text(encoding="utf-8"))
             self.assertEqual((receipt["arm"], receipt["stopped_after_step"], receipt["pass_steps"], receipt["train_rows"], receipt["attention"],
                               receipt["reload_check_passed"], receipt["recipe"]),
                              ("classic", 1536, 1600, 6400, "stock", True, "lr=1e-4 beta2=0.99 warmup=128 tf32=0 guard=1"))
             self.assertEqual((out / "pass_kernel.txt").read_text(encoding="utf-8"), "stock\n")
+            self.assertFalse(list(out.glob(".pass_kernel.*")))
             self.assertIn("torch=", (out / "pass_classic" / "stack.txt").read_text(encoding="utf-8"))
             self.assertEqual(json.loads((out / "pass_classic" / "training" / "prompt_format.json").read_text(encoding="utf-8")), {"prompt_format": "classic"})
             progress = (folder / "work" / "logs" / "progress-train-classic-4242.csv").read_text(encoding="utf-8").splitlines()
             self.assertTrue(all(re.fullmatch(r"\d+,\d+", line) for line in progress) and progress)
+            # The point's gate, had it been waiting, ends well now; the gate of a step the pass never went by does not.
+            gate = self.run_stage(folder, "stage_gate.sbatch", V22_ARM="classic", EVAL_STEP="768")
+            self.assertEqual(gate.returncode, 0, gate.stderr)
+            self.assertIn("v22-gate-classic-768-complete", gate.stdout)
+            never = self.run_stage(folder, "stage_gate.sbatch", V22_ARM="classic", EVAL_STEP="896")
+            self.assertEqual(never.returncode, 1, never.stderr)
+            self.assertIn("the pass is done and the adapter of step 896 was not copied", never.stderr)
             # A later link of the chain finds the receipt and trains nothing; the other arm may not take another kernel.
             again = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="stock")
             self.assertEqual(again.returncode, 0, again.stderr)
@@ -669,6 +872,7 @@ class Stages(unittest.TestCase):
             other = self.run_stage(folder, "stage_train.sbatch", V22_ARM="compact_v1", V22_ATTN="sdpa_windowed")
             self.assertEqual(other.returncode, 2, other.stderr)
             self.assertIn("train with the stock kernel", other.stderr)
+            self.assertIn("the attention kernel of the pass could not be settled", (out / "pass_compact_v1" / "pass.failed").read_text(encoding="utf-8"))
             # The evaluation of the control's end finds the adapter through the receipt; of its point, through the copy.
             for step, adapter in (("1536", "pass_classic/training/lora"), ("768", "points_classic/step_768/adapter")):
                 found = self.run_stage(folder, "stage_eval.sbatch", V22_ARM="classic", EVAL_STEP=step, EVAL_NAME="panel128",
@@ -685,12 +889,14 @@ class Stages(unittest.TestCase):
             sandbox(folder)
             rows_for(folder, "compact_v1")
             out = folder / "work" / "out"
-            early = self.run_stage(folder, "stage_train.sbatch", V22_ARM="compact_v1")
+            # Without a kernel the start ends the chain: every later link would meet the same.
+            early = self.run_stage(folder, "stage_train.sbatch", V22_ARM="compact_v1", SLURM_JOB_ID="4240", SLURM_JOB_NAME="v22-train-compact_v1")
             self.assertEqual(early.returncode, 2, early.stderr)
             self.assertIn("the smoke has chosen no kernel yet", early.stderr)
+            self.assertIn("the attention kernel of the pass could not be settled, job 4240", (out / "pass_compact_v1" / "pass.failed").read_text(encoding="utf-8"))
             (out / "smoke").mkdir(parents=True)
             (out / "smoke" / "kernel.txt").write_bytes(b"sdpa_windowed\n")
-            done = self.run_stage(folder, "stage_train.sbatch", V22_ARM="compact_v1", PRUNE_EVERY_TICKS="1")
+            done = self.run_stage(folder, "stage_train.sbatch", V22_ARM="compact_v1", PRUNE_EVERY_TICKS="1", V22_CLEAR_FAIL="1")
             self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
             self.assertIn("to step 1600 of 1600", done.stdout)
             # While it trained, the link removed the checkpoints it does not keep: all but the newest four and the multiples of 128.
@@ -706,7 +912,6 @@ class Stages(unittest.TestCase):
                 point = out / "points_compact_v1" / f"step_{step}"
                 self.assertEqual((point / "adapter" / "adapter_model.safetensors").read_text(encoding="utf-8"), f"weights of step {step}")
                 self.assertEqual(json.loads((point / "prompt_format.json").read_text(encoding="utf-8")), {"prompt_format": "compact_v1"})
-                self.assertFalse((point / "released").exists())                           # no job was waiting for it
             self.assertEqual(json.loads((out / "pass_compact_v1" / "pass.done").read_text(encoding="utf-8"))["stopped_after_step"], 1600)
 
     def test_a_run_whose_reload_check_fails_is_kept_and_a_run_that_fails_is_marked(self) -> None:
@@ -734,31 +939,148 @@ class Stages(unittest.TestCase):
             later = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="stock")
             self.assertEqual(later.returncode, 2, later.stderr)
             self.assertIn("an earlier link failed (trainer exit 1", later.stderr)
-            # The seal of that chain: no receipt, and the evaluation jobs still held for a point leave the queue.
-            point = out / "points_classic" / "step_768"
-            point.mkdir(parents=True, exist_ok=True)
-            (point / "held_jobs.txt").write_bytes(b"7001\n7002\n")
-            (point / "released").unlink(missing_ok=True)
+            # The seal of that chain has no receipt; the gate of a point the pass did not reach ends badly with it.
             sealed = self.run_stage(folder, "stage_seal.sbatch", V22_ARM="classic")
             self.assertEqual(sealed.returncode, 1, sealed.stderr)
             self.assertIn("ended without a receipt", sealed.stderr)
-            self.assertIn("scancel 7001 7002", self.calls(folder))
-            self.assertFalse((point / "held_jobs.txt").exists())
+            shutil.rmtree(out / "points_classic" / "step_768", ignore_errors=True)
+            gate = self.run_stage(folder, "stage_gate.sbatch", V22_ARM="classic", EVAL_STEP="768")
+            self.assertEqual(gate.returncode, 1, gate.stderr)
+            self.assertIn("the pass has failed (trainer exit 1", gate.stderr)
+
+    def test_checkpoints_that_cannot_be_resumed_from(self) -> None:
+        with tempfile.TemporaryDirectory() as name:      # a preemption during the pass's first save: set aside, start again
+            folder = Path(name)
+            sandbox(folder)
+            rows_for(folder, "classic")
+            training = folder / "work" / "out" / "pass_classic" / "training"
+            (training / "checkpoint-8").mkdir(parents=True)
+            (training / "checkpoint-8" / "trainer_state.json").write_text('{"global_step": 8}', encoding="utf-8")
+            done = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="stock", STAND_IN_STEP_SECONDS="0.05")
+            self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+            self.assertIn("the first checkpoints (to step 8) were not complete: set aside", done.stdout)
+            self.assertEqual(len(list((training / "incomplete").glob("checkpoint-8_*"))), 1)
+            self.assertNotIn("--resume-from-checkpoint", [line for line in self.calls(folder) if line.startswith("torchrun ")][0])
+        with tempfile.TemporaryDirectory() as name:      # the same far into a pass is for a person
+            folder = Path(name)
+            sandbox(folder)
+            rows_for(folder, "classic")
+            pass_dir = folder / "work" / "out" / "pass_classic"
+            (pass_dir / "training" / "checkpoint-640").mkdir(parents=True)
+            (pass_dir / "training" / "checkpoint-640" / "trainer_state.json").write_text('{"global_step": 640}', encoding="utf-8")
+            stopped = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="stock")
+            self.assertEqual(stopped.returncode, 2, stopped.stderr)
+            self.assertIn("is complete (the newest is of step 640)", (pass_dir / "pass.failed").read_text(encoding="utf-8"))
+            self.assertFalse([line for line in self.calls(folder) if line.startswith("torchrun ")])
+            self.assertTrue((pass_dir / "training" / "checkpoint-640").is_dir())
+
+    def test_a_gate_waits_for_the_adapter_while_the_arm_has_a_link(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            sandbox(folder)
+            out = folder / "work" / "out"
+            # No link of the arm in the queue, no receipt: the chain is over, and so is the wait.
+            alone = self.run_stage(folder, "stage_gate.sbatch", V22_ARM="classic", EVAL_STEP="768")
+            self.assertEqual(alone.returncode, 1, alone.stderr)
+            self.assertIn("no link of classic is queued or running and the adapter of step 768 is not copied", alone.stderr)
+            # With a link queued it waits, puts itself back in the queue when its time is nearly up, and ends well once
+            # the adapter is copied.
+            (folder / "sbatch.log").write_bytes(b"6001\tv22-train-classic\t--job-name=v22-train-classic\n")
+            waiting = subprocess.Popen(self.command(folder, "stage_gate.sbatch", V22_ARM="classic", EVAL_STEP="768", SLURM_JOB_ID="4250",
+                                                    GATE_REQUEUE_AFTER="0"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    waiting.wait(timeout=3)
+                point = out / "points_classic" / "step_768"
+                point.mkdir(parents=True)
+                (point / "snapshot.json").write_text("{}\n", encoding="utf-8")
+                stdout, stderr = waiting.communicate(timeout=60)
+            finally:
+                if waiting.poll() is None:
+                    waiting.kill()
+            self.assertEqual(waiting.returncode, 0, stderr)
+            self.assertIn("the adapter is copied", stdout)
+            self.assertIn("scontrol requeue 4250", self.calls(folder))
+            unknown = self.run_stage(folder, "stage_gate.sbatch", V22_ARM="classic")
+            self.assertNotEqual(unknown.returncode, 0)
+            self.assertIn("EVAL_STEP must be an evaluation point of classic", unknown.stderr)
+
+    def test_the_smoke_runs_every_run_and_decides(self) -> None:
+        try:
+            import safetensors.torch  # noqa: F401
+            import torch  # noqa: F401
+        except Exception as exc:  # pragma: no cover - the stand-in trainer writes real checkpoint files
+            self.skipTest(f"needs torch and safetensors: {exc}")
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            smoke_sandbox(folder)
+            smoke = folder / "work" / "out" / "smoke"
+            suite = (folder / "suites" / "panel.json").as_posix()
+            done = self.run_stage(folder, "stage_smoke.sbatch", SLURM_JOB_ID="4260", CUDA_VISIBLE_DEVICES="0,1", PANEL128_SUITE=suite)
+            text = done.stdout + done.stderr
+            # Every run of the trainer, in order, each with the pass's schedule and its own kernel and stop.
+            runs = [line.replace("\\", "/") for line in self.calls(folder) if line.startswith("trainer ")]
+            self.assertEqual(len(runs), 2 * 2 + 3, text)
+            self.assertEqual(["sdpa_windowed" in line for line in runs], [False, True, False, True, False, False, False])
+            for line in runs:
+                for option in ("--max-steps 1600", "--adam-beta2 0.99", "--warmup-steps 128", "--learning-rate 1e-4"):
+                    self.assertIn(option, line)
+            self.assertNotIn("--resume-from-checkpoint", runs[4])                      # the main arm's run stopped at step four
+            self.assertIn("compact_v1_resume/training/checkpoint-4", runs[5])           # resumed from there to step eight
+            self.assertIn("compact_v1_resume/training/checkpoint-8", runs[6])           # and started from the last step's own checkpoint
+            records = {path.parent.name + "/" + path.stem: json.loads(path.read_text(encoding="utf-8")) for path in smoke.glob("*/phase_*.json")}
+            self.assertEqual(sorted(records), ["classic_stock/phase_stock", "classic_windowed/phase_windowed", "compact_v1_resume/phase_finish",
+                                               "compact_v1_resume/phase_first", "compact_v1_resume/phase_resumed", "compact_v1_stock/phase_stock",
+                                               "compact_v1_windowed/phase_windowed"])
+            for key, record in records.items():
+                self.assertTrue(record["ok"], (key, text))
+                self.assertEqual(record["betas"], [0.9, 0.99], key)                     # read from the saved optimizer
+            self.assertEqual([step["step"] for step in records["compact_v1_resume/phase_resumed"]["steps"]], [5, 6, 7, 8])
+            self.assertEqual((records["compact_v1_resume/phase_finish"]["steps"], records["compact_v1_resume/phase_finish"]["reached_step"]), ([], 8))
+            self.assertEqual(records["classic_stock/phase_stock"]["row_tables"], ["kept", "memory-mapped"])
+            self.assertEqual(records["classic_windowed/phase_windowed"]["row_tables"], ["memory-mapped"])
+            self.assertEqual(records["classic_windowed/phase_windowed"]["kernel_calls"], {"windowed": 640, "stock": 128})
+            self.assertIsNotNone(records["classic_stock/phase_stock"]["seconds_per_step_median"])   # the steps' own lines, stamped
+            # The evaluator was called as an evaluation job calls it, found the adapter's format, and stopped at the
+            # stand-in suite, which holds no case.  That is the smoke's one problem here.
+            self.assertIn("no case to evaluate", (smoke / "eval_compact_v1.log").read_text(encoding="utf-8"))
+            result = json.loads((smoke / "smoke.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(result["problems"]), 1, result["problems"])
+            self.assertIn("the evaluation of 4 cases with the smoke's compact_v1 adapter did not write its result", result["problems"][0])
+            self.assertEqual((result["kernel"], result["why_not_windowed"], result["noise"]), ("sdpa_windowed", [], 0.0))
+            self.assertEqual(done.returncode, 1, text)
+            self.assertFalse((smoke / "smoke.done").exists())
+            self.assertFalse((smoke / "kernel.txt").exists())
+            # With the evaluation's result there, a second start runs no trainer again and the smoke passes.
+            (smoke / "eval_compact_v1" / "evaluation.json").write_text(json.dumps(
+                {"settings": {"prompt_format": "compact_v1"}, "summary": {"totals": {"cases": 4, "solved": 0, "tool_errors": 0}}}), encoding="utf-8")
+            again = self.run_stage(folder, "stage_smoke.sbatch", SLURM_JOB_ID="4261", CUDA_VISIBLE_DEVICES="0,1", PANEL128_SUITE=suite)
+            self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+            self.assertEqual(len([line for line in self.calls(folder) if line.startswith("trainer ")]), 7)
+            self.assertEqual((smoke / "kernel.txt").read_text(encoding="utf-8"), "sdpa_windowed\n")
+            self.assertIn("**Passed.** Kernel for the passes: **sdpa_windowed**.", again.stdout)
+            third = self.run_stage(folder, "stage_smoke.sbatch")
+            self.assertEqual(third.returncode, 0, third.stderr)
+            self.assertIn("passed already", third.stdout)
 
     def test_what_the_scripts_refuse(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)
+            sandbox(folder)
+            marker = folder / "work" / "out" / "pass_classic" / "pass.failed"
             rows = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="stock")
             self.assertEqual(rows.returncode, 2, rows.stderr)
             self.assertIn("run the rows stage first", rows.stderr)
+            self.assertIn("rows missing", marker.read_text(encoding="utf-8"))          # the links that wait would meet the same
             unknown = self.run_stage(folder, "stage_train.sbatch", V22_ARM="shorter")
             self.assertNotEqual(unknown.returncode, 0)
             self.assertIn("V22_ARM must be one of classic compact_v1", unknown.stderr)
             rows_for(folder, "classic", count=6000)
-            fewer = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="stock")
+            fewer = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="stock", V22_CLEAR_FAIL="1")
             self.assertEqual(fewer.returncode, 2, fewer.stderr)
             self.assertIn("6000 rows at 4 a step are not the pass of 1600 steps", fewer.stderr)
-            kernel = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="flash")
+            self.assertIn("6000 rows at 4 a step", marker.read_text(encoding="utf-8"))
+            kernel = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="flash", V22_CLEAR_FAIL="1")
             self.assertEqual(kernel.returncode, 2)
             self.assertIn("V22_ATTN must be stock, sdpa_windowed or auto", kernel.stderr)
             points_off = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="stock", V22_EVAL_POINTS="768 1000")
@@ -791,20 +1113,23 @@ class Submission(unittest.TestCase):
                   + f'bash "{(cell / "submit_cell.sh").as_posix()}" ' + " ".join(arguments))
         return subprocess.run([BASH, "-c", script], capture_output=True, text=True, timeout=300)
 
+    def jobs_since(self, folder: Path, before: int) -> list[dict[str, str]]:
+        jobs = []
+        for line in (folder / "sbatch.log").read_text(encoding="utf-8").splitlines()[before:]:
+            job, name, options = line.split("\t")
+            dependency = re.search(r"--dependency=(\S+)", options)
+            exports = re.search(r"--export=(\S+)", options)
+            jobs.append({"id": job, "name": name, "after": dependency.group(1) if dependency else "", "exports": exports.group(1),
+                         "script": options.split()[-1].rsplit("/", 1)[-1], "options": options})
+        return jobs
+
     def run_submit(self, folder: Path, *arguments: str, env: dict[str, str] | None = None) -> list[dict[str, str]]:
         log_path = folder / "sbatch.log"
         sandbox(folder)
         before = len(log_path.read_text(encoding="utf-8").splitlines()) if log_path.is_file() else 0
         done = self.submit(folder, *arguments, env=env)
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
-        jobs = []
-        for line in log_path.read_text(encoding="utf-8").splitlines()[before:]:
-            job, name, options = line.split("\t")
-            dependency = re.search(r"--dependency=(\S+)", options)
-            exports = re.search(r"--export=(\S+)", options)
-            jobs.append({"id": job, "name": name, "after": dependency.group(1) if dependency else "", "exports": exports.group(1),
-                         "script": options.split()[-1].rsplit("/", 1)[-1], "options": options, "held": " --hold " in f" {options} "})
-        return jobs
+        return self.jobs_since(folder, before)
 
     def test_everything_from_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as name:
@@ -813,18 +1138,19 @@ class Submission(unittest.TestCase):
             by_name: dict[str, list[dict[str, str]]] = {}
             for job in jobs:
                 by_name.setdefault(job["name"], []).append(job)
+                self.assertNotIn("--hold", job["options"])                        # nothing waits held: this cluster releases no job
             rows, = by_name["v22-rows"]
             self.assertEqual((rows["after"], rows["script"]), ("", "stage_rows.sbatch"))
             smoke, = by_name["v22-smoke"]
             self.assertEqual((smoke["after"], smoke["exports"], smoke["script"]), (f"afterok:{rows['id']}", "ALL", "stage_smoke.sbatch"))
             for evaluation in ("panel128", "panel128_forced_spectra"):            # the reference adapter waits for nothing
                 job, = by_name[f"v22-ref-sft4864-{evaluation}"]
-                self.assertEqual((job["after"], job["exports"], job["script"], job["held"]),
-                                 ("", f"ALL,V22_REFERENCE=sft4864,EVAL_NAME={evaluation}", "stage_eval.sbatch", False))
+                self.assertEqual((job["after"], job["exports"], job["script"]),
+                                 ("", f"ALL,V22_REFERENCE=sft4864,EVAL_NAME={evaluation}", "stage_eval.sbatch"))
             # In the stand-in cell a pass has 1,600 steps: the main arm goes by 768 and 1,536, the control by 768.
             points_of = {"compact_v1": (768, 1536), "classic": (768,)}
             ends = {"compact_v1": (1600, ("panel128", "panel128_forced_spectra", "old300")), "classic": (1536, ("panel128", "panel128_forced_spectra"))}
-            self.assertEqual(len(jobs), 1 + 1 + 2 + (2 + 1 + 4 + 3) + (2 + 1 + 2 + 2))
+            self.assertEqual(len(jobs), 1 + 1 + 2 + (2 + 1 + 2 + 4 + 4) + (2 + 1 + 1 + 2 + 2))
             for arm in ("classic", "compact_v1"):
                 first, second = by_name[f"v22-train-{arm}"]
                 self.assertEqual(first["after"], f"afterok:{rows['id']}:{smoke['id']}")
@@ -835,24 +1161,30 @@ class Submission(unittest.TestCase):
                         self.assertIn(option, link["options"])
                 seal, = by_name[f"v22-seal-{arm}"]
                 self.assertEqual((seal["after"], seal["script"]), (f"afterany:{second['id']}", "stage_seal.sbatch"))
+                # Each point: its gate (one after another, so one waits at a time), and its evaluations behind the gate.
+                previous = ""
                 for step in points_of[arm]:
-                    held = []
+                    gate, = by_name[f"v22-gate-{arm}-s{step}"]
+                    self.assertEqual((gate["after"], gate["exports"], gate["script"]),
+                                     (f"afterany:{previous}" if previous else "", f"ALL,V22_ARM={arm},EVAL_STEP={step}", "stage_gate.sbatch"))
+                    previous = gate["id"]
                     for evaluation in ("panel128", "panel128_forced_spectra"):
                         job, = by_name[f"v22-eval-{arm}-s{step}-{evaluation}"]
-                        self.assertEqual((job["after"], job["exports"], job["held"]),
-                                         ("", f"ALL,V22_ARM={arm},EVAL_STEP={step},EVAL_NAME={evaluation}", True))
-                        held.append(job["id"])
-                    listed = (folder / "work" / "out" / f"points_{arm}" / f"step_{step}" / "held_jobs.txt").read_text(encoding="utf-8").split()
-                    self.assertEqual(listed, held)                                     # what a training link releases
+                        self.assertEqual((job["after"], job["exports"], job["script"]),
+                                         (f"afterok:{gate['id']}", f"ALL,V22_ARM={arm},EVAL_STEP={step},EVAL_NAME={evaluation}", "stage_eval.sbatch"))
+                        self.assertIn("--kill-on-invalid-dep=yes", job["options"])
                 stop, evaluations = ends[arm]
                 for evaluation in evaluations:
-                    job, = by_name[f"v22-eval-{arm}-s{stop}-{evaluation}"]
-                    self.assertEqual((job["after"], job["exports"], job["held"]),
-                                     (f"afterok:{seal['id']}", f"ALL,V22_ARM={arm},EVAL_STEP={stop},EVAL_NAME={evaluation}", False))
-                    self.assertIn("--kill-on-invalid-dep=yes", job["options"])
+                    first_link, *more = by_name[f"v22-eval-{arm}-s{stop}-{evaluation}"]
+                    self.assertEqual((first_link["after"], first_link["exports"]),
+                                     (f"afterok:{seal['id']}", f"ALL,V22_ARM={arm},EVAL_STEP={stop},EVAL_NAME={evaluation}"))
+                    self.assertIn("--kill-on-invalid-dep=yes", first_link["options"])
+                    # The 300 old cases have a second link, which goes on if the first ran out of time.
+                    self.assertEqual([job["after"] for job in more], [f"afterany:{first_link['id']},afterok:{seal['id']}"] if evaluation == "old300" else [])
             record = (folder / "work" / "submitted_jobs.txt").read_text(encoding="utf-8")
             self.assertIn("v22-config main=compact_v1 control_steps=1536 pass_steps=1600 lr=1e-4 beta2=0.99 warmup=128 tf32=0 guard=1 attention=auto "
                           "validate_every=256 points=768,1536,3072,4608,6144,7680,9216,10752", record)
+            self.assertFalse(list((folder / "work").glob(".submitted_now.*")))
             # A second call finds the jobs queued and refuses to double them.
             again = self.submit(folder, "pass")
             self.assertNotEqual(again.returncode, 0)
@@ -873,7 +1205,8 @@ class Submission(unittest.TestCase):
             self.assertEqual([job["name"] for job in jobs], ["v22-train-compact_v1"] * 3 + ["v22-seal-compact_v1"])
             self.assertEqual([job["after"] for job in jobs], ["", f"afterany:{jobs[0]['id']}", f"afterany:{jobs[1]['id']}", f"afterany:{jobs[2]['id']}"])
             self.assertIn("v22-train-compact_v1 to_step=1600", (folder / "work" / "submitted_jobs.txt").read_text(encoding="utf-8"))
-            # Later: the adapter of step 768 is copied, the pass has its receipt.  What can run now is submitted, unheld.
+            # Later: the adapter of step 768 is copied, the pass has its receipt.  What can run now is submitted, and
+            # no gate: a point that has no adapter yet (1,536 here) is left to the next call.
             (folder / "sbatch.log").write_text("", encoding="utf-8")
             point = out / "points_compact_v1" / "step_768"
             point.mkdir(parents=True)
@@ -881,9 +1214,11 @@ class Submission(unittest.TestCase):
             (out / "pass_compact_v1").mkdir(exist_ok=True)
             (out / "pass_compact_v1" / "pass.done").write_text("{}\n", encoding="utf-8")
             evaluations = self.run_submit(folder, "eval", env={"V22_ARMS": "compact_v1"})
-            self.assertEqual([(job["name"], job["after"], job["held"]) for job in evaluations],
-                             [(f"v22-eval-compact_v1-s768-{evaluation}", "", False) for evaluation in ("panel128", "panel128_forced_spectra")]
-                             + [(f"v22-eval-compact_v1-s1600-{evaluation}", "", False) for evaluation in ("panel128", "panel128_forced_spectra", "old300")])
+            old300 = [job for job in evaluations if job["name"] == "v22-eval-compact_v1-s1600-old300"]
+            self.assertEqual([(job["name"], job["after"]) for job in evaluations],
+                             [(f"v22-eval-compact_v1-s768-{evaluation}", "") for evaluation in ("panel128", "panel128_forced_spectra")]
+                             + [(f"v22-eval-compact_v1-s1600-{evaluation}", "") for evaluation in ("panel128", "panel128_forced_spectra", "old300")]
+                             + [("v22-eval-compact_v1-s1600-old300", f"afterany:{old300[0]['id']}")])
 
     def test_the_kernel_must_be_known_or_come_from_a_smoke(self) -> None:
         with tempfile.TemporaryDirectory() as name:
@@ -902,6 +1237,25 @@ class Submission(unittest.TestCase):
             wrong = self.submit(folder, "pass", env={"V22_ATTN": "flash"})
             self.assertEqual(wrong.returncode, 2)
             self.assertIn("V22_ATTN must be stock, sdpa_windowed or auto", wrong.stderr)
+
+    def test_a_call_that_stops_half_way_says_what_it_submitted(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            sandbox(folder)
+            # A missing suite is found before anything is submitted.
+            early = self.submit(folder, "all", env={"OLD300_SUITE": (folder / "suites" / "none.json").as_posix()})
+            self.assertEqual(early.returncode, 2, early.stderr)
+            self.assertIn("an evaluation suite is missing", early.stderr)
+            self.assertFalse((folder / "sbatch.log").exists())
+            # The scheduler refuses one job in the middle: the ones before it are named, with the call that removes them.
+            stopped = self.submit(folder, "all", "2", "2", env={"SBATCH_REFUSES": "v22-seal-classic"})
+            self.assertNotEqual(stopped.returncode, 0)
+            self.assertIn("sbatch refused v22-seal-classic", stopped.stderr)
+            submitted = [job["id"] for job in self.jobs_since(folder, 0)]
+            self.assertEqual(len(submitted), 1 + 1 + 2 + 2)                         # rows, smoke, the reference's two, the control's two links
+            self.assertIn(f"this call stopped with 2 after submitting {len(submitted)} job(s)", stopped.stderr)
+            self.assertIn("scancel " + " ".join(submitted), stopped.stderr)
+            self.assertFalse(list((folder / "work").glob(".submitted_now.*")))
 
 
 if __name__ == "__main__":

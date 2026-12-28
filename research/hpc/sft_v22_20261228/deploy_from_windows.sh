@@ -21,7 +21,7 @@ cd "$REPO"
 [[ -z "$(git status --porcelain --untracked-files=no -- research psse_env scripts tools)" ]] \
   || { echo "commit the sources first (tracked modifications under research/, psse_env/, scripts/ or tools/)" >&2; exit 2; }
 for path in "$CELL_REL/cell.env" "$CELL_REL/expected_rows.json" "$CELL_REL/stage_rows.sbatch" "$CELL_REL/stage_smoke.sbatch" \
-            "$CELL_REL/stage_train.sbatch" "$CELL_REL/stage_seal.sbatch" "$CELL_REL/stage_eval.sbatch" "$CELL_REL/submit_cell.sh" \
+            "$CELL_REL/stage_train.sbatch" "$CELL_REL/stage_gate.sbatch" "$CELL_REL/stage_seal.sbatch" "$CELL_REL/stage_eval.sbatch" "$CELL_REL/submit_cell.sh" \
             "$CELL_REL/status_cell.sh" "$CELL_REL/points.py" "$CELL_REL/smoke_report.py" "$CELL_REL/report.py" \
             research/hpc/window_kernel_smoke_20261226/stamp.py research/minimal_env/format_rows.py \
             research/minimal_env/train_sft.py research/minimal_env/row_gate.py research/minimal_env/evaluate.py \

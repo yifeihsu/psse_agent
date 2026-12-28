@@ -47,10 +47,15 @@ Each needs the user's word. `submit_cell.sh all` submits them in one call, each 
 
 1. **Rows** (`v22-rows`, CPU): both arms' rows from the SFT-v2.1 rows (read only), checked against
    `expected_rows.json` (the local build), then the tokenizer's row gate per arm.
-2. **Smoke** (`v22-smoke`, two cards, about 1.5 hours): the pass's own trainer call on 32 rows of each arm for eight
+2. **Smoke** (`v22-smoke`, two cards, about two hours): the pass's own trainer call on 32 rows of each arm for eight
    steps. It is the first run of this trainer, these rows and the windowed kernel on the new stack. Per arm a run
-   with the stock attention and one with the windowed kernel; for the main arm also a run stopped at step four and
-   resumed. `out/smoke/smoke.md` says whether it passed and which kernel the passes take.
+   with the stock attention and one with the windowed kernel. For the main arm also a run stopped at step four,
+   resumed to step eight, and started once more from the last step's checkpoint (a link preempted while it
+   finished); then four cases evaluated with the smoke's adapter, the evaluator's first run on this stack with the
+   compact prompt. `out/smoke/smoke.md` says whether it passed and which kernel the passes take. It passes only
+   when every reading is there: the adapters, the saved optimizer's beta2, the rising learning rate, the row tables
+   kept by the first start and memory-mapped by the later ones, a resume whose losses agree with the unbroken
+   run's, and the evaluation's result. A smoke that failed runs again what failed.
 3. **Calibration** (`v22-ref-sft4864-*`, one card each): the earlier supervised adapter (`checkpoint-4864`, read
    only) on the 128 cases with this cell's evaluator on this stack, free and with the spectra looked at first.
    The 55 of 128 quoted for it came from another harness on the old stack; this is the number the arms are read
@@ -58,25 +63,37 @@ Each needs the user's word. `submit_cell.sh all` submits them in one call, each 
 4. **Pass** (`v22-train-<arm>`, two cards a link): each arm as a chain of links of at most 12 hours. A link resumes
    from the newest checkpoint; the link that finishes the arm cancels the ones still waiting; the seal
    (`v22-seal-<arm>`, CPU) closes the chain. All links wait for the smoke: if it fails, the chain leaves the queue.
+   A start that cannot train for a reason the next link would meet too (no rows, another stack, no kernel settled,
+   no checkpoint that can be resumed from) ends the chain with `pass.failed` instead of using up the links.
 
 ## The attention kernel
 
 `V22_ATTN` is `stock`, `sdpa_windowed` or `auto` (default): the smoke's choice. The windowed kernel computes the
 40 sliding-window layers over their window only: the same function, 1.82 times faster a step on the SFT-v2.1 rows
-(measured on the old stack). The smoke chooses it when, on both arms, its run completes, its losses agree with the
-stock run's step by step (within the larger of 0.02 and twice what a resumed run differs from an unbroken one),
-and its median step takes under 0.9 of the stock one's; and when the kernel passes its own check against the stock
-attention on random states. Otherwise both arms train with the stock kernel. The first training link writes the
-kernel to `out/pass_kernel.txt` and every later start of either arm follows that file.
+(measured on the old stack). The smoke chooses it when the kernel passes its own check against the stock attention
+on random states and, on both arms, its run completes, computes its sliding layers over the window, agrees with
+the stock run's losses step by step, and its median step takes under 0.9 of the stock one's. The bound on the
+losses is the larger of 0.02 and twice the noise (two independent runs of steps one to four), never above 0.05.
+A kernel that was measured and falls short means the stock kernel for both arms. A kernel that could not be
+measured (no step times, no call count) fails the smoke: the difference is a third of the pass's cost, and it is
+not settled by default. The first training link writes the kernel to `out/pass_kernel.txt` and every later start
+of either arm follows that file.
 
 ## Evaluations while the pass runs
 
 An arm is evaluated at the steps of `EVAL_POINTS` it passes (768, 1,536, then every 1,536 to 10,752) and at the
 step it ends on, on the 128 development cases, free and with the spectra looked at first; the main arm's end also
-on the 300 old cases. The evaluation jobs of a point wait held in the queue. A training link copies the point's
-adapter into `out/points_<arm>/step_<S>/adapter` once the pass is 16 steps past it (the guard sets a collapsing
-checkpoint aside within nine) and releases the jobs. So the control and the main arm are compared at steps 768 and
-1,536 while the main arm trains on, and every later point says whether the pass is still improving.
+on the 300 old cases. A training link copies a point's adapter into `out/points_<arm>/step_<S>/adapter` once the
+pass is 16 steps past it (the guard sets a collapsing checkpoint aside within nine). So the control and the main
+arm are compared at steps 768 and 1,536 while the main arm trains on, and every later point says whether the pass
+is still improving.
+
+This cluster lets a user change nothing about a queued job (no hold, release or update), so the evaluation jobs
+cannot wait held. Each point has a **gate** (`v22-gate-<arm>-s<S>`, one CPU): it waits until the adapter's copy is
+recorded and then ends well, and the point's evaluation jobs wait for it (`afterok`). The gates of an arm wait for
+one another, so one runs at a time. A gate ends badly, and its evaluations leave the queue, when the pass has
+failed, or the arm has had no link queued or running for ten minutes. After 45 hours of one run a gate puts itself
+back in the queue for a new time limit. `submit_cell.sh eval` submits whatever a gate's end left unevaluated.
 
 `out/report/report.md` is rewritten at the end of every evaluation job: the training of both arms, every
 evaluation step by step, the two arms case by case at the steps both were evaluated at, and every adapter against
@@ -97,8 +114,9 @@ By arithmetic from the SFT-v2.1 pass and the kernel's timing on two RTX PRO 6000
 
 Evaluations: about 2.6 card-hours for the 128 cases in one mode (72 seconds an episode in the SFT-v2.1
 evaluations); 22 such evaluations for the main arm's nine steps and the control's two, the calibration's two, and
-the 300 old cases once: about 85 card-hours on L40S, A100 or RTX PRO 6000 cards. Wall-clock time is longer than
-running time: the SFT-v2.1 links held their cards 36% to 76% of the time (queue waits and preemptions).
+the 300 old cases once: about 85 card-hours on L40S, A100 or RTX PRO 6000 cards. The gates: one CPU per arm while
+its pass runs. Wall-clock time is longer than running time: the SFT-v2.1 links held their cards 36% to 76% of the
+time (queue waits and preemptions).
 
 ## How to run it
 
@@ -115,8 +133,10 @@ Or one by one: `rows`, `smoke`, `calibrate`, `pass [MAIN_LINKS] [CONTROL_LINKS]`
 are cancelled), `eval` (whatever can be evaluated now and is neither done nor queued). `V22_ARMS="compact_v1"`
 restricts `pass` and `eval` to one arm.
 
-- **A chain that ran out of links** leaves no receipt; the seal fails, and the evaluation jobs still held leave the
-  queue. `submit_cell.sh pass` submits a new chain from the newest checkpoint, and the held jobs again.
+- **A chain that ran out of links** leaves no receipt; the seal fails, and the gates and evaluation jobs still
+  waiting leave the queue. `submit_cell.sh pass` submits a new chain from the newest checkpoint, with new gates.
+- **A call of `submit_cell.sh` that stops half way** (the scheduler refuses a job) prints the ids it had submitted
+  and the `scancel` call that removes them.
 - **A collapse**: the guard ends the stint within four steps, sets the checkpoints the collapse may have written
   aside in `training/collapse_guard/` and the next link replays from the newest one left; a third collapse at one
   place ends the chain as a failure (`pass.failed`), for a person to look at.
@@ -141,6 +161,7 @@ restricts `pass` and `eval` to one arm.
 | `stage_rows.sbatch` | CPU: build both arms' rows, check them, row gate |
 | `stage_smoke.sbatch`, `smoke_report.py` | the smoke and what it found |
 | `stage_train.sbatch`, `points.py` | one link of one arm's pass; the adapters of the evaluation points and the receipt |
+| `stage_gate.sbatch` | CPU: waits for one evaluation point's adapter; the point's evaluations wait for it |
 | `stage_seal.sbatch` | CPU: the end of an arm's chain |
 | `stage_eval.sbatch` | one adapter on one set of cases |
 | `submit_cell.sh`, `status_cell.sh`, `deploy_from_windows.sh` | submit, read, deploy the source |
@@ -153,4 +174,6 @@ psse_env/minimal/test_compact_format.py research/minimal_env/test_format_rows.py
 Checked on the new stack from the login node (2026-12-28, nothing written): the windowed kernel registers with
 Transformers 5.27.1 and equals the stock attention on small random states; TRL's configuration takes every
 argument of the trainer call, with Adam's betas (0.9, 0.99) and the 128-step warm-up. The job scripts have not run
-on the cluster: the smoke is their first run.
+on the cluster: the smoke is their first run. An independent review of the scripts (2026-12-28) found that held
+jobs cannot be released here, that the smoke passed on missing readings and on a resume it never compared, and a
+race on the kernel file; all three are changed, with the smaller findings.

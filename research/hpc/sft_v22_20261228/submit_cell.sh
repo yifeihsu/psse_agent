@@ -5,7 +5,8 @@
 #   submit_cell.sh smoke                  the smoke: eight steps of each arm on 32 rows, both kernels (one job, two cards)
 #   submit_cell.sh calibrate              the reference adapters on the 128 cases with this cell's evaluator (one card each)
 #   submit_cell.sh pass [MAIN] [CONTROL]  each arm's pass as a chain of links (defaults in cell.env), its seal, the
-#                                         evaluations of its points (held until a point's adapter is copied) and of its end
+#                                         evaluations of its points (each behind its gate, a CPU job that waits for
+#                                         the point's adapter) and of its end (behind the seal)
 #   submit_cell.sh eval                   the evaluations that can run now and are neither done nor queued
 #   submit_cell.sh all [MAIN] [CONTROL]   rows, smoke, calibrate and pass, each waiting for what it needs
 #
@@ -38,10 +39,26 @@ submit() {
   shift 4
   local options=("$@")
   [[ -n "$dependency" ]] && options+=(--dependency="$dependency")
-  id=$(sbatch --parsable "${options[@]}" --job-name="$name" --export="$exports" "$CELL/$script")
+  id=$(sbatch --parsable "${options[@]}" --job-name="$name" --export="$exports" "$CELL/$script") \
+    || { echo "sbatch refused $name" >&2; exit 2; }
   id=${id%%;*}
   [[ "$id" =~ ^[0-9]+$ ]] || { echo "sbatch returned no job id for $name: $id" >&2; exit 2; }
+  echo "$id" >> "$SUBMITTED_NOW"
   echo "$id"
+}
+# A call that stops half way says what it had submitted: jobs that wait for one that was never submitted would stay.
+SUBMITTED_NOW=$(mktemp "$WORK/.submitted_now.XXXXXX")
+after_the_call() {
+  local code=$?
+  if (( code != 0 )) && [[ -s "$SUBMITTED_NOW" ]]; then
+    echo "this call stopped with $code after submitting $(wc -l < "$SUBMITTED_NOW") job(s); to take them out of the queue:" >&2
+    echo "  scancel $(tr '\n' ' ' < "$SUBMITTED_NOW")" >&2
+  fi
+  rm -f "$SUBMITTED_NOW"
+}
+trap after_the_call EXIT
+suites_present() {
+  [[ -s "$PANEL128_SUITE" && -s "$OLD300_SUITE" ]] || { echo "an evaluation suite is missing ($PANEL128_SUITE, $OLD300_SUITE)" >&2; exit 2; }
 }
 after_ok() {  # the afterok dependency on the job ids given (empty ones left out), or nothing
   local ids=() id
@@ -90,52 +107,63 @@ submit_calibration() {
 }
 
 declare -A SEAL_JOB=()
+# submit_eval JOB DEPENDENCY EXPORTS LINKS: an evaluation as LINKS jobs of one name, each after the one before.
+submit_eval() {
+  local job=$1 dependency=$2 exports=$3 links=$4 id previous= link first_options=()
+  # An evaluation whose gate or seal ends badly leaves the queue with it.
+  [[ -n "$dependency" ]] && first_options=(--kill-on-invalid-dep=yes)
+  for (( link = 1; link <= links; link++ )); do
+    if [[ -n "$previous" ]]; then
+      # A later link goes on where the one before stopped; it needs what the first needed.
+      id=$(submit "$job" "afterany:$previous${dependency:+,$dependency}" "$exports" stage_eval.sbatch "${first_options[@]}")
+    else
+      id=$(submit "$job" "$dependency" "$exports" stage_eval.sbatch "${first_options[@]}")
+    fi
+    record "$job job=$id${dependency:+ after=${dependency#*:}}${previous:+ after=$previous}"
+    previous=$id
+  done
+}
+eval_links_of() { if [[ "$1" == old300 ]]; then echo "$OLD300_EVAL_LINKS"; else echo 1; fi; }
 # submit_evals_of ARM MODE: the evaluations of an arm's points and of its end that are neither done nor queued.
-# MODE hold: a point whose adapter is not copied yet gets its jobs held (a training link releases them);
+# MODE wait: a point whose adapter is not copied yet gets a gate (stage_gate.sbatch), and its evaluations wait for it;
 # MODE ready: only what can run now.
 submit_evals_of() {
-  local arm=$1 mode=$2 step name id seal point job held
+  local arm=$1 mode=$2 step name id seal point job gate previous_gate= wanted exports
   V22_ARM=$arm resolve_arm
-  [[ -s "$PANEL128_SUITE" && -s "$OLD300_SUITE" ]] || { echo "an evaluation suite is missing ($PANEL128_SUITE, $OLD300_SUITE)" >&2; exit 2; }
   seal=${SEAL_JOB[$arm]:-$(queued "v22-seal-$arm")}
   for step in $ARM_POINTS; do
     point=$POINTS_DIR/step_$step
-    held=()
+    wanted=()
     for name in "${POINT_EVAL_NAMES[@]}"; do
       job=v22-eval-$arm-s$step-$name
       [[ -s "$OUT/eval/$arm/step_$step/$name/evaluation.json" ]] && { echo "eval $name of $arm at step $step is done"; continue; }
-      id=$(queued "$job")
-      if [[ -n "$id" ]]; then
-        [[ -s "$point/snapshot.json" ]] || held+=("$id")
-        continue
-      fi
-      if [[ -s "$point/snapshot.json" ]]; then
-        id=$(submit "$job" "" "ALL,V22_ARM=$arm,EVAL_STEP=$step,EVAL_NAME=$name" stage_eval.sbatch)
-        record "$job job=$id"
-      elif [[ "$mode" == hold ]]; then
-        id=$(submit "$job" "" "ALL,V22_ARM=$arm,EVAL_STEP=$step,EVAL_NAME=$name" stage_eval.sbatch --hold)
-        held+=("$id")
-        record "$job job=$id held until the adapter of step $step is copied"
-      fi
+      [[ -n "$(queued "$job")" ]] && continue
+      wanted+=("$name")
     done
-    if (( ${#held[@]} )); then
-      # What a training link releases once it has copied the point's adapter (cell.env, release_point).
-      mkdir -p "$point"
-      printf '%s\n' "${held[@]}" > "$point/held_jobs.txt.new"
-      mv -f "$point/held_jobs.txt.new" "$point/held_jobs.txt"
-      rm -f "$point/released"
+    (( ${#wanted[@]} )) || continue
+    gate=
+    if [[ ! -s "$point/snapshot.json" ]]; then
+      [[ "$mode" == wait ]] || continue
+      gate=$(queued "v22-gate-$arm-s$step")
+      if [[ -z "$gate" ]]; then
+        gate=$(submit "v22-gate-$arm-s$step" "${previous_gate:+afterany:$previous_gate}" "ALL,V22_ARM=$arm,EVAL_STEP=$step" stage_gate.sbatch)
+        record "v22-gate-$arm-s$step job=$gate${previous_gate:+ after=$previous_gate}"
+      fi
+      previous_gate=$gate
     fi
+    for name in "${wanted[@]}"; do
+      submit_eval "v22-eval-$arm-s$step-$name" "${gate:+afterok:$gate}" "ALL,V22_ARM=$arm,EVAL_STEP=$step,EVAL_NAME=$name" "$(eval_links_of "$name")"
+    done
   done
   for name in $(arm_end_evals "$arm"); do
     job=v22-eval-$arm-s$ARM_STOP_STEP-$name
+    exports="ALL,V22_ARM=$arm,EVAL_STEP=$ARM_STOP_STEP,EVAL_NAME=$name"
     [[ -s "$OUT/eval/$arm/step_$ARM_STOP_STEP/$name/evaluation.json" ]] && { echo "eval $name of $arm at its end is done"; continue; }
     [[ -n "$(queued "$job")" ]] && continue
     if [[ -s "$RECEIPT" ]]; then
-      id=$(submit "$job" "" "ALL,V22_ARM=$arm,EVAL_STEP=$ARM_STOP_STEP,EVAL_NAME=$name" stage_eval.sbatch)
-      record "$job job=$id"
+      submit_eval "$job" "" "$exports" "$(eval_links_of "$name")"
     elif [[ -n "$seal" ]]; then
-      id=$(submit "$job" "afterok:$seal" "ALL,V22_ARM=$arm,EVAL_STEP=$ARM_STOP_STEP,EVAL_NAME=$name" stage_eval.sbatch --kill-on-invalid-dep=yes)
-      record "$job job=$id after=$seal"
+      submit_eval "$job" "afterok:$seal" "$exports" "$(eval_links_of "$name")"
     else
       echo "the pass of $arm has not ended and no chain is queued: its end (step $ARM_STOP_STEP) is evaluated once it has"
     fi
@@ -147,6 +175,7 @@ submit_pass() {
   positive "$main_links" MAIN_LINKS
   positive "$control_links" CONTROL_LINKS
   case "$V22_ATTN" in stock|sdpa_windowed|auto) ;; *) echo "V22_ATTN must be stock, sdpa_windowed or auto, got $V22_ATTN" >&2; exit 2 ;; esac
+  [[ -n "${V22_NO_EVAL:-}" ]] || suites_present
   submit_rows
   smoke=
   if [[ "${V22_REQUIRE_SMOKE:-1}" == "1" && ! -s "$OUT/smoke/smoke.done" ]]; then
@@ -190,7 +219,7 @@ submit_pass() {
       printf '%s\n' "${ids[*]} seal ${SEAL_JOB[$arm]}" >> "$STAGE_DIR/chain.txt"
       record "v22-train-$arm to_step=$ARM_STOP_STEP links=${ids[*]} seal=${SEAL_JOB[$arm]}${first:+ dep=$first}"
     fi
-    [[ -n "${V22_NO_EVAL:-}" ]] || submit_evals_of "$arm" hold
+    [[ -n "${V22_NO_EVAL:-}" ]] || submit_evals_of "$arm" wait
   done
 }
 
@@ -199,8 +228,12 @@ case "$COMMAND" in
   smoke) submit_smoke ;;
   calibrate) submit_calibration ;;
   pass) submit_pass "${2:-}" "${3:-}" ;;
-  eval) for arm in "${CHOSEN_ARMS[@]}"; do submit_evals_of "$arm" ready; done ;;
+  eval)
+    suites_present
+    for arm in "${CHOSEN_ARMS[@]}"; do submit_evals_of "$arm" ready; done
+    ;;
   all)
+    [[ -n "${V22_NO_EVAL:-}" ]] || suites_present
     submit_smoke
     submit_calibration
     submit_pass "${2:-}" "${3:-}"

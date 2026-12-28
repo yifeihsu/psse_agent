@@ -15,7 +15,7 @@
 # One link of one arm's pass (V22_ARM): from the base model over that arm's rows, to the step the arm stops at (the
 # whole pass for the main arm, CONTROL_STEPS for the control), with the schedule of the whole pass.  A link resumes
 # from the newest checkpoint; the receipt (pass.done) ends the chain.  While it trains, the link copies the adapter
-# of each evaluation point it passes and releases the evaluation jobs that wait for it.
+# of each evaluation point it passes; the point's gate sees the copy, and the evaluation jobs behind the gate start.
 set -euo pipefail
 WORK=/scratch/yx3882/sft_v22_20261228
 # shellcheck source=cell.env
@@ -43,9 +43,10 @@ if another_link_running; then
   echo "[train:$ARM] another link of $SLURM_JOB_NAME is running; leaving it the output directory" >&2
   exit 3
 fi
-[[ -s "$TRAIN_ROWS" && -s "$VALIDATION_ROWS" ]] || { echo "rows missing under $ARM_ROWS: run the rows stage first" >&2; exit 2; }
-resolve_kernel
-check_stack "$STAGE_DIR"
+# What stops this start here would stop every later link the same way: the chain ends (pass.failed) for a person.
+[[ -s "$TRAIN_ROWS" && -s "$VALIDATION_ROWS" ]] || stop_chain "rows missing under $ARM_ROWS: run the rows stage first"
+resolve_kernel || stop_chain "the attention kernel of the pass could not be settled"
+check_stack "$STAGE_DIR" || stop_chain "the software stack is not the one this pass was started on"
 echo "[train:$ARM] attention kernel $KERNEL"
 export MINIMAL_GATE_CACHE=$ARM_GATE_CACHE
 export PSSE_SFT_COMPACT_ROW_CACHE=$OUT/row_gate_cache_$ARM.compact
@@ -91,12 +92,12 @@ if [[ -s "$STAGE_DIR/rows_checked.txt" && "$(sed -n 1p "$STAGE_DIR/rows_checked.
   TRAIN_ROW_COUNT=$(sed -n 2p "$STAGE_DIR/rows_checked.txt")
 else
   TRAIN_ROW_COUNT=$("$PY" "$CELL/points.py" rows --train "$TRAIN_ROWS" --validation "$VALIDATION_ROWS" \
-    --contract "$ENV_CONTRACT" --prompt-format "$ARM_FORMAT")
+    --contract "$ENV_CONTRACT" --prompt-format "$ARM_FORMAT") || stop_chain "the rows under $ARM_ROWS are not rows of $ENV_CONTRACT written in $ARM_FORMAT"
   printf '%s\n%s\n' "$ROWS_STAMP" "$TRAIN_ROW_COUNT" > "$STAGE_DIR/rows_checked.txt"
 fi
 ROWS_PER_STEP=$(( SFT_GPUS * SFT_BATCH_SIZE * SFT_GRAD_ACCUM ))
 (( (TRAIN_ROW_COUNT + ROWS_PER_STEP - 1) / ROWS_PER_STEP == PASS_STEPS )) \
-  || { echo "$TRAIN_ROW_COUNT rows at $ROWS_PER_STEP a step are not the pass of $PASS_STEPS steps this cell is laid out for" >&2; exit 2; }
+  || stop_chain "$TRAIN_ROW_COUNT rows at $ROWS_PER_STEP a step are not the pass of $PASS_STEPS steps this cell is laid out for"
 echo "[train:$ARM] $TRAIN_ROW_COUNT rows -> a pass of $PASS_STEPS steps, stopped after $ARM_STOP_STEP; save every $SFT_SAVE_STEPS, validate every $SFT_EVAL_STEPS; evaluation points: ${ARM_POINTS:-none}"
 export PSSE_SFT_STOP_AFTER_STEP=$ARM_STOP_STEP
 export PSSE_SFT_RESUME_SAVE_STEPS_FROM_ARGS=1 PSSE_SFT_RESUME_EVAL_STEPS_FROM_ARGS=1
@@ -107,8 +108,19 @@ visible_gpus=$(nvidia-smi --query-gpu=uuid --format=csv,noheader 2>/dev/null | g
 (( visible_gpus >= SFT_GPUS )) || { echo "$SFT_GPUS cards asked for, $visible_gpus visible" >&2; exit 2; }
 if [[ ! -s "$TRAIN_DIR/lora/adapter_model.safetensors" || ! -s "$TRAIN_DIR/research_run.json" ]]; then
   resume_args=()
-  checkpoint_path=$("$PY" -m psse_env.sft.research_checkpoint \
-    --output-dir "$TRAIN_DIR" --expected-base-model "$MODEL_ID" --expected-world-size "$SFT_GPUS")
+  if ! checkpoint_path=$("$PY" -m psse_env.sft.research_checkpoint \
+      --output-dir "$TRAIN_DIR" --expected-base-model "$MODEL_ID" --expected-world-size "$SFT_GPUS"); then
+    # There are checkpoints and none can be resumed from.  At the very start of a pass (a preemption during its first
+    # saves) they are set aside and the pass starts again from the base model; anywhere else a person looks.
+    newest=$(newest_checkpoint_step "$TRAIN_DIR")
+    (( newest <= 4 * SFT_SAVE_STEPS )) || stop_chain "no checkpoint under $TRAIN_DIR is complete (the newest is of step $newest)"
+    mkdir -p "$TRAIN_DIR/incomplete"
+    for kept in "$TRAIN_DIR"/checkpoint-*; do
+      if [[ -d "$kept" ]]; then mv "$kept" "$TRAIN_DIR/incomplete/${kept##*/}_${SLURM_JOB_ID:-manual}_$(date +%s)"; fi
+    done
+    echo "[train:$ARM] the first checkpoints (to step $newest) were not complete: set aside in $TRAIN_DIR/incomplete; the pass starts from the base model"
+    checkpoint_path=
+  fi
   if [[ -n "$checkpoint_path" ]]; then
     echo "[train:$ARM] resuming from the newest complete checkpoint: $checkpoint_path"
     resume_args+=(--resume-from-checkpoint "$checkpoint_path")

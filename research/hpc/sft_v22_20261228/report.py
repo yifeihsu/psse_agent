@@ -13,7 +13,9 @@ evaluations (``OUT/eval/<arm>/step_<S>/<name>/evaluation.json``); for each refer
 * every evaluation: what each adapter solved, step by step;
 * the two arms at the steps both were evaluated at, case by case (both, one only, neither), with the exact
   two-sided McNemar test on the cases only one arm solved, overall and by kind of case;
-* every adapter against every reference adapter on the same cases, the same way.
+* every adapter against every reference adapter on the same cases, the same way;
+* the evaluation points whose copied adapter is no longer the one the pass holds at that step (a replay from
+  further back made the step again): their evaluations are of an adapter the pass left behind.
 
 Both arms saw the same samples in the same order with the same recipe, so their differences are the prompt
 format's, up to the noise of one run on one set of cases.  This file reports the numbers and says how small a
@@ -207,6 +209,19 @@ def paired(first: Mapping[str, Any], second: Mapping[str, Any]) -> dict[str, Any
     return out
 
 
+def left_behind(out: Path, arm: str) -> list[int]:
+    """The evaluation points of an arm whose copied adapter is not the one the pass holds at that step any more."""
+    try:
+        import points
+    except ImportError:   # the helper sits beside this file
+        return []
+    try:
+        return [entry["step"] for entry in points.verify(out / f"pass_{arm}" / "training", out / f"points_{arm}")
+                if entry["same_as_the_pass"] is False]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
 def _numbers(found: Mapping[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in found.items() if key != "episodes"}
 
@@ -252,6 +267,7 @@ def compare(out: Path, logs: Path) -> dict[str, Any]:
             rows.append({"adapter": f"reference {reference}", "step": None, **_numbers(found)})
         result["evaluations"][name] = rows
     result["finished"] = {arm: bool(item and item["finished"]) for arm, item in zip(ARMS, both)}
+    result["points_left_behind"] = {arm: left_behind(out, arm) for arm in ARMS}
     return result
 
 
@@ -295,6 +311,10 @@ def markdown(result: Mapping[str, Any]) -> str:
             lines += ["", f"compact_v1 against classic, {label}: {result['training'][key]:.3f}"]
     lines += ["", "Each arm's validation loss is on the 256 validation rows written in its own format. The seconds are comparable "
                   "only where both arms ran on the same kind of card (see the gpu-train-*.csv logs).", ""]
+    for arm, steps in (result.get("points_left_behind") or {}).items():
+        if steps:
+            lines += [f"**{arm}: the adapter evaluated at step(s) {', '.join(str(step) for step in steps)} is not the one the pass holds at "
+                      "that step now** (after a collapse the pass replayed from further back and made the step again).", ""]
     for name, rows in result["evaluations"].items():
         if not rows:
             continue

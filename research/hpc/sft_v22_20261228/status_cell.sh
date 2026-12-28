@@ -12,7 +12,8 @@ for arm in classic compact_v1; do
   [ -s "$OUT/row_gate_$arm.json" ] && echo "    the row gate of $arm has passed"
 done
 echo "=== queue"
-squeue -u "$USER" -h -o "%i %j %T %M %r" | grep -E " v22-" | awk '{held = ($3 == "PENDING" && $5 ~ /Held/) ? " (held)" : ""; print "    " $0 held}' | sort -k2 | uniq -c -f1 | head -60 || true
+# One line per job name and state: how many, and the first one's id, time and reason.
+squeue -u "$USER" -h -o "%j %T %i %M %r" | grep -E "^v22-" | sort | awk '{key = $1 " " $2; if (key != last) {if (last != "") print "    " count " x " line; count = 0; line = $0; last = key} count++} END {if (last != "") print "    " count " x " line}' | head -80 || true
 echo "=== smoke"
 if [ -s "$OUT/smoke/smoke.md" ]; then sed -n 1,12p "$OUT/smoke/smoke.md" | sed 's/^/    /'; else ls "$OUT/smoke" 2>/dev/null | tr '\n' ' ' | sed 's/^/    /'; echo; fi
 [ -s "$OUT/pass_kernel.txt" ] && echo "    kernel of the passes: $(cat "$OUT/pass_kernel.txt")"
@@ -43,9 +44,7 @@ PY
     [ -d "$point" ] || continue
     step=${point##*_}
     state="adapter not copied yet"
-    [ -s "$point/snapshot.json" ] && state="adapter copied"
-    [ -e "$point/released" ] && state="$state, evaluations released $(cat "$point/released")"
-    [ -s "$point/held_jobs.txt" ] && [ ! -e "$point/released" ] && state="$state, evaluations held ($(tr '\n' ' ' < "$point/held_jobs.txt"))"
+    [ -s "$point/snapshot.json" ] && state="adapter copied $(sed -n 's/.*"taken_at": *"\([^"]*\)".*/\1/p' "$point/snapshot.json" | head -n 1)"
     echo "    point $step: $state"
   done
   for dir in "$OUT/eval/$arm"/step_*/*; do
