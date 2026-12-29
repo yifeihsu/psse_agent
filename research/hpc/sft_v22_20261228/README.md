@@ -79,6 +79,14 @@ measured (no step times, no call count) fails the smoke: the difference is a thi
 not settled by default. The first training link writes the kernel to `out/pass_kernel.txt` and every later start
 of either arm follows that file.
 
+As run (2026-12-28 and 29): the smoke ended "not passed" on the 0.05 cap. The stock kernel differs from itself by
+0.062 on these steps, so the cap was below the trainer's own run-to-run difference; the rule is left in the code as
+it ran. Both passes were then started without a smoke job, with `out/pass_kernel.txt` written by hand as `stock`.
+The float32 check (`research/hpc/float32_check_20261228`) found the two kernels equal to 7e-5 in loss at identical
+parameters. On the user's word the kernel file is changed to `sdpa_windowed` once the control arm has ended, after
+a rehearsal of such a change on one card: `research/hpc/kernel_switch_20261229`. `out/kernel_changes.txt` records
+the change, and the main arm's receipt names the kernel of its last link.
+
 ## Evaluations while the pass runs
 
 An arm is evaluated at the steps of `EVAL_POINTS` it passes (768, 1,536, then every 1,536 to 10,752) and at the
