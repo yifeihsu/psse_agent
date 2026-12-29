@@ -196,7 +196,7 @@ submit_pass() {
     else
       not_queued "v22-train-$arm"
       not_queued "v22-seal-$arm"
-      rm -f "$FAIL_MARKER"
+      rm -f "$FAIL_MARKER" "$FAILED_STARTS"
       if [[ "$arm" == "$MAIN_ARM" ]]; then links=$main_links; else links=$control_links; fi
       first=$(after_ok "$ROWS_JOB" "$smoke")
       previous=

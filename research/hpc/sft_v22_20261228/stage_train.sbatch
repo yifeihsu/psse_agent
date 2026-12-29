@@ -24,7 +24,7 @@ cell_environment
 resolve_arm
 TRAIN_ROWS=$ARM_ROWS/train.jsonl
 VALIDATION_ROWS=$ARM_ROWS/validation.jsonl
-[[ "${V22_CLEAR_FAIL:-0}" == "1" ]] && rm -f "$FAIL_MARKER"
+[[ "${V22_CLEAR_FAIL:-0}" == "1" ]] && rm -f "$FAIL_MARKER" "$FAILED_STARTS"
 echo "[train:$ARM] job ${SLURM_JOB_ID:-manual} restart ${SLURM_RESTART_COUNT:-0} node ${SLURMD_NODENAME:-?} $(date -u +%FT%TZ)"
 echo "[train:$ARM] source $(git -C "$SRC" rev-parse HEAD) prompt format $ARM_FORMAT, to step $ARM_STOP_STEP of $PASS_STEPS; lr $SFT_LEARNING_RATE beta2 $SFT_ADAM_BETA2 warm-up $SFT_WARMUP_STEPS tf32 $SFT_TF32 guard $SFT_COLLAPSE_GUARD; gpus $SFT_GPUS batch ${SFT_BATCH_SIZE}x${SFT_GRAD_ACCUM}"
 mkdir -p "$LOGS" "$TRAIN_DIR" "$POINTS_DIR"
@@ -52,13 +52,19 @@ export MINIMAL_GATE_CACHE=$ARM_GATE_CACHE
 export PSSE_SFT_COMPACT_ROW_CACHE=$OUT/row_gate_cache_$ARM.compact
 
 GPU_SAMPLER_PID=
+CARD=
 if command -v nvidia-smi >/dev/null 2>&1; then
   nvidia-smi --query-gpu=name,memory.total,uuid,driver_version --format=csv,noheader \
     > "$LOGS/gpu-train-$ARM-${SLURM_JOB_ID:-manual}-r${SLURM_RESTART_COUNT:-0}.csv" || true
+  # The kind of card, in the link's log and beside a start that fails: a fault of one kind of card shows as one.
+  CARD=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null | head -n 1 || true)
+  echo "[train:$ARM] card: ${CARD:-not read}"
   nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used --format=csv,noheader -l 60 \
     >> "$LOGS/gpu-util-train-$ARM-${SLURM_JOB_ID:-manual}.csv" 2>/dev/null &
   GPU_SAMPLER_PID=$!
 fi
+# The newest checkpoint as this link finds it: a link that writes a later one has gone on with the pass.
+START_STEP=$(newest_checkpoint_step "$TRAIN_DIR")
 # When each checkpoint appeared (one every SFT_SAVE_STEPS steps): report.py reads the seconds a step takes from it.
 # The same loop keeps the evaluation points: a point's adapter is copied once the pass is SNAPSHOT_AFTER steps on.
 PROGRESS_CSV=$LOGS/progress-train-$ARM-${SLURM_JOB_ID:-manual}.csv
@@ -68,6 +74,8 @@ PROGRESS_CSV=$LOGS/progress-train-$ARM-${SLURM_JOB_ID:-manual}.csv
   while true; do
     newest=$(newest_checkpoint_step "$TRAIN_DIR")
     echo "$(date +%s),$newest" >> "$PROGRESS_CSV"
+    # A new checkpoint ends the row of starts that failed before one.
+    (( newest > START_STEP )) && rm -f "$FAILED_STARTS"
     points_tick "$newest"
     ticks=$(( ticks + 1 ))
     if (( ticks % PRUNE_EVERY_TICKS == 0 )); then prune_checkpoints "$TRAIN_DIR"; fi
@@ -140,9 +148,24 @@ if [[ ! -s "$TRAIN_DIR/lora/adapter_model.safetensors" || ! -s "$TRAIN_DIR/resea
       echo "[train:$ARM] the trainer ended with $train_rc after writing the adapter: its reload check did not pass; kept" >&2
     else
       if (( PREEMPTING == 0 && train_rc < 128 )); then
-        # A failure of the run itself, not a preemption: the links that wait would only fail the same way.
-        echo "trainer exit $train_rc, job ${SLURM_JOB_ID:-manual}, $(date -u +%FT%TZ)" > "$FAIL_MARKER"
-        cancel_waiting_links
+        # A failure of the run itself, not a preemption.  The next link goes on from the newest checkpoint; the chain
+        # ends only when TRAIN_FAILED_STARTS_MAX starts in a row have failed before writing one.  (As deployed on
+        # 2026-12-28 the first such failure ended the chain: one start that ran out of memory on two B200 cards ended
+        # the main arm's.)
+        newest_now=$(newest_checkpoint_step "$TRAIN_DIR")
+        if (( newest_now > START_STEP )); then
+          rm -f "$FAILED_STARTS"
+          echo "[train:$ARM] the trainer ended with $train_rc after the checkpoint of step $newest_now (the link began at $START_STEP): the next link goes on from there" >&2
+        else
+          echo "trainer exit $train_rc, job ${SLURM_JOB_ID:-manual}, node ${SLURMD_NODENAME:-?}, card ${CARD:-?}, $(date -u +%FT%TZ)" >> "$FAILED_STARTS"
+          failed_starts=$(grep -c . "$FAILED_STARTS" || true)
+          if (( failed_starts >= TRAIN_FAILED_STARTS_MAX )); then
+            echo "trainer exit $train_rc: $failed_starts starts in a row failed before a new checkpoint (newest step $newest_now), job ${SLURM_JOB_ID:-manual}, $(date -u +%FT%TZ)" > "$FAIL_MARKER"
+            cancel_waiting_links
+          else
+            echo "[train:$ARM] start $failed_starts of $TRAIN_FAILED_STARTS_MAX in a row that failed before a new checkpoint: the next link tries again" >&2
+          fi
+        fi
       fi
       echo "[train:$ARM] the trainer ended with $train_rc" >&2
       exit "$train_rc"
@@ -155,6 +178,7 @@ fi
   --stop-step "$ARM_STOP_STEP" --pass-steps "$PASS_STEPS" --train-rows "$TRAIN_ROW_COUNT" \
   --source-commit "$(git -C "$SRC" rev-parse HEAD)" --attention "$KERNEL" --stack "$(cat "$STAGE_DIR/stack.txt")" \
   --recipe "lr=$SFT_LEARNING_RATE beta2=$SFT_ADAM_BETA2 warmup=$SFT_WARMUP_STEPS tf32=$SFT_TF32 guard=$SFT_COLLAPSE_GUARD"
+rm -f "$FAILED_STARTS"
 # Every point the pass went by is kept now, whatever the distance to its end.
 kill "$PROGRESS_SAMPLER_PID" 2>/dev/null || true
 wait "$PROGRESS_SAMPLER_PID" 2>/dev/null || true

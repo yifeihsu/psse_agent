@@ -282,7 +282,7 @@ class Jobs(unittest.TestCase):
             for line, launched in zip(runs, launchers):
                 self.assertIn("--standalone --nproc_per_node=1 ", launched)
                 self.assertTrue(launched.endswith("switch/source/research/minimal_env/train_sft.py"), launched)
-                for option in ("--max-steps 1600", "--gradient-accumulation-steps 4", "--batch-size 1", "--gradient-checkpointing auto",
+                for option in ("--max-steps 1600", "--gradient-accumulation-steps 4", "--batch-size 1", "--gradient-checkpointing on",
                                "--save-steps 1", "--eval-steps 4", "--adam-beta2 0.99", "--warmup-steps 128", "--learning-rate 1e-4",
                                "--supervised-logits-only", "--seed 20261107"):
                     self.assertIn(option, line)

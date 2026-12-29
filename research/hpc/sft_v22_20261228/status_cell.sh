@@ -23,6 +23,7 @@ for arm in classic compact_v1; do
   echo "=== pass of $arm"
   if [ -s "$dir/pass.done" ]; then echo "    receipt:"; sed 's/^/      /' "$dir/pass.done"; else echo "    no receipt yet"; fi
   [ -s "$dir/pass.failed" ] && echo "    FAILED: $(cat "$dir/pass.failed")"
+  if [ -s "$dir/failed_starts.txt" ]; then echo "    starts in a row that failed before a checkpoint:"; sed 's/^/      /' "$dir/failed_starts.txt"; fi
   ls -d "$dir"/training/checkpoint-* 2>/dev/null | sed 's#.*/checkpoint-##' | sort -n | tail -4 | tr '\n' ' ' | sed 's/^/    newest checkpoints: /'; echo
   newest=$(ls -d "$dir"/training/checkpoint-* 2>/dev/null | sed 's#.*/checkpoint-##' | sort -n | tail -1)
   if [ -n "$newest" ] && [ -s "$dir/training/checkpoint-$newest/trainer_state.json" ]; then

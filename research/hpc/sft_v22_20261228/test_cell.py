@@ -503,7 +503,7 @@ class Scripts(unittest.TestCase):
                      "submit_cell.sh", "status_cell.sh"):
             self.assertIn(f"WORK={WORK}\n", self.text(name), name)
         # Every write goes under the cell's own variables.
-        allowed = {"$LOGS", "$OUT", "$ROWS", "$TRAIN_DIR", "$STAGE_DIR", "$EVAL_DIR", "$FAIL_MARKER", "$PROGRESS_CSV", "$RECEIPT", "$SMOKE",
+        allowed = {"$LOGS", "$OUT", "$ROWS", "$TRAIN_DIR", "$STAGE_DIR", "$EVAL_DIR", "$FAIL_MARKER", "$FAILED_STARTS", "$PROGRESS_CSV", "$RECEIPT", "$SMOKE",
                    "$RESUME", "$EVAL_SMOKE", "$POINTS_DIR", "$DATA", "$dir", "$folder", "$kept", "$beside", "$WORK"}
         for name in ("cell.env", "stage_rows.sbatch", "stage_smoke.sbatch", "stage_train.sbatch", "stage_gate.sbatch", "stage_seal.sbatch",
                      "stage_eval.sbatch"):
@@ -553,6 +553,8 @@ class Scripts(unittest.TestCase):
             self.assertIn(setting, theirs_env)
         for setting in ("SFT_LEARNING_RATE=${SFT_LEARNING_RATE:-1e-4}", "SFT_ADAM_BETA2=${SFT_ADAM_BETA2:-0.99}", "SFT_WARMUP_STEPS=${SFT_WARMUP_STEPS:-128}",
                         "SFT_TF32=${SFT_TF32:-0}", "SFT_COLLAPSE_GUARD=${SFT_COLLAPSE_GUARD:-1}", "SFT_GPUS=2", "SFT_BATCH_SIZE=1", "SFT_GRAD_ACCUM=2",
+                        # On for every card: "auto" turned it off on the B200 cards, and the first link there ran out of memory.
+                        "SFT_GRADIENT_CHECKPOINTING=${SFT_GRADIENT_CHECKPOINTING:-on}", "TRAIN_FAILED_STARTS_MAX=${V22_FAILED_STARTS_MAX:-3}",
                         f"STACK={STACK}", "PY=$STACK/venv/bin/python", "TORCHRUN=$STACK/venv/bin/torchrun", "export USE_HUB_KERNELS=0",
                         "export PSSE_SFT_COLLAPSE_GUARD=1", "MAIN_ARM=${V22_MAIN_ARM:-compact_v1}", "CONTROL_STEPS=${V22_CONTROL_STEPS:-1536}"):
             self.assertIn(setting, env)
@@ -682,6 +684,7 @@ def sandbox(folder: Path) -> Path:
 TRAINER_STAND_IN = r"""#!/usr/bin/env bash
 set -euo pipefail
 echo "torchrun $*" >> @CALLS@
+[[ -n "${STAND_IN_EXIT_AT_START:-}" ]] && exit "$STAND_IN_EXIT_AT_START"
 out=; while (( $# )); do case "$1" in --output-dir) out=$2; shift;; esac; shift; done
 stop=${PSSE_SFT_STOP_AFTER_STEP:?}
 state() { printf '{"global_step": %s, "max_steps": 1600, "save_steps": 8, "eval_steps": 256, "log_history": [{"step": %s, "loss": 0.2, "num_tokens": 1000}, {"step": 256, "eval_loss": 0.21}]}\n' "$1" "$1"; }
@@ -837,8 +840,10 @@ class Stages(unittest.TestCase):
             self.assertIn("v22-train-classic-complete", done.stdout)
             trainer, = [line for line in self.calls(folder) if line.startswith("torchrun ")]
             for option in ("--adam-beta2 0.99", "--warmup-steps 128", "--learning-rate 1e-4", "--max-steps 1600", "--save-steps 8", "--eval-steps 256",
-                           "--optimizer adamw_torch_fused", "--bf16-full-eval", "--nproc_per_node=2", "--run-name v22-sft-20261228-classic"):
+                           "--optimizer adamw_torch_fused", "--bf16-full-eval", "--nproc_per_node=2", "--run-name v22-sft-20261228-classic",
+                           "--gradient-checkpointing on"):
                 self.assertIn(option, trainer)
+            self.assertIn("[train:classic] card: Stand-in card, 97887 MiB", done.stdout)
             self.assertNotIn("--tf32", trainer)
             self.assertNotIn("--attn-implementation", trainer)
             self.assertNotIn("--resume-from-checkpoint", trainer)
@@ -917,7 +922,7 @@ class Stages(unittest.TestCase):
                 self.assertEqual(json.loads((point / "prompt_format.json").read_text(encoding="utf-8")), {"prompt_format": "compact_v1"})
             self.assertEqual(json.loads((out / "pass_compact_v1" / "pass.done").read_text(encoding="utf-8"))["stopped_after_step"], 1600)
 
-    def test_a_run_whose_reload_check_fails_is_kept_and_a_run_that_fails_is_marked(self) -> None:
+    def test_a_run_whose_reload_check_fails_is_kept_and_a_chain_ends_at_the_third_failed_start(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)
             sandbox(folder)
@@ -929,15 +934,29 @@ class Stages(unittest.TestCase):
             self.assertIn("its reload check did not pass; kept", done.stderr)
             self.assertFalse(json.loads((out / "pass_classic" / "pass.done").read_text(encoding="utf-8"))["reload_check_passed"])
             self.assertFalse((out / "pass_classic" / "pass.failed").exists())
-        with tempfile.TemporaryDirectory() as name:
+        with tempfile.TemporaryDirectory() as name:      # starts that fail before a checkpoint (2026-12-29: out of memory on B200 cards)
             folder = Path(name)
             sandbox(folder)
             rows_for(folder, "classic")
             out = folder / "work" / "out"
-            failed = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="stock", STAND_IN_EXIT_BEFORE_ADAPTER="1",
-                                    STAND_IN_STEP_SECONDS="0.05", SLURM_JOB_ID="4243", SLURM_JOB_NAME="v22-train-classic")
+            marker, starts = out / "pass_classic" / "pass.failed", out / "pass_classic" / "failed_starts.txt"
+            for attempt, job in ((1, "4243"), (2, "4244")):
+                failed = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="stock", STAND_IN_EXIT_AT_START="1",
+                                        SLURM_JOB_ID=job, SLURM_JOB_NAME="v22-train-classic", SLURMD_NODENAME="gb002")
+                self.assertEqual(failed.returncode, 1, failed.stderr)
+                # One such start does not end the chain: no marker, and the next link tries (on other cards, as a rule).
+                self.assertFalse(marker.exists())
+                self.assertIn(f"start {attempt} of 3 in a row that failed before a new checkpoint: the next link tries again", failed.stderr)
+                lines = starts.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(len(lines), attempt)
+                self.assertIn(f"trainer exit 1, job {job}, node gb002, card Stand-in card, 97887 MiB, ", lines[-1])
+            self.assertFalse([line for line in self.calls(folder) if line.startswith("scancel")])
+            # The third in a row is what every start meets: the chain ends, for a person.
+            failed = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="stock", STAND_IN_EXIT_AT_START="1",
+                                    SLURM_JOB_ID="4245", SLURM_JOB_NAME="v22-train-classic")
             self.assertEqual(failed.returncode, 1, failed.stderr)
-            self.assertIn("trainer exit 1, job 4243", (out / "pass_classic" / "pass.failed").read_text(encoding="utf-8"))
+            self.assertIn("trainer exit 1: 3 starts in a row failed before a new checkpoint (newest step 0), job 4245", marker.read_text(encoding="utf-8"))
+            self.assertEqual(len(starts.read_text(encoding="utf-8").splitlines()), 3)
             self.assertFalse((out / "pass_classic" / "pass.done").exists())
             later = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="stock")
             self.assertEqual(later.returncode, 2, later.stderr)
@@ -950,6 +969,26 @@ class Stages(unittest.TestCase):
             gate = self.run_stage(folder, "stage_gate.sbatch", V22_ARM="classic", EVAL_STEP="768")
             self.assertEqual(gate.returncode, 1, gate.stderr)
             self.assertIn("the pass has failed (trainer exit 1", gate.stderr)
+            # A person who has looked starts the chain again: the marker and the row of failed starts go together.
+            again = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="stock", V22_CLEAR_FAIL="1", STAND_IN_EXIT_AT_START="1")
+            self.assertEqual(again.returncode, 1, again.stderr)
+            self.assertIn("start 1 of 3 in a row", again.stderr)
+            self.assertFalse(marker.exists())
+        with tempfile.TemporaryDirectory() as name:      # an error after the link has written checkpoints is no failed start
+            folder = Path(name)
+            sandbox(folder)
+            rows_for(folder, "classic")
+            out = folder / "work" / "out"
+            marker, starts = out / "pass_classic" / "pass.failed", out / "pass_classic" / "failed_starts.txt"
+            first = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="stock", STAND_IN_EXIT_AT_START="1")
+            self.assertEqual(first.returncode, 1, first.stderr)
+            self.assertEqual(len(starts.read_text(encoding="utf-8").splitlines()), 1)
+            failed = self.run_stage(folder, "stage_train.sbatch", V22_ARM="classic", V22_ATTN="stock", STAND_IN_EXIT_BEFORE_ADAPTER="1",
+                                    STAND_IN_STEP_SECONDS="0.05")
+            self.assertEqual(failed.returncode, 1, failed.stderr)
+            self.assertIn("the trainer ended with 1 after the checkpoint of step 1536 (the link began at 0): the next link goes on from there", failed.stderr)
+            self.assertFalse(marker.exists())
+            self.assertFalse(starts.exists())                                          # the row is broken: the pass went on
 
     def test_checkpoints_that_cannot_be_resumed_from(self) -> None:
         with tempfile.TemporaryDirectory() as name:      # a preemption during the pass's first save: set aside, start again

@@ -1,7 +1,8 @@
 # SFT-v2.2: the compact-prompt pass and its classic control (`sft_v22_20261228`)
 
-Prepared 2026-12-28. **Nothing is deployed and no job is submitted.** Work directory on the cluster, once deployed:
-`/scratch/yx3882/sft_v22_20261228`, job prefix `v22-`. It writes into no other cell's folder.
+Prepared 2026-12-28; deployed at commit 80b4285 and submitted the same day on the user's word (see "As run" below).
+Work directory on the cluster: `/scratch/yx3882/sft_v22_20261228`, job prefix `v22-`. It writes into no other
+cell's folder.
 
 ## What it is
 
@@ -65,6 +66,21 @@ Each needs the user's word. `submit_cell.sh all` submits them in one call, each 
    (`v22-seal-<arm>`, CPU) closes the chain. All links wait for the smoke: if it fails, the chain leaves the queue.
    A start that cannot train for a reason the next link would meet too (no rows, another stack, no kernel settled,
    no checkpoint that can be resumed from) ends the chain with `pass.failed` instead of using up the links.
+   A link whose trainer ends in an error hands on to the next link, which resumes from the newest checkpoint; three
+   starts in a row that fail before writing a checkpoint end the chain (`TRAIN_FAILED_STARTS_MAX`; the starts are
+   listed with their node and card in `out/pass_<arm>/failed_starts.txt`).
+
+### As run (2026-12-29): two faults of the cell as deployed
+
+The cell on the cluster (source 80b4285) was not changed; this folder was, after the fact.
+
+- `SFT_GRADIENT_CHECKPOINTING` was `auto`, the SFT-v2.1 cell's setting: the trainer then turns gradient
+  checkpointing off on a card of 170,000 MiB or more. Every link had started on RTX PRO 6000 cards (97,887 MiB)
+  until the main arm's link 28429793 started on two B200 cards (183,359 MiB) and ran out of memory in its first
+  step (174.74 GiB in use of 178.36). The setting is `on` now, on every card.
+- A trainer error ended the chain at once (`pass.failed`, the waiting links cancelled). That one start ended the
+  main arm's chain at checkpoint 384, after its four collapses (steps 482, 501, 549 and 570, each replayed by the
+  guard). A link now hands on, as written above.
 
 ## The attention kernel
 
