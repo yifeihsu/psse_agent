@@ -34,7 +34,7 @@ steps. It is taken beside the passes and changes nothing in them.
 | Step | 354, waiting in the queue | 928, running |
 | Validation loss at 256 / 512 / 768 | 0.120 / not yet / not yet | 0.114 / 0.100 / 0.096 |
 | Training loss, last 96 steps | 0.12 to 0.14 | 0.08 to 0.10 |
-| Time for a step | about 46 s | about 33 s (19 s on H200 cards) |
+| Time for a step | about 46 s | about 33 s (19 to 22 s on H100 cards) |
 
 D is past every step where the cancelled launch fell (265 for its control, 482 to 570 for its main pass) and its
 validation loss is still falling. B is past 265.
